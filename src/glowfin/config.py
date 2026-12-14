@@ -115,6 +115,7 @@ class IndexConfig(BaseModel):
             "kotlin",
             "swift",
             "bash",
+            "haskell",
             "sql",
         ]
     )

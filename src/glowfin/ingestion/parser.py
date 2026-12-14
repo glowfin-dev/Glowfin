@@ -49,6 +49,7 @@ _GRAMMAR_MODULES: dict[str, tuple[str, str]] = {
     "kotlin": ("tree_sitter_kotlin", "language"),
     "swift": ("tree_sitter_swift", "language"),
     "bash": ("tree_sitter_bash", "language"),
+    "haskell": ("tree_sitter_haskell", "language"),
 }
 
 _JS_DEFINITIONS = {
@@ -150,6 +151,14 @@ _DEFINITION_TYPES: dict[str, dict[str, str]] = {
         "init_declaration": "constructor",
     },
     "bash": {"function_definition": "function"},
+    "haskell": {
+        "function": "function",
+        "bind": "constant",
+        "data_type": "type",
+        "newtype": "type",
+        "type_synonym": "type",
+        "class": "interface",
+    },
 }
 
 # Call-site node types per grammar.
@@ -174,6 +183,7 @@ _CALL_TYPES: dict[str, set[str]] = {
     "kotlin": {"call_expression"},
     "swift": {"call_expression"},
     "bash": {"command"},
+    "haskell": {"apply", "infix_id"},
 }
 
 # Kinds that hold other definitions; a function directly inside a class-like one is a method.
@@ -186,6 +196,7 @@ _ATTACHED_TYPES = {"comment", "line_comment", "block_comment", "attribute_item",
 
 _WS_RE = re.compile(r"\s+")
 _IDENT_RE = re.compile(r"[A-Za-z_$][\w$]*")
+_HASKELL_IDENT_RE = re.compile(r"[^\W\d][\w']*")
 _SIGNATURE_CHARS = 240
 _DOC_CHARS = 600
 
@@ -392,6 +403,8 @@ class _Extractor:
             if node.child_by_field_name("body") is None:
                 return None  # a use of the type (struct foo x;), or a plain enum constant
         name = self._name(node)
+        if self.grammar == "haskell" and node.child_by_field_name("name") is None:
+            return None  # A function type or destructuring pattern is not a named declaration.
         if kind == "function" and parent is not None and parent.kind in _CLASS_LIKE_KINDS:
             kind = "method"
         if node.type == "method" and parent is None:
@@ -548,6 +561,13 @@ class _Extractor:
         callee: Node | None
         if node.type == "command":  # bash: `name args`
             callee = node.child_by_field_name("name")
+        elif self.grammar == "haskell":
+            if node.type == "infix_id":
+                callee = node.named_children[0] if node.named_children else None
+            else:
+                callee = node.child_by_field_name("function")
+            if callee is None or callee.type not in {"variable", "qualified"}:
+                return  # Nested applications have already supplied the callee at the inner node.
         elif node.type in {"member_call_expression", "scoped_call_expression"}:
             callee = node  # PHP: name and object are fields of the call itself
         elif node.type in {"new_expression", "object_creation_expression"}:
@@ -582,7 +602,8 @@ class _Extractor:
                 text = text.replace(separator, ".")
             qualifier, _, name = text.rpartition(".")
         name = name.strip().lstrip("$")
-        match = _IDENT_RE.fullmatch(name)
+        pattern = _HASKELL_IDENT_RE if self.grammar == "haskell" else _IDENT_RE
+        match = pattern.fullmatch(name)
         if match is None:
             return "", ""
         qualifier = _WS_RE.sub("", qualifier).lstrip("$")[:80]

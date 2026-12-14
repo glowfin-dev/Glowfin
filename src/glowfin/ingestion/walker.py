@@ -56,6 +56,7 @@ EXTENSION_LANGUAGES: dict[str, str] = {
     ".kts": "kotlin",
     ".swift": "swift",
     ".sh": "bash",
+    ".hs": "haskell",
     ".bash": "bash",
     ".zsh": "bash",
     ".sql": "sql",

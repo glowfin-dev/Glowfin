@@ -229,3 +229,33 @@ impl Trait for &'static [u8] {
     names = set(_defs(parser.parse_file("a.rs", source, "rust")))
     assert {"Printer.write_line", "Printer.fmt", "Name.from"} <= names
     assert not any(n.startswith(("<anonymous>", "Display", "From")) for n in names)
+
+
+def test_haskell_names_definitions_and_calls(parser: TreeSitterParser) -> None:
+    source = """module Demo where
+import qualified Data.Map as Map
+
+data Item = Item Int
+newtype Count = Count Int
+type Items = [Item]
+class Display a where
+  display :: a -> Int
+
+helper' :: Int -> Int
+helper' value = abs value
+render value = helper' (Map.findWithDefault 0 value values)
+"""
+    parsed = parser.parse_file("Demo.hs", source, "haskell")
+    assert {d.name: d.kind for d in parsed.walk()} == {
+        "Item": "type",
+        "Count": "type",
+        "Items": "type",
+        "Display": "interface",
+        "helper'": "function",
+        "render": "function",
+    }
+    assert {(ref.name, ref.qualifier) for ref in parsed.references} == {
+        ("abs", ""),
+        ("helper'", ""),
+        ("findWithDefault", "Map"),
+    }

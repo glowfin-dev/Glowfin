@@ -49,6 +49,7 @@ dependencies = [
     "tree-sitter-kotlin>=1.1.0",
     "tree-sitter-swift>=0.7.2",
     "tree-sitter-bash>=0.25.1",
+    "tree-sitter-haskell>=0.24.1",
     # Local models run on ONNX Runtime from their official ONNX exports (no PyTorch, no
     # trust_remote_code). See src/glowfin/models/.
     "onnxruntime>=1.20",

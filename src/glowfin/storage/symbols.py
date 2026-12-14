@@ -402,11 +402,15 @@ class SymbolTable:
         return target
 
     def _resolve(self, ref: RefRow) -> DefRow | None:
+        family = _language_family(ref.file)
+        if family == "haskell" and ref.qualifier:
+            # Haskell qualifiers name modules, not receivers. Until their imports are
+            # indexed, a matching bare name is not evidence for a qualified call.
+            return None
         candidates = first_overloads(_same_language(self.by_name.get(ref.name, []), ref.file))
         if not candidates:
             return None
         root = ref.qualifier.split(".", 1)[0].split("(", 1)[0] if ref.qualifier else ""
-        family = _language_family(ref.file)
         own = self._own_method(ref, candidates, family)
         if own is not None:
             return own
@@ -700,6 +704,7 @@ _LANGUAGE_FAMILIES = {
     **dict.fromkeys((".java", ".kt", ".kts", ".scala"), "jvm"),
     **dict.fromkeys((".sh", ".bash", ".zsh"), "shell"),
     ".go": "go",
+    ".hs": "haskell",
     ".rs": "rust",
     ".rb": "ruby",
     ".php": "php",

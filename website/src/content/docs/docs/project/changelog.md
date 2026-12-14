@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Index Haskell `.hs` files by default, including named definitions and unqualified calls for
+  diagrams. Qualified calls are not linked until Haskell imports can be resolved.
+
 ## [0.2.1]
 
 ### Added

@@ -103,3 +103,11 @@ def test_walker_skips_minified_files_outside_git(tmp_path: Path) -> None:
     _write(tmp_path, "src/vendor.bundle.js", _MINIFIED)
     paths = {f.path for f in GitWalker(tmp_path).walk()}
     assert paths == {"src/app.js"}
+
+
+def test_haskell_files_follow_the_code_language_filter(tmp_path: Path) -> None:
+    _write(tmp_path, "Main.hs", "main = pure ()\n")
+    assert {f.path: f.language for f in GitWalker(tmp_path, include_docs=False).walk()} == {
+        "Main.hs": "haskell"
+    }
+    assert not list(GitWalker(tmp_path, languages={"python"}, include_docs=False).walk())
