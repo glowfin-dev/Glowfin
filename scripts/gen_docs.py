@@ -73,7 +73,7 @@ def _param_rows(command: Any) -> list[str]:
             if param.secondary_opts:
                 name += ", " + ", ".join(f"`{n}`" for n in param.secondary_opts)
         text = _plain(getattr(param, "help", "") or "")
-        choices = getattr(param.type, "choices", None)
+        choices = getattr(getattr(param, "type", None), "choices", None)  # typer 0.29 has no .type
         if choices:
             text += " One of " + ", ".join(f"`{c}`" for c in choices) + "."
         default = param.default

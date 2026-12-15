@@ -30,7 +30,7 @@ Every command, generated from `glowfin --help`.
 Index a repository (again: only files that changed are re-read).
 
 ```sh
-glowfin index [OPTIONS] [TARGET]
+glowfin index [OPTIONS] [target]
 ```
 
 | Argument or option | What it does | Default |
@@ -58,7 +58,7 @@ glowfin list [OPTIONS]
 Show a repository's index: what it holds, whether it is up to date, and its history.
 
 ```sh
-glowfin status [OPTIONS] [REPO]
+glowfin status [OPTIONS] [repo]
 ```
 
 | Argument or option | What it does | Default |
@@ -71,7 +71,7 @@ glowfin status [OPTIONS] [REPO]
 Remove a repository's index, conversations and drift reports. Your files stay as they are.
 
 ```sh
-glowfin remove [OPTIONS] [REPO]
+glowfin remove [OPTIONS] [repo]
 ```
 
 | Argument or option | What it does | Default |
@@ -86,7 +86,7 @@ glowfin remove [OPTIONS] [REPO]
 Ask a question; the answer cites the lines it comes from, each one checked.
 
 ```sh
-glowfin ask [OPTIONS] QUESTION
+glowfin ask [OPTIONS] {question}
 ```
 
 | Argument or option | What it does | Default |
@@ -104,7 +104,7 @@ Have a conversation about a repository: follow-up questions know what came befor
 Conversations are saved and also appear in the web app (glowfin serve).
 
 ```sh
-glowfin chat [OPTIONS] [REPO]
+glowfin chat [OPTIONS] [repo]
 ```
 
 | Argument or option | What it does | Default |
@@ -118,7 +118,7 @@ glowfin chat [OPTIONS] [REPO]
 Explain the function, method or class at FILE:LINE, with its callers and callees.
 
 ```sh
-glowfin explain [OPTIONS] LOCATION
+glowfin explain [OPTIONS] {location}
 ```
 
 | Argument or option | What it does | Default |
@@ -148,7 +148,7 @@ Fact-check a statement (from docs, a chat answer, a pull request) against the co
 Exits with 1 when the code contradicts the statement or it names something that doesn't exist, so scripts can act on it.
 
 ```sh
-glowfin check [OPTIONS] STATEMENT
+glowfin check [OPTIONS] {statement}
 ```
 
 | Argument or option | What it does | Default |
@@ -194,7 +194,7 @@ Draw what calls a function and what it calls, or how the main modules depend on 
 Built from the index, so it is instant and costs no LLM tokens. Names defined in several places (like `get`) aren't guessed: those calls are left out.
 
 ```sh
-glowfin diagram [OPTIONS] [TARGET]
+glowfin diagram [OPTIONS] [target]
 ```
 
 | Argument or option | What it does | Default |
@@ -215,7 +215,7 @@ Walk through the code behind a feature, stop by stop, in the order to read it.
 Each stop is a function or class; the notes cite the lines they describe and were checked against them (unsupported sentences are left out). Costs one LLM call.
 
 ```sh
-glowfin tour [OPTIONS] TOPIC
+glowfin tour [OPTIONS] {topic}
 ```
 
 | Argument or option | What it does | Default |
@@ -235,7 +235,7 @@ Where an issue lives in the code: the places to read, in order, and the tests to
 Uses the issue's stack traces, the names and files it mentions and its text, with no LLM. A link is fetched with the GitHub CLI when it is installed, else with GITHUB_TOKEN.
 
 ```sh
-glowfin issue [OPTIONS] ISSUE
+glowfin issue [OPTIONS] {issue}
 ```
 
 | Argument or option | What it does | Default |
@@ -253,7 +253,7 @@ glowfin issue [OPTIONS] ISSUE
 Find documentation that no longer matches the code.
 
 ```sh
-glowfin drift [OPTIONS] [PATH]
+glowfin drift [OPTIONS] [path]
 ```
 
 | Argument or option | What it does | Default |
@@ -334,7 +334,7 @@ glowfin config show [OPTIONS]
 Save a setting to your settings file (validated first).
 
 ```sh
-glowfin config set [OPTIONS] KEY VALUE
+glowfin config set [OPTIONS] {key} {value}
 ```
 
 | Argument or option | What it does | Default |
@@ -347,7 +347,7 @@ glowfin config set [OPTIONS] KEY VALUE
 Remove a setting from your settings file, so the default applies again.
 
 ```sh
-glowfin config unset [OPTIONS] KEY
+glowfin config unset [OPTIONS] {key}
 ```
 
 | Argument or option | What it does | Default |
@@ -359,7 +359,7 @@ glowfin config unset [OPTIONS] KEY
 Save an API key. You are asked for it (it isn't shown, and stays out of your shell history); a key piped on stdin works too. Only you can read the file it is saved in.
 
 ```sh
-glowfin config set-key [OPTIONS] [BACKEND]
+glowfin config set-key [OPTIONS] [backend]
 ```
 
 | Argument or option | What it does | Default |
