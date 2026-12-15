@@ -4,7 +4,8 @@ Writes the parts of the docs that come straight from the code (the CLI reference
 tools, the supported languages and the local models) between ``<!-- generated:NAME -->`` and
 ``<!-- /generated -->`` markers, and copies the changelog, security policy and contributing
 guide from the repository root. It also checks the hand-written settings and environment
-variable tables: every key and variable the code reads must be documented, with its default.
+variable tables: every key and variable the code reads must be documented, with its default. It also checks that
+``.glowfin.toml.example`` lists the default languages.
 
     python scripts/gen_docs.py           # update the pages
     python scripts/gen_docs.py --check   # exit 1 when a page is out of date (CI)
@@ -16,6 +17,7 @@ import argparse
 import json
 import re
 import sys
+import tomllib
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -374,6 +376,44 @@ def expected() -> dict[Path, str]:
     return pages
 
 
+def check_example(path: Path | None = None) -> list[str]:
+    """``.glowfin.toml.example`` lists the default languages, in order."""
+    from glowfin.config import IndexConfig
+
+    example = path or ROOT / ".glowfin.toml.example"
+    try:
+        with example.open("rb") as handle:
+            data = tomllib.load(handle)
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        return [f"{example.name}: cannot read example config ({exc})"]
+    index = data.get("index")
+    languages = index.get("languages") if isinstance(index, dict) else None
+    if not isinstance(languages, list) or not all(
+        isinstance(language, str) for language in languages
+    ):
+        return [f"{example.name}: [index] languages must be a list of strings"]
+    defaults = IndexConfig().languages
+    if languages == defaults:
+        return []
+    problems: list[str] = []
+    missing = [language for language in defaults if language not in languages]
+    extra = [language for language in languages if language not in defaults]
+    if missing:
+        problems.append(
+            f"{example.name}: missing default languages: {', '.join(missing)}"
+        )
+    if extra:
+        problems.append(
+            f"{example.name}: languages that are not defaults: {', '.join(extra)}"
+        )
+    if not missing and not extra:
+        problems.append(
+            f"{example.name}: languages are out of order: "
+            f"expected {', '.join(defaults)}, found {', '.join(languages)}"
+        )
+    return problems
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--check", action="store_true", help="report stale pages, change nothing")
@@ -386,7 +426,7 @@ def main(argv: list[str] | None = None) -> int:
             if not args.check:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(text, encoding="utf-8")
-    problems = check_configuration() + check_environment()
+    problems = check_configuration() + check_environment() + check_example()
     for problem in problems:
         print(problem, file=sys.stderr)
     if args.check and stale:
