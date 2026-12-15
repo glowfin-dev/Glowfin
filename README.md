@@ -12,6 +12,7 @@ with every sentence cited and checked against the lines it cites.
 [![PyPI](https://img.shields.io/pypi/v/glowfin?color=7B61FF)](https://pypi.org/project/glowfin/)
 [![Python](https://img.shields.io/pypi/pyversions/glowfin)](https://pypi.org/project/glowfin/)
 [![CI](https://img.shields.io/github/actions/workflow/status/glowfin-dev/Glowfin/ci.yml?branch=main&label=CI)](https://github.com/glowfin-dev/Glowfin/actions/workflows/ci.yml)
+[![Coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/glowfin-dev/Glowfin/badges/coverage.json)](https://github.com/glowfin-dev/Glowfin/actions/workflows/ci.yml)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18200/badge)](https://www.bestpractices.dev/projects/18200)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/glowfin-dev/Glowfin/badge)](https://scorecard.dev/viewer/?uri=github.com/glowfin-dev/Glowfin)
 [![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-lightgrey)](https://glowfin-dev.github.io/Glowfin/docs/getting-started/installation/)

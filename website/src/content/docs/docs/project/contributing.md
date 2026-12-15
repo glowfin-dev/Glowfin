@@ -107,6 +107,10 @@ cd frontend && npm run lint && npm run typecheck && npm run build
 
 `pre-commit run --all-files` runs the backend checks plus prettier and commitlint.
 
+To see which lines your tests reach, run `uv run pytest --cov`; the report lists the lines no
+test runs. CI shows the same report on each pull request's summary page (the Linux Python 3.12
+tests job), and the README badge shows the total on `main`.
+
 CI runs the tests on Linux (Python 3.11 and 3.12) and Windows for every pull request. macOS
 (Apple Silicon) runners are scarce, so the macOS tests run on `main` and on the release pull
 request instead; a macOS-only failure there is fixed before the release.
