@@ -119,6 +119,12 @@ Workflows pin every action to a commit SHA, with its version in a comment
 (`uses: actions/checkout@<sha> # v7.0.1`), so a moved tag can't change what runs. Dependabot
 updates both each month. Pin any action you add the same way.
 
+CI also looks up every version in `uv.lock` and the `package-lock.json` files in the
+[OSV database](https://osv.dev). A pull request that adds a version with a known vulnerability
+fails the **Vulnerable dependencies** check, which names the package, the advisory and the version
+that fixes it. `main` is checked in full on each push and once a week. If there's no fix yet, or
+Glowfin isn't affected, add the advisory to `osv-scanner.toml` with a reason and an end date.
+
 ## Documentation
 
 The documentation is part of the website in `website/` (Astro + Starlight), one Markdown file per

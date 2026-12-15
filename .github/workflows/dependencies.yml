@@ -1,0 +1,47 @@
+name: Dependencies
+
+# Fails when a lockfile (uv.lock, package-lock.json) pins a version with a known vulnerability,
+# and says which package, where, and the version that fixes it. A pull request fails only for what
+# it adds. Pushes to main and the weekly run check everything, which also catches versions that
+# were fine when they were added.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "0 6 * * 1" # Mondays at 06:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependencies-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  vulnerabilities:
+    name: Vulnerable dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      OSV_SCANNER_VERSION: v2.7.1
+      OSV_SCANNER_SHA256: fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2 # a pull request's merge commit and its parents
+          persist-credentials: false
+      - name: Install OSV-Scanner
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/osv-scanner" \
+            "https://github.com/google/osv-scanner/releases/download/${OSV_SCANNER_VERSION}/osv-scanner_linux_amd64"
+          echo "${OSV_SCANNER_SHA256}  $RUNNER_TEMP/osv-scanner" | sha256sum --check
+          chmod +x "$RUNNER_TEMP/osv-scanner"
+      # On a pull request, HEAD is the merge commit and HEAD^1 the branch it merges into.
+      - name: Check the versions the pull request adds
+        if: github.event_name == 'pull_request'
+        run: python3 scripts/check_dependencies.py --scanner "$RUNNER_TEMP/osv-scanner" --base HEAD^1
+      - name: Check every version
+        if: github.event_name != 'pull_request'
+        run: python3 scripts/check_dependencies.py --scanner "$RUNNER_TEMP/osv-scanner"

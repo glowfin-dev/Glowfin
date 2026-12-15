@@ -21,7 +21,7 @@ on:
   push:
     branches: [main, "release/**"]
   workflow_run:
-    workflows: [Release, CI] # announce releases; merge reviewed pull requests once CI passes
+    workflows: [Release, CI, Dependencies] # announce releases; merge reviewed pull requests once checks pass
     types: [completed]
   schedule:
     - cron: "23 3 * * *" # daily housekeeping, 08:53 in India

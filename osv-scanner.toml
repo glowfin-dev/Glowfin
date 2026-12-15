@@ -1,0 +1,8 @@
+# Known vulnerabilities that the dependency check (.github/workflows/dependencies.yml) lets
+# through, for when there's no fix yet or Glowfin isn't affected. Each needs a reason and a date
+# after which the check fails again:
+#
+# [[IgnoredVulns]]
+# id = "GHSA-xxxx-xxxx-xxxx"
+# ignoreUntil = 2027-01-31
+# reason = "Only reachable with untrusted input, which the build never sees"
