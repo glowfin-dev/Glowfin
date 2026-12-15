@@ -1,1 +1,0 @@
-`glowfin serve` no longer returns files from outside the web app when a request path holds `../`; anyone who could reach the server could read files the Glowfin process can read. Upgrade if you run `glowfin serve`.

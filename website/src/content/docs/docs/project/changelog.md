@@ -17,6 +17,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Changes waiting for the next release are in [`changelog.d/`](https://github.com/glowfin-dev/Glowfin/tree/main/changelog.d/).
 
+## [0.3.0]
+
+### Added
+
+- Releases come with signed attestations: on PyPI (Trusted Publishing) and on GitHub
+  (`gh attestation verify <file> -R glowfin-dev/Glowfin`).
+- The GitHub bot Action can say where to start when an issue is assigned to a contributor
+  (`locate-on-assign`), and can post as a GitHub App instead of `github-actions` (`token`).
+
+### Changed
+
+- The project moved to [glowfin-dev/Glowfin](https://github.com/glowfin-dev/Glowfin) and the website to
+  [glowfin-dev.github.io/Glowfin](https://glowfin-dev.github.io/Glowfin/). Old links redirect, but update
+  `uses: sumanthd032/Glowfin@...` in workflows to `uses: glowfin-dev/Glowfin@...`.
+
+### Security
+
+- `glowfin serve` no longer returns files from outside the web app when a request path holds `../`; anyone who could reach the server could read files the Glowfin process can read. Upgrade if you run `glowfin serve`.
+
 ## [0.2.1]
 
 ### Added
@@ -489,7 +508,8 @@ still read when the new names are absent.
   Observatory web UI (streaming chat, grounding ring, drift report).
 - CI/CD workflows, multi-stage Docker build, documentation, and an evaluation harness.
 
-[Unreleased]: https://github.com/glowfin-dev/Glowfin/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/glowfin-dev/Glowfin/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/glowfin-dev/Glowfin/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/glowfin-dev/Glowfin/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/glowfin-dev/Glowfin/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/glowfin-dev/Glowfin/compare/v0.1.1...v0.1.2
