@@ -235,10 +235,12 @@ class ChunkStore:
         from lancedb.query import BooleanQuery, MatchQuery, Occur
 
         text = " ".join(tokens)
+        # MatchQuery's options all have defaults, but LanceDB declares them as keyword-only
+        # pydantic fields, which mypy reads as required.
         query = BooleanQuery(
             [
-                (Occur.SHOULD, MatchQuery(text, "keywords")),
-                (Occur.SHOULD, MatchQuery(text, "names", boost=NAME_BOOST)),
+                (Occur.SHOULD, MatchQuery(text, "keywords")),  # type: ignore[call-arg]
+                (Occur.SHOULD, MatchQuery(text, "names", boost=NAME_BOOST)),  # type: ignore[call-arg]
             ]
         )
         search = table.search(query, query_type="fts")
