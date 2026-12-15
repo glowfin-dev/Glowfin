@@ -27,6 +27,12 @@ BOT = "pilotfish-bot[bot]"
 NOW = datetime(2026, 12, 13, 12, 0, tzinfo=UTC)
 
 
+@pytest.fixture(autouse=True)
+def _private_job_summary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the pull request check's summary out of the real CI job summary."""
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
+
+
 class FakeGitHub:
     """Canned answers by (method, path); every request is recorded."""
 
