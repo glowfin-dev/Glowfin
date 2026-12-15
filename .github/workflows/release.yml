@@ -99,6 +99,9 @@ jobs:
           generate_release_notes: true
           prerelease: ${{ contains(github.ref_name, 'rc') }}
           make_latest: ${{ steps.latest.outputs.value }}
+          # The wheel, the sdist and the build attestation (dist/ also holds uv's .gitignore and
+          # PyPI's own attestation files, which PyPI already shows).
           files: |
-            dist/*
+            dist/*.whl
+            dist/*.tar.gz
             ${{ runner.temp }}/glowfin-*.intoto.jsonl
