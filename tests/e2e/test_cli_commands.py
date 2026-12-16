@@ -235,6 +235,156 @@ def test_doctor_checks_the_key_against_the_providers_model_list(
     )
 
 
+def test_doctor_checks_other_llm_backends_and_error_states(
+    indexed: tuple[Any, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GLOWFIN_LLM_BACKEND", "openai-compatible")
+    monkeypatch.setenv("GLOWFIN_LLM_MODEL", "local-model")
+    get_config.cache_clear()
+    missing_ep = json.loads(run("doctor", "--json").stdout)
+    assert any("No endpoint is set." in c["message"] for c in missing_ep)
+
+    monkeypatch.setenv("GLOWFIN_LLM_BASE_URL", "http://localhost:8080/v1")
+    monkeypatch.setattr(httpx, "get", lambda *a, **kw: (_ for _ in ()).throw(httpx.ConnectError("down")))
+    get_config.cache_clear()
+    unreachable = json.loads(run("doctor", "--json").stdout)
+    assert any(c["status"] == "warn" and "Couldn't reach openai-compatible" in c["message"] for c in unreachable)
+
+    monkeypatch.setenv("GLOWFIN_LLM_BACKEND", "anthropic")
+    monkeypatch.setenv("GLOWFIN_LLM_MODEL", "claude-sonnet")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test")
+    seen_headers: list[dict[str, str]] = []
+
+    def fake_ant(url: str, headers: dict[str, str] | None = None, **_: object) -> httpx.Response:
+        seen_headers.append(headers or {})
+        return httpx.Response(401, json={"error": "unauthorized"})
+
+    monkeypatch.setattr(httpx, "get", fake_ant)
+    get_config.cache_clear()
+    rejected = json.loads(run("doctor", "--json").stdout)
+    assert any(c["status"] == "fail" and "rejected the API key" in c["message"] for c in rejected)
+    assert seen_headers[0]["x-api-key"] == "sk-ant-test"
+
+    monkeypatch.setenv("GLOWFIN_LLM_BACKEND", "openai")
+    monkeypatch.setenv("GLOWFIN_LLM_MODEL", "gpt-missing")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-openai-test")
+    monkeypatch.setattr(
+        httpx, "get", lambda *a, **kw: httpx.Response(200, json={"data": [{"id": "gpt-4o"}]})
+    )
+    get_config.cache_clear()
+    missing_model = json.loads(run("doctor", "--json").stdout)
+    assert any(c["status"] == "warn" and "doesn't list gpt-missing" in c["message"] for c in missing_model)
+
+    monkeypatch.setenv("GLOWFIN_LLM_BACKEND", "ollama")
+    monkeypatch.setenv("GLOWFIN_LLM_MODEL", "qwen2.5")
+    monkeypatch.setattr(
+        httpx,
+        "get",
+        lambda url, **kw: httpx.Response(
+            200,
+            json={"models": [{"name": "llama3:latest"}]},
+            request=httpx.Request("GET", url),
+        ),
+    )
+    get_config.cache_clear()
+    not_pulled = json.loads(run("doctor", "--json").stdout)
+    assert any(c["status"] == "fail" and "isn't pulled" in c["message"] for c in not_pulled)
+
+    monkeypatch.setattr(
+        httpx,
+        "get",
+        lambda url, **kw: httpx.Response(
+            200,
+            json={"models": [{"name": "qwen2.5:latest"}]},
+            request=httpx.Request("GET", url),
+        ),
+    )
+    pulled = json.loads(run("doctor", "--json").stdout)
+    assert any(c["status"] == "ok" and "Ollama is running and has the model" in c["message"] for c in pulled)
+
+
+def test_doctor_reports_data_model_repo_and_settings_states_and_fixes(
+    indexed: tuple[Any, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import os
+    import shutil
+    from types import SimpleNamespace
+
+    from glowfin.cli import doctor as doctor_mod
+
+    state, repo_id = indexed
+    run("config", "set-key", "groq", input="gsk_test_123\n")
+
+    # 1. Broken settings file stops early with a Settings failure
+    bad_toml = tmp_path / ".glowfin.toml"
+    bad_toml.write_text("not = [valid toml\n", encoding="utf-8")
+    get_config.cache_clear()
+    broken = run("doctor", "--offline")
+    assert broken.exit_code == 1 and "The settings can't be read" in broken.stdout
+    bad_toml.unlink()
+    get_config.cache_clear()
+
+    # 2. Missing local models + --fix downloads them, and reindexes an errored repo
+    downloaded: list[str] = []
+    monkeypatch.setattr("glowfin.models.is_cached", lambda spec: spec.name in downloaded)
+    monkeypatch.setattr("glowfin.models.download", lambda spec: downloaded.append(spec.name))
+    monkeypatch.setattr("glowfin.models.store.cached_files", lambda spec: {})
+    monkeypatch.setattr("glowfin.cli.repos.index_target", lambda *a, **kw: SimpleNamespace(name="demo"))
+
+    record = state.metadata.get_repo(repo_id)
+    assert record is not None
+    state.metadata.update_status(repo_id, "error", "boom")
+
+    fixed = run("doctor", "--offline", "--fix")
+    assert fixed.exit_code == 0
+    assert len(downloaded) >= 1
+    assert "Downloaded" in fixed.stderr and "Indexed demo again." in fixed.stderr
+
+    # 3. Low disk warning + non-writable data dir + clean "Everything looks good."
+    monkeypatch.setattr(
+        shutil, "disk_usage", lambda p: SimpleNamespace(total=10**11, used=9**11, free=1024)
+    )
+    low_disk = json.loads(run("doctor", "--offline", "--json").stdout)
+    assert any(c["area"] == "Data" and c["status"] == "warn" for c in low_disk)
+
+    monkeypatch.setattr(
+        os, "access", lambda p, mode: False if Path(p) == state.data_dir else True
+    )
+    no_write = json.loads(run("doctor", "--offline", "--json").stdout)
+    assert any(c["area"] == "Data" and c["status"] == "fail" and "isn't writable" in c["message"] for c in no_write)
+    monkeypatch.setattr(os, "access", lambda p, mode: True)
+    monkeypatch.setattr(
+        shutil, "disk_usage", lambda p: SimpleNamespace(total=10**11, used=10**9, free=10**11)
+    )
+
+    # Clean offline state with all models cached, repo ready, web app built -> "Everything looks good."
+    monkeypatch.setattr("glowfin.models.is_cached", lambda spec: True)
+    monkeypatch.setattr("glowfin.models.store.cached_files", lambda spec: {})
+    monkeypatch.setattr(doctor_mod, "_check_web_app", lambda: doctor_mod.Check("Web app", "ok", "Web app: built"))
+    state.metadata.update_status(repo_id, "ready", None)
+    ok_out = run("doctor", "--offline")
+    assert ok_out.exit_code == 0 and "Everything looks good." in ok_out.stdout
+
+    # 4. Repo states: old index problem, pending, missing folder, and no repos
+    monkeypatch.setattr("glowfin.storage.health.index_problem", lambda cfg, r: "outdated index")
+    outdated = json.loads(run("doctor", "--offline", "--json").stdout)
+    assert any("outdated index" in c["message"] for c in outdated)
+
+    monkeypatch.setattr("glowfin.storage.health.index_problem", lambda cfg, r: None)
+    state.metadata.update_status(repo_id, "pending")
+    pending = json.loads(run("doctor", "--offline", "--json").stdout)
+    assert any("marked as being indexed" in c["message"] for c in pending)
+
+    state.metadata.update_status(repo_id, "ready", None)
+    shutil.rmtree(record.source)
+    gone = json.loads(run("doctor", "--offline", "--json").stdout)
+    assert any("no longer exists" in c["message"] for c in gone)
+
+    state.metadata.delete_repo(repo_id)
+    empty = json.loads(run("doctor", "--offline", "--json").stdout)
+    assert any(c["area"] == "Repositories" and "No repositories indexed yet." in c["message"] for c in empty)
+
+
 async def test_parse_sse_handles_comments_multiline_data_and_a_missing_last_blank() -> None:
     async def lines() -> Any:
         for line in (": ping", "event: token", 'data: {"text": "a"}', "", "event: done"):
