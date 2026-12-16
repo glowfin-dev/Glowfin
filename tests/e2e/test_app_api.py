@@ -11,6 +11,10 @@ import httpx
 import pytest
 
 import glowfin.config as config_module
+import glowfin.models as models_module
+import glowfin.models.store as model_store_module
+from glowfin.config import credentials_path
+from glowfin.models import ModelNotAvailableError, ModelSpec
 from glowfin.server import create_app
 from tests.e2e.conftest import collect_sse, index_demo, make_state
 from tests.e2e.test_drift_endpoint import index_drift_demo
@@ -118,6 +122,144 @@ async def test_settings_save_apply_and_never_leak_keys(tmp_path: Path) -> None:
         assert bad.status_code == 422
         usage = (await client.get("/api/usage")).json()
         assert usage["budget"] == 50000 and usage["billed_tokens"] == 0
+
+
+async def test_settings_backend_readiness_and_base_url_normalisation(tmp_path: Path) -> None:
+    state = make_state(tmp_path, _GROUNDED)
+    async with client_for(create_app(state=state)) as client:
+        compatible = await client.put(
+            "/api/settings",
+            json={
+                "generation": {
+                    "llm_backend": "openai-compatible",
+                    "llm_model": "local-model",
+                    "base_url": "http://localhost:11434/v1",
+                }
+            },
+        )
+        assert compatible.status_code == 200
+        assert compatible.json()["generation"]["llm_model"] == "local-model"
+        assert compatible.json()["llm_ready"] is True
+
+        cleared = await client.put("/api/settings", json={"generation": {"base_url": "   "}})
+        assert cleared.status_code == 200
+        assert cleared.json()["generation"]["base_url"] is None
+        assert cleared.json()["llm_ready"] is False
+
+        ollama = await client.put("/api/settings", json={"generation": {"llm_backend": "ollama"}})
+        assert ollama.status_code == 200
+        assert ollama.json()["llm_ready"] is True
+
+
+async def test_settings_save_and_clear_an_api_key(tmp_path: Path) -> None:
+    state = make_state(tmp_path, _GROUNDED)
+    async with client_for(create_app(state=state)) as client:
+        saved = await client.put(
+            "/api/settings",
+            json={"api_key_backend": "anthropic", "api_key": "test-secret"},
+        )
+        assert saved.status_code == 200
+        assert "test-secret" not in saved.text
+        assert saved.json()["keys"]["anthropic"] == {
+            "variable": "ANTHROPIC_API_KEY",
+            "set": True,
+            "source": "saved",
+        }
+
+        cleared = await client.put(
+            "/api/settings", json={"api_key_backend": "anthropic", "api_key": ""}
+        )
+        assert cleared.status_code == 200
+        assert cleared.json()["keys"]["anthropic"] == {
+            "variable": "ANTHROPIC_API_KEY",
+            "set": False,
+            "source": None,
+        }
+        assert "ANTHROPIC_API_KEY" not in credentials_path().read_text(encoding="utf-8")
+
+
+async def test_settings_reject_bad_input_and_keys_for_keyless_backends(tmp_path: Path) -> None:
+    state = make_state(tmp_path, _GROUNDED)
+    async with client_for(create_app(state=state)) as client:
+        keyless = await client.put(
+            "/api/settings", json={"api_key_backend": "ollama", "api_key": "not-used"}
+        )
+        assert keyless.status_code == 400
+        assert keyless.json()["detail"] == "The ollama backend doesn't use an API key."
+        assert not credentials_path().exists()
+
+        empty_model = await client.put("/api/settings", json={"generation": {"llm_model": ""}})
+        assert empty_model.status_code == 422
+        negative_budget = await client.put(
+            "/api/settings", json={"generation": {"daily_token_budget": -1}}
+        )
+        assert negative_budget.status_code == 422
+
+
+async def test_models_reports_cached_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    ready = ModelSpec("ready", "org/ready", "revision", "embedder", "embeds code")
+    missing = ModelSpec("missing", "org/missing", "revision", "cross-encoder", "reranks")
+    model_file = tmp_path / ready.onnx_file
+    model_file.parent.mkdir(parents=True)
+    model_file.write_bytes(b"model")
+    tokenizer = tmp_path / "tokenizer.json"
+    tokenizer.write_bytes(b"tokens")
+
+    monkeypatch.setattr(models_module, "configured_models", lambda _config: [ready, missing])
+    monkeypatch.setattr(
+        model_store_module,
+        "cached_files",
+        lambda spec: (
+            {ready.onnx_file: model_file, "tokenizer.json": tokenizer} if spec is ready else {}
+        ),
+    )
+
+    state = make_state(tmp_path, _GROUNDED)
+    async with client_for(create_app(state=state)) as client:
+        response = await client.get("/api/models")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "models": [
+            {
+                "name": "ready",
+                "role": "embeds code",
+                "ready": True,
+                "bytes": model_file.stat().st_size + tokenizer.stat().st_size,
+            },
+            {"name": "missing", "role": "reranks", "ready": False, "bytes": 0},
+        ],
+        "ready": False,
+    }
+
+
+async def test_model_pull_streams_success_and_download_errors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cached = ModelSpec("cached", "org/cached", "revision", "embedder", "embeds code")
+    missing = ModelSpec("missing", "org/missing", "revision", "cross-encoder", "reranks")
+    downloaded: list[ModelSpec] = []
+    monkeypatch.setattr(models_module, "configured_models", lambda _config: [cached, missing])
+    monkeypatch.setattr(models_module, "is_cached", lambda spec: spec is cached)
+    monkeypatch.setattr(models_module, "download", downloaded.append)
+
+    state = make_state(tmp_path, _GROUNDED)
+    async with client_for(create_app(state=state)) as client:
+        events = await collect_sse(client, "POST", "/api/models/pull")
+
+    assert downloaded == [missing]
+    assert [event for event, _ in events] == ["progress", "progress", "done"]
+    assert events[-1][1] == {"downloaded": 1}
+
+    def fail_download(_spec: ModelSpec) -> None:
+        raise ModelNotAvailableError("model download failed")
+
+    monkeypatch.setattr(models_module, "download", fail_download)
+    async with client_for(create_app(state=state)) as client:
+        failed = await collect_sse(client, "POST", "/api/models/pull")
+
+    assert [event for event, _ in failed] == ["progress", "error"]
+    assert failed[-1][1] == {"message": "model download failed"}
 
 
 async def test_conversations_search_rename_export_feedback_regenerate(tmp_path: Path) -> None:
