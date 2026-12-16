@@ -49,6 +49,7 @@ _GRAMMAR_MODULES: dict[str, tuple[str, str]] = {
     "kotlin": ("tree_sitter_kotlin", "language"),
     "swift": ("tree_sitter_swift", "language"),
     "bash": ("tree_sitter_bash", "language"),
+    "solidity": ("tree_sitter_solidity", "language"),
 }
 
 _JS_DEFINITIONS = {
@@ -150,6 +151,17 @@ _DEFINITION_TYPES: dict[str, dict[str, str]] = {
         "init_declaration": "constructor",
     },
     "bash": {"function_definition": "function"},
+    "solidity": {
+        "contract_declaration": "class",
+        "library_declaration": "class",
+        "interface_declaration": "interface",
+        "struct_declaration": "struct",
+        "enum_declaration": "enum",
+        "event_definition": "type",
+        "error_declaration": "type",
+        "function_definition": "function",
+        "modifier_definition": "function",
+    },
 }
 
 # Call-site node types per grammar.
@@ -174,6 +186,7 @@ _CALL_TYPES: dict[str, set[str]] = {
     "kotlin": {"call_expression"},
     "swift": {"call_expression"},
     "bash": {"command"},
+    "solidity": {"call_expression", "emit_statement"},
 }
 
 # Kinds that hold other definitions; a function directly inside a class-like one is a method.

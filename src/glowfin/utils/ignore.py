@@ -43,6 +43,7 @@ DEFAULT_PATTERNS: tuple[str, ...] = (
     "build/",
     "target/",
     "out/",
+    "artifacts/",
     "*.egg-info/",
     # Caches
     "__pycache__/",

@@ -705,6 +705,7 @@ _LANGUAGE_FAMILIES = {
     ".php": "php",
     ".cs": "csharp",
     ".swift": "swift",
+    ".sol": "solidity",
     ".sql": "sql",
 }
 

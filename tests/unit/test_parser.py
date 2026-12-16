@@ -152,6 +152,12 @@ def test_imports_per_language(parser: TreeSitterParser) -> None:
             "class Foo {\n  func greet(n: String) -> Int { return 1 }\n}\n",
             {"Foo", "Foo.greet"},
         ),
+        (
+            "solidity",
+            "Vault.sol",
+            "contract Vault {\n  function deposit(uint256 amount) external {}\n}\n",
+            {"Vault", "Vault.deposit"},
+        ),
         ("bash", "a.sh", "deploy() {\n  echo hi\n}\n", {"deploy"}),
         ("rust", "a.rs", "struct S;\nimpl S {\n    fn go(&self) {}\n}\n", {"S", "S.go"}),
     ],
@@ -229,3 +235,65 @@ impl Trait for &'static [u8] {
     names = set(_defs(parser.parse_file("a.rs", source, "rust")))
     assert {"Printer.write_line", "Printer.fmt", "Name.from"} <= names
     assert not any(n.startswith(("<anonymous>", "Display", "From")) for n in names)
+
+
+def test_solidity_definitions_and_calls(parser: TreeSitterParser) -> None:
+    source = """\
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.20;
+
+interface IERC20 {
+    function transfer(address to, uint256 amount) external returns (bool);
+}
+
+library SafeMath {
+    function add(uint256 a, uint256 b) internal pure returns (uint256) {
+        return a + b;
+    }
+}
+
+contract Vault {
+    struct Deposit { uint256 amount; }
+    event Deposited(address indexed user, uint256 amount);
+    error ZeroAmount();
+
+    modifier onlyPositive(uint256 amount) {
+        _;
+    }
+
+    function deposit(IERC20 token, uint256 amount) external onlyPositive(amount) {
+        uint256 total = SafeMath.add(amount, 0);
+        token.transfer(msg.sender, total);
+        _record(total);
+        emit Deposited(msg.sender, total);
+    }
+
+    function _record(uint256 amount) internal {}
+}
+"""
+    parsed = parser.parse_file("Vault.sol", source, "solidity")
+    defs = _defs(parsed)
+    assert {
+        "IERC20",
+        "IERC20.transfer",
+        "SafeMath",
+        "SafeMath.add",
+        "Vault",
+        "Vault.Deposit",
+        "Vault.Deposited",
+        "Vault.ZeroAmount",
+        "Vault.onlyPositive",
+        "Vault.deposit",
+        "Vault._record",
+    } <= set(defs)
+    assert defs["Vault.Deposit"].kind == "struct"
+    assert defs["Vault.Deposited"].kind == "type"
+    assert defs["Vault.onlyPositive"].kind == "method"
+    assert defs["Vault.deposit"].kind == "method"
+    calls = {(ref.name, ref.qualifier) for ref in parsed.references}
+    assert {
+        ("add", "SafeMath"),
+        ("transfer", "token"),
+        ("_record", ""),
+        ("Deposited", ""),
+    } <= calls

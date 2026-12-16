@@ -22,7 +22,7 @@ walks the folder instead and git's rules don't apply.
 |---|---|
 | Version control and editors | `.git/`, `.idea/`, `.vscode/` |
 | Dependencies, vendored code, virtual environments | `node_modules/`, `vendor/`, `third_party/`, `.venv/`, `venv/`, `env/`, `ENV/`, `site-packages/` |
-| Build output | `dist/`, `build/`, `target/`, `out/`, `*.egg-info/` |
+| Build output | `dist/`, `build/`, `target/`, `out/`, `artifacts/`, `*.egg-info/` |
 | Caches | `__pycache__/`, `.mypy_cache/`, `.ruff_cache/`, `.pytest_cache/` |
 | Generated code | `*.generated.*`, `*.gen.go`, `*.pb.go`, `*.pb.cc`, `*.pb.h`, `*_pb2.py`, `*_pb2_grpc.py` |
 | Minified and bundled files | `*.min.js`, `*.min.css`, `*.map` |

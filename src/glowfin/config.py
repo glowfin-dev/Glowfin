@@ -114,6 +114,7 @@ class IndexConfig(BaseModel):
             "csharp",
             "kotlin",
             "swift",
+            "solidity",
             "bash",
             "sql",
         ]
