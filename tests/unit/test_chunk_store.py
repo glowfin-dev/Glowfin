@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
+
+import pytest
 
 from glowfin.ingestion.chunker import IndexChunk
 from glowfin.storage.chunks import ChunkStore
@@ -68,3 +71,102 @@ def test_a_failed_optimize_rebuilds_the_keyword_index(tmp_path: Path, monkeypatc
     store.optimize()
     assert calls == ["optimize", "index keywords", "index names", "optimize"]
     assert {c.file_path for c in store.search_keywords(["send"])} == {"a.py", "b.py"}
+
+
+def test_clone_failure_removes_the_partial_clone(tmp_path: Path, monkeypatch: Any) -> None:
+    import git
+
+    from glowfin.storage import sources
+
+    target = tmp_path / "clones" / "repo"
+
+    def failing_clone(url: str, to: Path) -> None:
+        Path(to).mkdir(parents=True)
+        (Path(to) / "half.py").write_text("x", encoding="utf-8")
+        raise git.GitError("fatal: network unreachable")
+
+    monkeypatch.setattr(git.Repo, "clone_from", failing_clone)
+    with pytest.raises(sources.CloneError, match="Clone failed"):
+        sources.clone_repository("https://example.invalid/r.git", target)
+    assert not target.exists()
+
+
+def test_clone_repository_clones_the_url_into_the_target(tmp_path: Path, monkeypatch: Any) -> None:
+    import git
+
+    from glowfin.storage import sources
+
+    seen: list[tuple[str, Path]] = []
+    monkeypatch.setattr(git.Repo, "clone_from", lambda url, to: seen.append((url, Path(to))))
+    sources.clone_repository("https://example.invalid/r.git", tmp_path / "repo")
+    assert seen == [("https://example.invalid/r.git", tmp_path / "repo")]
+
+
+def test_update_of_a_moved_or_deleted_clone_reports_why(tmp_path: Path) -> None:
+    from glowfin.storage import sources
+
+    reason = sources.update_clone(tmp_path / "moved-away")  # no git repository here any more
+    assert isinstance(reason, str) and reason
+
+
+def test_update_clone_reports_the_last_line_of_a_failed_pull(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    import git
+
+    from glowfin.storage import sources
+
+    class Diverged:
+        def __init__(self, path: object) -> None:
+            raise git.GitError("warning: noise\nfatal: Not possible to fast-forward")
+
+    monkeypatch.setattr(git, "Repo", Diverged)
+    assert sources.update_clone(tmp_path) == "fatal: Not possible to fast-forward"
+
+
+def test_update_clone_returns_none_after_a_fast_forward(tmp_path: Path, monkeypatch: Any) -> None:
+    import git
+
+    from glowfin.storage import sources
+
+    pulls: list[bool] = []
+
+    class Clean:
+        def __init__(self, path: object) -> None:
+            self.remotes = SimpleNamespace(
+                origin=SimpleNamespace(pull=lambda **k: pulls.append(k["ff_only"]))
+            )
+
+        def __enter__(self) -> Clean:
+            return self
+
+        def __exit__(self, *exc: object) -> None:
+            return None
+
+    monkeypatch.setattr(git, "Repo", Clean)
+    assert sources.update_clone(tmp_path) is None
+    assert pulls == [True]
+
+
+def test_a_repository_whose_folder_is_gone_can_still_be_removed(tmp_path: Path) -> None:
+    from glowfin.storage import sources
+    from glowfin.storage.metadata import MetadataStore
+    from glowfin.storage.paths import repo_dir
+
+    data_dir = tmp_path / "data"
+    gone = tmp_path / "moved-away" / "project"  # the user moved or deleted this folder
+    metadata = MetadataStore(data_dir)
+    metadata.upsert_repo("r1", "project", str(gone))
+    index = repo_dir(data_dir, "r1")
+    index.mkdir(parents=True)
+    (index / "chunks.lance").write_text("x", encoding="utf-8")
+
+    record = metadata.get_repo("r1")
+    assert record is not None
+    assert sources.git_root(gone) is None
+    assert sources.is_clone(gone, data_dir) is False
+    sources.remove_repo(metadata, data_dir, record)
+
+    assert metadata.get_repo("r1") is None
+    assert not index.exists()
+    assert gone.parent.exists() is False  # nothing was created at the old location
