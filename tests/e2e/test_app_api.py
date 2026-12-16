@@ -13,6 +13,7 @@ import pytest
 import glowfin.config as config_module
 import glowfin.models as models_module
 import glowfin.models.store as model_store_module
+import glowfin.user_config as user_config_module
 from glowfin.config import credentials_path
 from glowfin.models import ModelNotAvailableError, ModelSpec
 from glowfin.server import create_app
@@ -29,7 +30,9 @@ def client_for(app: object) -> httpx.AsyncClient:
 @pytest.fixture(autouse=True)
 def _no_project_config(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(config_module, "_TOML_CANDIDATES", (tmp_path / ".glowfin.toml",))
-    for var in ("GROQ_API_KEY", "GLOWFIN_LLM_BACKEND", "GLOWFIN_LLM_MODEL", "GLOWFIN_LLM_BASE_URL"):
+    for var in user_config_module.KEY_VARS.values():
+        monkeypatch.delenv(var, raising=False)
+    for var in ("GLOWFIN_LLM_BACKEND", "GLOWFIN_LLM_MODEL", "GLOWFIN_LLM_BASE_URL"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.chdir(tmp_path)
 
@@ -197,8 +200,20 @@ async def test_settings_reject_bad_input_and_keys_for_keyless_backends(tmp_path:
 
 
 async def test_models_reports_cached_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    ready = ModelSpec("ready", "org/ready", "revision", "embedder", "embeds code")
-    missing = ModelSpec("missing", "org/missing", "revision", "cross-encoder", "reranks")
+    ready = ModelSpec(
+        name="ready",
+        repo_id="org/ready",
+        revision="revision",
+        kind="embedder",
+        role="embeds code",
+    )
+    missing = ModelSpec(
+        name="missing",
+        repo_id="org/missing",
+        revision="revision",
+        kind="cross-encoder",
+        role="reranks",
+    )
     model_file = tmp_path / ready.onnx_file
     model_file.parent.mkdir(parents=True)
     model_file.write_bytes(b"model")
@@ -236,8 +251,20 @@ async def test_models_reports_cached_files(tmp_path: Path, monkeypatch: pytest.M
 async def test_model_pull_streams_success_and_download_errors(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    cached = ModelSpec("cached", "org/cached", "revision", "embedder", "embeds code")
-    missing = ModelSpec("missing", "org/missing", "revision", "cross-encoder", "reranks")
+    cached = ModelSpec(
+        name="cached",
+        repo_id="org/cached",
+        revision="revision",
+        kind="embedder",
+        role="embeds code",
+    )
+    missing = ModelSpec(
+        name="missing",
+        repo_id="org/missing",
+        revision="revision",
+        kind="cross-encoder",
+        role="reranks",
+    )
     downloaded: list[ModelSpec] = []
     monkeypatch.setattr(models_module, "configured_models", lambda _config: [cached, missing])
     monkeypatch.setattr(models_module, "is_cached", lambda spec: spec is cached)
