@@ -5,6 +5,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any
 
+import anthropic
 import httpx
 import openai
 import pytest
@@ -12,6 +13,7 @@ from pydantic import SecretStr
 
 from glowfin.config import Config
 from glowfin.generation.llm import create_llm_client
+from glowfin.generation.llm.anthropic import AnthropicClient
 from glowfin.generation.llm.openai import GroqClient, OpenAIClient, is_daily_limit
 
 
@@ -204,3 +206,105 @@ async def test_servers_that_reject_a_temperature_still_answer() -> None:
     assert await client.complete([{"role": "user", "content": "hi"}]) == "ok"
     assert "temperature" not in completions.requests[1]
     assert client.temperature is None
+
+
+class _AnthropicStream:
+    def __init__(self, chunks: list[str], usage: Any) -> None:
+        self._chunks = chunks
+        self._usage = usage
+
+    async def __aenter__(self) -> _AnthropicStream:
+        return self
+
+    async def __aexit__(self, *_: object) -> None:
+        return None
+
+    @property
+    def text_stream(self) -> Any:
+        async def gen() -> Any:
+            for chunk in self._chunks:
+                yield chunk
+
+        return gen()
+
+    async def get_final_message(self) -> Any:
+        return SimpleNamespace(usage=self._usage)
+
+
+class _AnthropicMessages:
+    def __init__(self, responses: list[Any]) -> None:
+        self.responses = responses
+        self.requests: list[dict[str, Any]] = []
+
+    def stream(self, **request: Any) -> Any:
+        self.requests.append(request)
+        response = self.responses.pop(0)
+        if isinstance(response, Exception):
+            raise response
+        return response
+
+
+def _install_anthropic(client: AnthropicClient, responses: list[Any]) -> _AnthropicMessages:
+    messages = _AnthropicMessages(responses)
+    client._client = SimpleNamespace(messages=messages)  # type: ignore[assignment]
+    return messages
+
+
+async def test_anthropic_streams_text_and_records_cached_usage() -> None:
+    client = AnthropicClient("key", "claude-sonnet-4-5")
+    usage = SimpleNamespace(
+        input_tokens=100,
+        output_tokens=25,
+        cache_read_input_tokens=40,
+        cache_creation_input_tokens=10,
+    )
+    messages = _install_anthropic(client, [_AnthropicStream(["Hel", "lo"], usage)])
+    assert await client.complete([{"role": "user", "content": "hi"}]) == "Hello"
+    assert client.last_usage.as_dict() == {
+        "prompt_tokens": 150,
+        "cached_tokens": 40,
+        "completion_tokens": 25,
+        "calls": 1,
+    }
+    request = messages.requests[0]
+    assert "system" not in request
+    assert "temperature" not in request
+
+
+async def test_anthropic_sends_system_temperature_and_handles_none_cache() -> None:
+    client = AnthropicClient("key", "claude-sonnet-4-5", max_tokens=1024)
+    client.temperature = 0.0
+    usage = SimpleNamespace(
+        input_tokens=30,
+        output_tokens=12,
+        cache_read_input_tokens=None,
+        cache_creation_input_tokens=None,
+    )
+    messages = _install_anthropic(client, [_AnthropicStream(["ok"], usage)])
+    assert await client.complete([{"role": "user", "content": "hi"}], system="be concise") == "ok"
+    assert messages.requests[0] == {
+        "model": "claude-sonnet-4-5",
+        "max_tokens": 1024,
+        "messages": [{"role": "user", "content": "hi"}],
+        "system": "be concise",
+        "temperature": 0.0,
+    }
+    assert client.last_usage.as_dict() == {
+        "prompt_tokens": 30,
+        "cached_tokens": 0,
+        "completion_tokens": 12,
+        "calls": 1,
+    }
+
+
+async def test_anthropic_propagates_api_errors() -> None:
+    client = AnthropicClient("key", "claude-sonnet-4-5")
+    request = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+    error = anthropic.RateLimitError(
+        "rate limit exceeded",
+        response=httpx.Response(429, request=request),
+        body=None,
+    )
+    _install_anthropic(client, [error])
+    with pytest.raises(anthropic.RateLimitError):
+        await client.complete([{"role": "user", "content": "hi"}])
