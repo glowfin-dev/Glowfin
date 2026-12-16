@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 from typing import Any
 
@@ -12,6 +13,7 @@ from pydantic import SecretStr
 
 from glowfin.config import Config
 from glowfin.generation.llm import create_llm_client
+from glowfin.generation.llm.ollama import OllamaClient
 from glowfin.generation.llm.openai import GroqClient, OpenAIClient, is_daily_limit
 
 
@@ -204,3 +206,92 @@ async def test_servers_that_reject_a_temperature_still_answer() -> None:
     assert await client.complete([{"role": "user", "content": "hi"}]) == "ok"
     assert "temperature" not in completions.requests[1]
     assert client.temperature is None
+
+
+def _install_ollama_transport(monkeypatch: pytest.MonkeyPatch, handler: Any) -> list[httpx.Request]:
+    requests: list[httpx.Request] = []
+    real_async_client = httpx.AsyncClient
+
+    def _capture(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return handler(request)
+
+    transport = httpx.MockTransport(_capture)
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        lambda *args, **kwargs: real_async_client(transport=transport, **kwargs),
+    )
+    return requests
+
+
+async def test_ollama_streams_answer_and_records_final_line_usage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    lines = "\n".join(
+        [
+            json.dumps({"message": {"content": "Hel"}, "done": False}),
+            "",
+            json.dumps({"message": {"content": "lo"}, "done": False}),
+            json.dumps(
+                {"message": {"content": ""}, "done": True, "prompt_eval_count": 42, "eval_count": 9}
+            ),
+            json.dumps({"message": {"content": "ignored"}, "done": False}),
+        ]
+    )
+    requests = _install_ollama_transport(
+        monkeypatch, lambda _req: httpx.Response(200, content=lines.encode())
+    )
+    client = OllamaClient("http://localhost:11434/", "qwen2.5-coder:7b")
+    assert await client.complete([{"role": "user", "content": "hi"}]) == "Hello"
+    assert client.last_usage.as_dict() == {
+        "prompt_tokens": 42,
+        "cached_tokens": 0,
+        "completion_tokens": 9,
+        "calls": 1,
+    }
+    assert str(requests[0].url) == "http://localhost:11434/api/chat"
+    body = json.loads(requests[0].content)
+    assert body == {
+        "model": "qwen2.5-coder:7b",
+        "messages": [{"role": "user", "content": "hi"}],
+        "stream": True,
+    }
+
+
+async def test_ollama_sends_system_prompt_and_temperature_option(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    payload = json.dumps({"message": {"content": "ok"}, "done": True})
+    requests = _install_ollama_transport(
+        monkeypatch, lambda _req: httpx.Response(200, content=payload.encode())
+    )
+    client = OllamaClient("http://localhost:11434", "llama3.2")
+    client.temperature = 0.0
+    assert await client.complete([{"role": "user", "content": "hi"}], system="rules") == "ok"
+    body = json.loads(requests[0].content)
+    assert body == {
+        "model": "llama3.2",
+        "messages": [
+            {"role": "system", "content": "rules"},
+            {"role": "user", "content": "hi"},
+        ],
+        "stream": True,
+        "options": {"temperature": 0.0},
+    }
+    assert client.last_usage.as_dict() == {
+        "prompt_tokens": 0,
+        "cached_tokens": 0,
+        "completion_tokens": 0,
+        "calls": 1,
+    }
+
+
+async def test_ollama_raises_on_http_error_status(monkeypatch: pytest.MonkeyPatch) -> None:
+    _install_ollama_transport(
+        monkeypatch,
+        lambda _req: httpx.Response(500, json={"error": "model not found"}),
+    )
+    client = OllamaClient("http://localhost:11434", "missing-model")
+    with pytest.raises(httpx.HTTPStatusError):
+        await client.complete([{"role": "user", "content": "hi"}])
