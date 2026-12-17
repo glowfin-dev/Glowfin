@@ -17,6 +17,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Changes waiting for the next release are in [`changelog.d/`](https://github.com/glowfin-dev/Glowfin/tree/main/changelog.d/).
 
+## [0.4.0]
+
+### Changed
+
+- `glowfin index` now skips more build, cache, and downloaded dependency folders created by
+  common development tools. ([#81](https://github.com/glowfin-dev/Glowfin/issues/81))
+
 ## [0.3.0]
 
 ### Added
@@ -508,7 +515,8 @@ still read when the new names are absent.
   Observatory web UI (streaming chat, grounding ring, drift report).
 - CI/CD workflows, multi-stage Docker build, documentation, and an evaluation harness.
 
-[Unreleased]: https://github.com/glowfin-dev/Glowfin/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/glowfin-dev/Glowfin/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/glowfin-dev/Glowfin/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/glowfin-dev/Glowfin/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/glowfin-dev/Glowfin/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/glowfin-dev/Glowfin/compare/v0.1.2...v0.2.0
