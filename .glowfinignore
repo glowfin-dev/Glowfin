@@ -4,15 +4,28 @@
 # Dependencies / vendored code
 vendor/
 node_modules/
+bower_components/
 third_party/
 .venv/
 venv/
+.tox/
+.nox/
 
 # Build & distribution output
 dist/
 build/
 target/
 out/
+.next/
+.nuxt/
+.svelte-kit/
+.gradle/
+.dart_tool/
+.stack-work/
+dist-newstyle/
+zig-cache/
+.zig-cache/
+zig-out/
 *.egg-info/
 
 # Generated code
@@ -39,6 +52,9 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 .pytest_cache/
+.parcel-cache/
+.turbo/
+.terraform/
 
 # Version control & IDE
 .git/

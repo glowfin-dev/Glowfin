@@ -34,6 +34,34 @@ def test_default_patterns_exclude_junk(path: str) -> None:
 
 
 @pytest.mark.parametrize(
+    "folder",
+    [
+        ".next/",
+        ".nuxt/",
+        ".svelte-kit/",
+        ".parcel-cache/",
+        ".turbo/",
+        "bower_components/",
+        ".tox/",
+        ".nox/",
+        ".gradle/",
+        ".dart_tool/",
+        ".stack-work/",
+        "dist-newstyle/",
+        "zig-cache/",
+        ".zig-cache/",
+        "zig-out/",
+        ".terraform/",
+    ],
+)
+def test_build_folders_are_ignored_and_can_be_reincluded(folder: str) -> None:
+    path = f"project/{folder}generated.py"
+
+    assert IgnoreFilter().is_ignored(path) is True
+    assert IgnoreFilter([f"!{folder}"]).is_ignored(path) is False
+
+
+@pytest.mark.parametrize(
     "path",
     [
         "src/main.py",
