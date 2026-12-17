@@ -205,3 +205,82 @@ def test_queries_get_the_prefix_the_model_wants(tokenizer_files: dict[str, Path]
     embedder = CodeEmbedder(dimension=4, model=model)
     embedder.embed_query("beta")
     assert session.feeds[-1]["input_ids"].shape[1] == 2  # "alpha beta"
+
+
+def _fake_hub_cache(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, present: set[str]) -> None:
+    """Pretend only ``present`` files are in the Hugging Face cache (no network, no disk)."""
+
+    def cached(repo_id: str, filename: str, revision: str | None = None) -> str | None:
+        if filename not in present:
+            return None
+        path = tmp_path / filename.replace("/", "_")
+        path.write_text("x", encoding="utf-8")
+        return str(path)
+
+    monkeypatch.setattr("huggingface_hub.try_to_load_from_cache", cached)
+
+
+def test_half_downloaded_model_is_not_cached(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _fake_hub_cache(monkeypatch, tmp_path, {"tokenizer.json"})  # the weights never arrived
+    assert store.is_cached(registry.NLI) is False
+
+
+def test_locate_fetches_only_when_a_required_file_is_missing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    present = {"tokenizer.json"}  # half-downloaded: the ONNX weights are missing
+    _fake_hub_cache(monkeypatch, tmp_path, present)
+    calls: list[dict[str, Any]] = []
+
+    def snapshot(repo_id: str, **kwargs: Any) -> None:
+        calls.append({"repo_id": repo_id, **kwargs})
+        present.add(registry.NLI.onnx_file)
+
+    monkeypatch.setattr("huggingface_hub.snapshot_download", snapshot)
+    files = store.locate(registry.NLI)
+    assert len(calls) == 1
+    assert calls[0]["repo_id"] == registry.NLI.repo_id
+    assert calls[0]["revision"] == registry.NLI.revision
+    assert set(calls[0]["allow_patterns"]) >= set(registry.NLI.required_files)
+    assert set(calls[0]["allow_patterns"]) >= set(registry.OPTIONAL_FILES)
+    assert set(registry.NLI.required_files) <= set(files)
+
+
+def test_locate_without_download_refuses_a_half_downloaded_model(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _fake_hub_cache(monkeypatch, tmp_path, {"tokenizer.json"})
+
+    def no_network(*args: object, **kwargs: object) -> None:
+        raise AssertionError("allow_download=False must not touch the network")
+
+    monkeypatch.setattr("huggingface_hub.snapshot_download", no_network)
+    with pytest.raises(store.ModelNotAvailableError, match="glowfin models pull"):
+        store.locate(registry.NLI, allow_download=False)
+
+
+def test_locate_names_the_files_a_download_did_not_provide(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _fake_hub_cache(monkeypatch, tmp_path, set())
+    monkeypatch.setattr("huggingface_hub.snapshot_download", lambda *a, **k: None)
+    with pytest.raises(store.ModelNotAvailableError, match="onnx/model.onnx") as info:
+        store.locate(registry.NLI)
+    assert "tokenizer.json" in str(info.value)
+
+
+def test_failed_download_becomes_a_user_facing_error(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _fake_hub_cache(monkeypatch, tmp_path, set())
+
+    def offline(*args: object, **kwargs: object) -> None:
+        raise OSError("network unreachable")
+
+    monkeypatch.setattr("huggingface_hub.snapshot_download", offline)
+    with pytest.raises(store.ModelNotAvailableError, match="glowfin models pull") as info:
+        store.locate(registry.NLI)
+    assert isinstance(info.value.__cause__, OSError)
+    assert "network unreachable" in str(info.value)
