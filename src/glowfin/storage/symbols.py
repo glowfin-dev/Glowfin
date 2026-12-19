@@ -407,6 +407,8 @@ class SymbolTable:
             return None
         root = ref.qualifier.split(".", 1)[0].split("(", 1)[0] if ref.qualifier else ""
         family = _language_family(ref.file)
+        if family == "ocaml" and (not ref.qualifier or ref.qualifier[0].isupper()):
+            return self._ocaml_resolve(ref, candidates)
         own = self._own_method(ref, candidates, family)
         if own is not None:
             return own
@@ -497,6 +499,24 @@ class SymbolTable:
         if family == "go":
             return None  # other packages only as `pkg.Name`
         return candidates[0] if len(candidates) == 1 else None
+
+    def _ocaml_resolve(self, ref: RefRow, candidates: list[DefRow]) -> DefRow | None:
+        """What `run x` or `Foo.run x` reaches, trying the modules around the call from the inside
+        out, then those the file opens. A file is a module, in one named after its folder."""
+        around = self.enclosing(ref.file, ref.line)
+        here = _ocaml_path(ref.file, around.qualified_name if around else "")
+        for opened in ("", *self.imports.get(ref.file, {})):
+            path = [normalise(m) for m in f"{opened}.{ref.qualifier}".split(".") if m]
+            for depth in range(len(here), -1, -1):
+                found = []
+                for d in candidates:
+                    folder, *modules = _ocaml_path(d.file, d.parent)
+                    root = folder if depth else normalise(posixpath.basename(folder))
+                    if d.kind == "function" and [root, *modules] == here[:depth] + path:
+                        found.append(d)
+                if found:
+                    return found[0] if len(found) == 1 else None
+        return None
 
     def _go_reaches(self, from_file: str, def_file: str) -> bool:
         """Whether Go code in ``from_file`` can call a method defined in ``def_file`` on some
@@ -705,6 +725,7 @@ _LANGUAGE_FAMILIES = {
     ".php": "php",
     ".cs": "csharp",
     ".swift": "swift",
+    **dict.fromkeys((".ml", ".mli"), "ocaml"),
     ".sql": "sql",
 }
 
@@ -751,6 +772,12 @@ def _object_of_type(qualifier: str, d: DefRow) -> bool:
         segments = {posixpath.splitext(part)[0] for part in d.file.split("/")}
         return before in segments
     return True
+
+
+def _ocaml_path(file: str, inside: str) -> list[str]:
+    """Where OCaml code is: its folder, the module its file is, and the modules inside that."""
+    folder, name = posixpath.split(posixpath.splitext(file)[0])
+    return [folder, normalise(name), *(normalise(m) for m in inside.split(".") if m)]
 
 
 def _language_family(path: str) -> str | None:

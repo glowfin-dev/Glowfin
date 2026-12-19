@@ -162,7 +162,7 @@ chunking settings change, or with `glowfin index --full`.
   signature, doc comment, enclosing definition), every **call site** (name and what it was called
   on) and the **imports** (local name, module, imported name)
 - Languages: Python, Go, JavaScript, TypeScript (and TSX), Rust, C, C++, Java, Ruby, PHP, C#,
-  Kotlin, Swift and Bash. JS/TS functions bound to a `const` count as functions
+  Kotlin, Swift, Bash and OCaml. JS/TS functions bound to a `const` count as functions
 - A definition's span includes its decorators and the doc comment directly above it
 
 ### documents.py: Docs, config and build files

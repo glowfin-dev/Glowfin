@@ -28,6 +28,7 @@ extensions are skipped.
 | Kotlin | `kotlin` | `.kt`, `.kts` |
 | Swift | `swift` | `.swift` |
 | Bash | `bash` | `.sh`, `.bash`, `.zsh` |
+| OCaml | `ocaml` | `.ml`, `.mli` |
 | SQL | `sql` | `.sql` |
 
 Documentation, configuration and build files:

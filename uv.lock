@@ -522,6 +522,7 @@ dependencies = [
     { name = "tree-sitter-java" },
     { name = "tree-sitter-javascript" },
     { name = "tree-sitter-kotlin" },
+    { name = "tree-sitter-ocaml" },
     { name = "tree-sitter-php" },
     { name = "tree-sitter-python" },
     { name = "tree-sitter-ruby" },
@@ -579,6 +580,7 @@ requires-dist = [
     { name = "tree-sitter-java", specifier = ">=0.21.0" },
     { name = "tree-sitter-javascript", specifier = ">=0.21.0" },
     { name = "tree-sitter-kotlin", specifier = ">=1.1.0" },
+    { name = "tree-sitter-ocaml", specifier = ">=0.26.0" },
     { name = "tree-sitter-php", specifier = ">=0.24" },
     { name = "tree-sitter-python", specifier = ">=0.21.0" },
     { name = "tree-sitter-ruby", specifier = ">=0.23.1" },
@@ -2043,6 +2045,22 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/08/dc/4944abf3a8bc630262e93e0857bd7044d521995c1f6af50650e4fe1fdde0/tree_sitter_kotlin-1.1.0-cp39-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:5960034a5c5bcc7ccb21dc7a29e4267ac4f0ef37884f39d75695eac7f004deff", size = 328921, upload-time = "2025-01-09T19:02:10.346Z" },
     { url = "https://files.pythonhosted.org/packages/24/c9/5cca0a44db41224f7f10992450af17ff432c1a336852efb312246d5705e5/tree_sitter_kotlin-1.1.0-cp39-abi3-win_amd64.whl", hash = "sha256:d4d3f330f515ba8b91da04a5335eb9ff3ce071c7b7855958912f2560f6e14976", size = 315933, upload-time = "2025-01-09T19:02:12.637Z" },
     { url = "https://files.pythonhosted.org/packages/fb/b9/12fa97f63d2b7517c6f5d16938f0c5bfe84d925c652c75ff1c5e29bf6a44/tree_sitter_kotlin-1.1.0-cp39-abi3-win_arm64.whl", hash = "sha256:e030f127a7d07952907adb9070248bd42fb86dc76fd92744727551b50e131ee7", size = 310414, upload-time = "2025-01-09T19:02:16.23Z" },
+]
+
+[[package]]
+name = "tree-sitter-ocaml"
+version = "0.26.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/e7/1d/3201aa4f0a2450ba50e1ebfd12ed36f36f76cdf72ac73d6a1717b70b922e/tree_sitter_ocaml-0.26.0.tar.gz", hash = "sha256:898a17c23dc93961ea4e317ed0edc990811a9eaa032034905b3197e19b08ce80", size = 2878269, upload-time = "2026-09-13T14:45:56.155Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/4d/af/43b9f7b6518dc706b17e88635a4442000d095a24f5275aeb20bf2b82163c/tree_sitter_ocaml-0.26.0-cp310-abi3-macosx_10_9_x86_64.whl", hash = "sha256:fe9f2fa352bd74d008b8bf63c5293de2c07b7522f5fc4b9d564fbd572737abc2", size = 1088939, upload-time = "2026-09-13T14:45:45.145Z" },
+    { url = "https://files.pythonhosted.org/packages/6e/57/7ccdf4785fb2ebb8052eb9fcf46b7977ed7efb6e727cd7c6b4f92ffae93e/tree_sitter_ocaml-0.26.0-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:b680891bc13d1231ff93a02a3c6e8e43be95a239db9bb2517471cfd7d780b2ac", size = 1188338, upload-time = "2026-09-13T14:45:46.651Z" },
+    { url = "https://files.pythonhosted.org/packages/c1/6e/14719208f923b0d7a970d6cf56b441c3831c7a39c12ca772e67422ccefcd/tree_sitter_ocaml-0.26.0-cp310-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:679d8077bafb6a1304154e5ce1dbbce1812d6c38f5984509131849d3b93deba3", size = 1148323, upload-time = "2026-09-13T14:45:47.954Z" },
+    { url = "https://files.pythonhosted.org/packages/2c/11/5c7fcc4743cad0c22948ec56c521ce685ef9a4556c8cefa064be61f2b208/tree_sitter_ocaml-0.26.0-cp310-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:cf83ceb4f85026246d0c1d2364c50f270e9e99e106831e6b9c92bb7ebec75514", size = 1147266, upload-time = "2026-09-13T14:45:49.303Z" },
+    { url = "https://files.pythonhosted.org/packages/fe/bb/8fe2a6f7a8c00778c776c733e4e48e1bb5942df24e000fd93804be4efde7/tree_sitter_ocaml-0.26.0-cp310-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:4d6df3042222e8117111b15e10a8442d95c65ff119b5ba2cfe422cc6de83f77e", size = 1146209, upload-time = "2026-09-13T14:45:50.585Z" },
+    { url = "https://files.pythonhosted.org/packages/62/87/e1fe22b6f28817a95c41aa08cfb63ab50adb56f46cfe551359ac28e2e611/tree_sitter_ocaml-0.26.0-cp310-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:b4dc579f83044a7f8dfbe06a29c62b9eee44d1f98f7e894a5248796471631b18", size = 1145938, upload-time = "2026-09-13T14:45:52.029Z" },
+    { url = "https://files.pythonhosted.org/packages/b3/a7/218cf6600e0967f20b087ec5810420a11ebef8f6f67d235d1769ef721a77/tree_sitter_ocaml-0.26.0-cp310-abi3-win_amd64.whl", hash = "sha256:828a59dd11c5c11db7cbee516571782d3c85fd8dfeaa5fc42179f1c97d5c9b80", size = 1091354, upload-time = "2026-09-13T14:45:53.237Z" },
+    { url = "https://files.pythonhosted.org/packages/0c/f5/9dbbdd5b08dd6dffbe40062cbe42733ef33240e12fbce8a2352bbbb4bb01/tree_sitter_ocaml-0.26.0-cp310-abi3-win_arm64.whl", hash = "sha256:187972f78109a449e6a3c8a6b847fce28670174a6ad36798e0f8a76000a5f512", size = 1089893, upload-time = "2026-09-13T14:45:54.639Z" },
 ]
 
 [[package]]

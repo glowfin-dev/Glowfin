@@ -429,3 +429,27 @@ def test_python_imports_re_exports_fixtures_and_attributes() -> None:
     assert calls[("tests/test_instance.py", "", "purge_module")] == "tests/conftest.py:purge_module"
     assert calls[("src/flask/ctx.py", "self.items", "append")] is None  # a list's
     assert calls[("src/flask/ctx.py", "self", "push")] == "src/flask/ctx.py:Stack.push"
+
+
+def test_ocaml_calls_resolve_through_modules(tmp_path: Path) -> None:
+    files = {
+        "lib/files.ml": "let save x = x\nmodule Sub = struct let deep x = save x end\n",
+        "lib/list.ml": "type map = int\nlet map f x = f x\nlet twice x = map x\n",
+        "lib/use.ml": "open Files\nlet opened x = save x\nlet nested x = Files.Sub.deep x\n",
+        "bin/main.ml": (
+            "let library x = Lib.Files.save x\n"
+            "let unopened x = save x\n"
+            "let standard x = List.map x\n"  # not lib/list.ml
+            "let other x = Base.Files.save x\n"  # another project's
+        ),
+    }
+    parser, chunker = TreeSitterParser(), SemanticChunker(merge_tokens=0, min_tokens=1)
+    store = SymbolStore("ocaml", tmp_path)
+    parsed = [parser.parse_file(path, source, "ocaml") for path, source in files.items()]
+    store.replace_files([file_symbols(p, chunker.chunk_file(p)) for p in parsed])
+    table = store.load()
+    calls = {d.name: [c.qualified_name for _, c in table.calls_in(d)] for d in table.defs}
+    assert calls["deep"] == calls["opened"] == calls["library"] == ["save"]
+    assert calls["nested"] == ["Sub.deep"]
+    assert calls["twice"] == ["map"]  # the function, not the type
+    assert calls["unopened"] == calls["standard"] == calls["other"] == []
