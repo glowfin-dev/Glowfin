@@ -49,6 +49,7 @@ _GRAMMAR_MODULES: dict[str, tuple[str, str]] = {
     "kotlin": ("tree_sitter_kotlin", "language"),
     "swift": ("tree_sitter_swift", "language"),
     "bash": ("tree_sitter_bash", "language"),
+    "dart": ("tree_sitter_dart", "language"),
 }
 
 _JS_DEFINITIONS = {
@@ -150,6 +151,12 @@ _DEFINITION_TYPES: dict[str, dict[str, str]] = {
         "init_declaration": "constructor",
     },
     "bash": {"function_definition": "function"},
+    "dart": {
+        "class_definition": "class",
+        "method_signature": "method",
+        "function_signature": "function",
+        "constructor_signature": "constructor",
+    },
 }
 
 # Call-site node types per grammar.
@@ -174,6 +181,7 @@ _CALL_TYPES: dict[str, set[str]] = {
     "kotlin": {"call_expression"},
     "swift": {"call_expression"},
     "bash": {"command"},
+    "dart": {"selector"},
 }
 
 # Kinds that hold other definitions; a function directly inside a class-like one is a method.
@@ -369,11 +377,26 @@ class _Extractor:
 
     def _collect(self, node: Node, parent: Definition | None) -> list[Definition]:
         found: list[Definition] = []
-        for child in node.named_children:
+        children = node.named_children
+        i = 0
+        while i < len(children):
+            child = children[i]
             match = self._definition(child, parent)
             if match is not None:
                 definition, body = match
-                definition.children = self._collect(body, definition)
+                if (
+                    self.grammar == "dart"
+                    and child.type in {"function_signature", "method_signature"}
+                    and i + 1 < len(children)
+                    and children[i + 1].type == "function_body"
+                ):
+                    func_body = children[i + 1]
+                    definition.end_line = func_body.end_point[0] + 1
+                    definition.children = self._collect(func_body, definition)
+                    i += 2
+                else:
+                    definition.children = self._collect(body, definition)
+                    i += 1
                 found.append(definition)
                 continue
             if child.type in self.call_types:
@@ -381,6 +404,7 @@ class _Extractor:
             elif self._is_import(child):
                 self._import(child)
             found.extend(self._collect(child, parent))
+            i += 1
         return found
 
     def _definition(self, node: Node, parent: Definition | None) -> tuple[Definition, Node] | None:
@@ -481,6 +505,10 @@ class _Extractor:
     # --- names, signatures, docs ----------------------------------------------------------
 
     def _name(self, node: Node) -> str | None:
+        if self.grammar == "dart" and node.type == "method_signature":
+            for child in node.named_children:
+                if child.type in {"function_signature", "getter_signature", "setter_signature"}:
+                    return self._name(child)
         if node.type == "impl_item":  # Rust: the implementing type, not the trait or generics
             return self._rust_type_name(node.child_by_field_name("type"))
         if node.type == "type_declaration":  # Go: the name lives in the type_spec
@@ -545,6 +573,25 @@ class _Extractor:
     # --- references and imports -----------------------------------------------------------
 
     def _reference(self, node: Node) -> None:
+        if self.grammar == "dart":
+            if not any(c.type == "argument_part" for c in node.named_children):
+                return  # skip `.field` or `[index]` selectors
+            prev = node.prev_named_sibling
+            if prev is None:
+                return
+            if prev.type == "identifier":
+                name, qualifier = self._text(prev), ""
+            elif prev.type == "selector":
+                target = prev.prev_named_sibling
+                qualifier = self._text(target) if target is not None else ""
+                name = self._text(prev).lstrip("?.")
+            else:
+                return
+            if _IDENT_RE.fullmatch(name):
+                self.references.append(
+                    Reference(name, _WS_RE.sub("", qualifier)[:80], node.start_point[0] + 1)
+                )
+            return
         callee: Node | None
         if node.type == "command":  # bash: `name args`
             callee = node.child_by_field_name("name")

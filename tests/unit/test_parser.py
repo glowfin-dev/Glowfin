@@ -154,6 +154,12 @@ def test_imports_per_language(parser: TreeSitterParser) -> None:
         ),
         ("bash", "a.sh", "deploy() {\n  echo hi\n}\n", {"deploy"}),
         ("rust", "a.rs", "struct S;\nimpl S {\n    fn go(&self) {}\n}\n", {"S", "S.go"}),
+        (
+            "dart",
+            "a.dart",
+            "class Foo {\n  int greet(String n) { return 1; }\n}\n",
+            {"Foo", "Foo.greet"},
+        ),
     ],
 )
 def test_more_languages(
@@ -229,3 +235,29 @@ impl Trait for &'static [u8] {
     names = set(_defs(parser.parse_file("a.rs", source, "rust")))
     assert {"Printer.write_line", "Printer.fmt", "Name.from"} <= names
     assert not any(n.startswith(("<anonymous>", "Display", "From")) for n in names)
+
+
+def test_dart_definitions_and_calls(parser: TreeSitterParser) -> None:
+    source = """\
+class MyWidget {
+  final String name;
+  MyWidget(this.name);
+
+  void greet() {
+    print(name);
+  }
+}
+
+void helper() {}
+
+void main() {
+  var w = MyWidget('hi');
+  w.greet();
+  helper();
+}
+"""
+    parsed = parser.parse_file("app.dart", source, "dart")
+    defs = _defs(parsed)
+    assert {"MyWidget", "MyWidget.MyWidget", "MyWidget.greet", "helper", "main"} <= set(defs)
+    refs = {(r.name, r.qualifier) for r in parsed.references}
+    assert {("print", ""), ("MyWidget", ""), ("greet", "w"), ("helper", "")} <= refs

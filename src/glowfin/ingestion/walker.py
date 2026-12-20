@@ -59,6 +59,7 @@ EXTENSION_LANGUAGES: dict[str, str] = {
     ".bash": "bash",
     ".zsh": "bash",
     ".sql": "sql",
+    ".dart": "dart",
 }
 
 # Docs, configuration and build files (indexed when ``[index] include_docs`` is on).
