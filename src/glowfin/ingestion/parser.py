@@ -686,6 +686,7 @@ class _Extractor:
             "import_spec",
             "import_declaration",
             "open_module",
+            "local_open_expression",
         }
 
     def _import(self, node: Node) -> None:
@@ -693,9 +694,14 @@ class _Extractor:
             self._python_import(node)
         elif self.grammar in {"javascript", "typescript", "tsx"}:
             self._js_import(node)
-        elif node.type == "open_module":  # OCaml
-            module = self._text(node.child_by_field_name("module"))
-            self.imports.append(Import(module, module, "*"))
+        elif self.language == "ocaml":  # `open Foo`, `let open Foo in ...`, `Foo.(...)`
+            opened = next((c for c in node.named_children if c.type == "module_path"), None)
+            module = self._text(opened)
+            if module and not self._ocaml_local(node, module.split(".")[0]):
+                # In effect from here to the end of what holds it, so the lines are kept.
+                scope = node.parent if node.type == "open_module" and node.parent else node
+                lines = f"{node.start_point[0] + 1}-{scope.end_point[0] + 1}"
+                self.imports.append(Import(f"{module}:{lines}", module, "*"))
         elif node.type == "import_spec":  # Go
             path = node.child_by_field_name("path")
             alias = node.child_by_field_name("name")

@@ -272,6 +272,15 @@ class SymbolTable:
         self._refs_by_file: dict[str, list[RefRow]] | None = None
         self._type_names = {d.name for d in defs if d.kind in _TYPE_KINDS}
         self._go_reach: dict[tuple[str, str], bool] = {}
+        # OCaml functions by folder, modules and name; and, for `Lib.Foo.run`, by the name of the
+        # folder (after a None, which no folder is called).
+        self._ocaml_functions: dict[tuple[str | None, ...], list[DefRow]] = defaultdict(list)
+        for d in defs:
+            if d.kind == "function" and _language_family(d.file) == "ocaml":
+                folder, *modules = _ocaml_path(d.file, d.parent)
+                library = normalise(posixpath.basename(folder))
+                self._ocaml_functions[(folder, *modules, d.name)].append(d)
+                self._ocaml_functions[(None, library, *modules, d.name)].append(d)
 
     # --- lookups --------------------------------------------------------------------------------
 
@@ -402,13 +411,13 @@ class SymbolTable:
         return target
 
     def _resolve(self, ref: RefRow) -> DefRow | None:
+        if _language_family(ref.file) == "ocaml":
+            return self._ocaml_resolve(ref)
         candidates = first_overloads(_same_language(self.by_name.get(ref.name, []), ref.file))
         if not candidates:
             return None
         root = ref.qualifier.split(".", 1)[0].split("(", 1)[0] if ref.qualifier else ""
         family = _language_family(ref.file)
-        if family == "ocaml" and (not ref.qualifier or ref.qualifier[0].isupper()):
-            return self._ocaml_resolve(ref, candidates)
         own = self._own_method(ref, candidates, family)
         if own is not None:
             return own
@@ -500,22 +509,40 @@ class SymbolTable:
             return None  # other packages only as `pkg.Name`
         return candidates[0] if len(candidates) == 1 else None
 
-    def _ocaml_resolve(self, ref: RefRow, candidates: list[DefRow]) -> DefRow | None:
-        """What `run x` or `Foo.run x` reaches, trying the modules around the call from the inside
-        out, then those the file opens. A file is a module, in one named after its folder."""
+    def _ocaml_resolve(self, ref: RefRow) -> DefRow | None:
+        """What `run x`, `Foo.run x` or `obj#run` reaches. A function is looked for in the modules
+        around the call, from the inside out, then in those open there, last one first. A file is
+        a module, in one named after its folder."""
         around = self.enclosing(ref.file, ref.line)
-        here = _ocaml_path(ref.file, around.qualified_name if around else "")
-        for opened in ("", *self.imports.get(ref.file, {})):
-            path = [normalise(m) for m in f"{opened}.{ref.qualifier}".split(".") if m]
-            for depth in range(len(here), -1, -1):
-                found = []
-                for d in candidates:
-                    folder, *modules = _ocaml_path(d.file, d.parent)
-                    root = folder if depth else normalise(posixpath.basename(folder))
-                    if d.kind == "function" and [root, *modules] == here[:depth] + path:
-                        found.append(d)
-                if found:
-                    return found[0] if len(found) == 1 else None
+        inside = around.qualified_name if around else ""
+        if ref.qualifier and not ref.qualifier[0].isupper():  # an object: only a method, if its
+            found = [  # class is the one around the call or is named like the object
+                d
+                for d in self.by_name.get(ref.name, [])
+                if d.kind == "method"
+                and _language_family(d.file) == "ocaml"
+                and (
+                    d.file == ref.file and inside.startswith(f"{d.parent}.")
+                    if ref.qualifier == "self"
+                    else normalise(d.parent.rpartition(".")[2]) == normalise(ref.qualifier)
+                )
+            ]
+            return found[0] if len(found) == 1 else None
+        here = _ocaml_path(ref.file, inside)
+        opened = [""]
+        for name, (module, _) in reversed(self.imports.get(ref.file, {}).items()):
+            start, _, end = name.rpartition(":")[2].partition("-")
+            if int(start) <= ref.line <= int(end):
+                opened.append(module)
+        for module in opened:
+            path = [normalise(m) for m in f"{module}.{ref.qualifier}".split(".") if m]
+            places: list[list[str | None]] = [[*here[:n]] for n in range(len(here), 0, -1)]
+            places.append([None])
+            for place in places:
+                functions = self._ocaml_functions.get((*place, *path, ref.name))
+                if functions:
+                    functions = first_overloads(functions)
+                    return functions[0] if len(functions) == 1 else None
         return None
 
     def _go_reaches(self, from_file: str, def_file: str) -> bool:
