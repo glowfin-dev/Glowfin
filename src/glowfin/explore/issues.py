@@ -91,13 +91,13 @@ _RUBY_FRAME_RE = re.compile(
 )
 _PATH_LINE_RE = re.compile(
     r"(?<![\w/.@-])(?P<path>(?:[A-Za-z]:)?/?(?:[\w.@+-]+/)*[\w.@+-]+\."
-    r"(?:go|rs|py|rb|c|h|cc|cpp|hpp|java|kt|ts|tsx|js|jsx|mjs|cjs|php|cs|swift|scala)):"
+    r"(?:go|rs|py|rb|c|h|cc|cpp|hpp|java|kt|ts|tsx|js|jsx|mjs|cjs|php|cs|swift|scala|ml|mli)):"
     r"(?P<line>\d+)"
 )
 _GO_FUNC_RE = re.compile(r"^\s*(?:[\w.-]+/)*[\w.-]+\.(?:\(\*?(?P<type>\w+)\)\.)?(?P<func>\w+)\(")
 _PATH_RE = re.compile(
     r"(?<![\w/.@-])(?P<path>(?:[\w.@+-]+/)+[\w.@+-]+\.[A-Za-z0-9]{1,5}|[\w.-]+\."
-    r"(?:go|rs|py|rb|java|kt|ts|tsx|js|jsx|mjs|vue|svelte|c|h|cc|cpp|hpp|php|cs|swift|toml|"
+    r"(?:go|rs|py|rb|java|kt|ts|tsx|js|jsx|mjs|vue|svelte|c|h|cc|cpp|hpp|php|cs|swift|ml|mli|toml|"
     r"yaml|yml))(?![\w/])"
 )
 # The message of an exception or error line, as the code that raises it would have it.

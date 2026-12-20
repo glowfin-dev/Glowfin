@@ -77,7 +77,7 @@ _FLAG_RE = re.compile(r"^--[A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)*$")
 _IDENT_RE = re.compile(r"^[A-Za-z_][\w]*(?:(?:\.|::|#)[A-Za-z_][\w]*)*(?:\(\))?$")
 _PATH_EXT_RE = re.compile(
     r"\.(py|pyi|md|rst|toml|ya?ml|json|jsonc|cfg|ini|conf|sh|bash|ts|tsx|js|jsx|mjs|cjs|go|rs|"
-    r"java|kt|rb|php|cs|swift|c|h|cc|cpp|hpp|sql|proto|tf|lock|example|env|tmpl|tpl|j2|"
+    r"java|kt|rb|php|cs|swift|ml|mli|c|h|cc|cpp|hpp|sql|proto|tf|lock|example|env|tmpl|tpl|j2|"
     r"html|css|scss|vue|svelte|xml|gradle|mk|dockerfile)$",
     re.IGNORECASE,
 )

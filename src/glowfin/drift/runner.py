@@ -700,7 +700,7 @@ async def _anchor_hits(store: Any, anchors: list[str]) -> tuple[list[IndexChunk]
 _SECTION_CHUNKS = 2
 _FILE_NAME_RE = re.compile(
     r"(?<![\w/.-])((?:[\w.-]+/)*[\w-]+\.(?:py|go|rs|ts|tsx|js|jsx|mjs|java|kt|rb|php|cs|c|h|cc|"
-    r"cpp|hpp|swift|scala|sh))(?![\w/-])"
+    r"cpp|hpp|swift|scala|sh|ml|mli))(?![\w/-])"
 )
 
 
