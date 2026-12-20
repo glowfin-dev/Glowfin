@@ -547,7 +547,9 @@ _CODE_FILE_RE = re.compile(
     r"php|cs|kt|kts|swift|sh|bash|zsh|scala|ex|exs|lua|pl|ps1)$"
 )
 _SHELL_FILE_RE = re.compile(r"\.(sh|bash|zsh)$")
-_COMMENT_RE = re.compile(r"^\s*(?:#(?!\s*(?:if|ifdef|ifndef|elif|define|undef)\b)|//|/\*|\*|--|;)")
+_COMMENT_RE = re.compile(
+    r"^\s*(?:#(?!\s*(?:if|ifdef|ifndef|elif|define|undef)\b)|//|/\*|\*|--|;|\(\*+(?:\s|$))"
+)
 _COMMAND_DIRS = frozenset({"cmd", "cmds", "command", "commands", "cli", "subcommands", "bin"})
 # The most lines of today's code read for one name; a word used more than this is too common
 # to tell, and counts as still defined.

@@ -33,6 +33,7 @@ import json
 import re
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
+from itertools import accumulate
 from typing import TYPE_CHECKING, Any
 
 from glowfin.generation.citations import label
@@ -397,7 +398,9 @@ _LINE_NUMBER_RE = re.compile(r"^\s*\d+\s*\|", re.MULTILINE)  # "41 | " as excerp
 _SQUASH_RE = re.compile(r"[\s`'\"]+")
 # Comment lines: `//`, `/*`, ` * `, `# ` (not `#define` or `#[derive]`), `-- `, `<!--`, `;;`.
 COMMENT_LINE_RE = re.compile(r"^\s*(?://|/\*|\*(?:\s|/|$)|#(?:\s|!|#|$)|--\s|<!--|;;)")
-_COMMENT_MARK_RE = re.compile(r"^\s*(?://+|/\*+|\*+(?=\s|/|$)|#+(?=\s|!|$)|--(?=\s)|<!--|;;)")
+_COMMENT_MARK_RE = re.compile(
+    r"^\s*(?://+|/\*+|\*+(?=\s|/|$)|#+(?=\s|!|$)|--(?=\s)|<!--|;;|\(\*+(?=\s|$))"
+)
 _WORDS_RE = re.compile(r"[a-z0-9.]+")
 
 
@@ -466,19 +469,22 @@ def _only_documentation(found: list[int], excerpts: list[ContextExcerpt]) -> boo
     """Whether the non-blank lines at ``found`` (counted across ``excerpts``) are all
     documentation: comments or docstrings."""
     lines = [line for e in excerpts for line in e.lines]
-    prose = [flag for e in excerpts for flag in documentation_lines(e.lines)]
+    prose = [flag for e in excerpts for flag in documentation_lines(e.lines, e.language)]
     written = [n for n in found if lines[n].strip()]
     return bool(written) and all(prose[n] for n in written)
 
 
+_STRING_RE = re.compile(r'"(?:\\.|[^"\\])*"')
 _TRIPLE_QUOTES = ('"""', "'''")
 # Code that opens a string literal: `x = """`, `f("""`, `return """`.
 _OPENS_STRING_RE = re.compile(r"(?:[=(\[{,:+]|\breturn|\byield)\s*[rbuRBUfF]{0,2}$")
 
 
-def documentation_lines(lines: Sequence[str]) -> list[bool]:
+def documentation_lines(lines: Sequence[str], language: str = "") -> list[bool]:
     """Which of ``lines`` are documentation, not code: comment lines, block comments and Python
     docstrings, also when the lines start inside one (an excerpt cut out of a long function)."""
+    if language == "ocaml":
+        return _ocaml_documentation_lines(lines)
     flags: list[bool] = []
     closing = _starts_inside(lines)  # the delimiter that ends the comment or docstring we're in
     for line in lines:
@@ -500,6 +506,19 @@ def documentation_lines(lines: Sequence[str]) -> list[bool]:
                 closing = "*/"
             continue
         flags.append(bool(COMMENT_LINE_RE.match(line)))
+    return flags
+
+
+def _ocaml_documentation_lines(lines: Sequence[str]) -> list[bool]:
+    """Which of ``lines`` are ``(* ... *)`` comments, which can hold other comments."""
+    code = [_STRING_RE.sub("", line) for line in lines]
+    changes = [line.count("(*") - line.count("*)") for line in code]
+    # A comment closed more often than opened was already open where the excerpt starts.
+    depth = max(0, -min(accumulate(changes), default=0))
+    flags = []
+    for line, change in zip(code, changes, strict=True):
+        flags.append(depth > 0 or line.lstrip().startswith("(*"))
+        depth += change
     return flags
 
 

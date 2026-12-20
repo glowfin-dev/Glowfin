@@ -468,3 +468,20 @@ async def test_a_quote_under_a_misspelled_key_still_counts() -> None:
     llm = ScriptedLLM([_verdict("incorrect")], reply)
     (judged,) = await StatementJudge(llm).judge([_item("The timeout is 60 seconds.")])  # type: ignore[arg-type]
     assert judged.verdict == "incorrect"
+
+
+def test_ocaml_comments_are_documentation() -> None:
+    from glowfin.drift.judge import documentation_lines
+
+    def flags(*lines: str) -> list[bool]:
+        return documentation_lines(lines, "ocaml")
+
+    assert flags("(** Returns 5. *)", "let f () = 6 (* not 5 *)") == [True, False]
+    # Comments nest, and can start after code or before the excerpt does.
+    assert flags("(* a", "(* b *)", "c *)", "let x = 1") == [True, True, True, False]
+    assert flags("let x = 1 (* a", "b *)", "let y = 2") == [False, True, False]
+    assert flags("ends here. *)", "let x = 1") == [True, False]
+    # An operator, a pattern in a string and a line of multiplication are code.
+    assert flags("let f = ( * )", 'let g = "(*.ml"', "  * 2") == [False, False, False]
+    # `(*` is a pointer in C.
+    assert documentation_lines(["(*f)(x);", "x = 1;"], "c") == [False, False]

@@ -114,7 +114,7 @@ def chunk_header(chunk: IndexChunk) -> str:
     return header
 
 
-_COMMENT_MARK_RE = re.compile(r"^\s*(?:/{2,3}!?|#+|--|\*+/?|/\*+\*?|\"{3}|'{3})\s?")
+_COMMENT_MARK_RE = re.compile(r"^\s*(?:/{2,3}!?|#+|--|\*+/?|/\*+\*?|\(\*+(?=\s)|\"{3}|'{3})\s?")
 _SENTENCE_END_RE = re.compile(r"(?<=[.!?])\s")
 _SUMMARY_CHARS = 200
 
