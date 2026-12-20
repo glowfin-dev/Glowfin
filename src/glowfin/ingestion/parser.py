@@ -617,16 +617,45 @@ class _Extractor:
         callee = node.child_by_field_name(side)
         if callee is None or callee.type not in {"value_path", "method_invocation"}:
             return
-        qualifier, _, name = self._text(callee).replace("#", ".").rpartition(".")
-        scope = node.parent
-        while scope is not None and not qualifier:  # a parameter or local function isn't a call
-            binders = [c for c in scope.named_children if c.type == "parameter"]
-            if scope.type in {"let_expression", "match_case"}:
-                binders.append(scope.named_children[0])
-            if any(name in re.findall(r"[\w']+", self._text(b).split("=")[0]) for b in binders):
-                return
-            scope = scope.parent
+        if callee.type == "method_invocation":
+            name = self._text(callee.child_by_field_name("method"))
+            qualifier = self._text(callee.child_by_field_name("object")).rpartition(".")[2]
+            if qualifier == self._ocaml_self(node):
+                qualifier = "self"
+        else:
+            qualifier, _, name = self._text(callee).rpartition(".")
+            if self._ocaml_local(node, qualifier.split(".")[0] or name):
+                return  # a parameter or a local name, so not a definition the table knows
         self.references.append(Reference(name, qualifier[:80], callee.start_point[0] + 1))
+
+    def _ocaml_self(self, node: Node) -> str:
+        """What the object around ``node`` calls itself: ``this`` in ``object (this) ... end``."""
+        scope = node.parent
+        while scope is not None and scope.type != "object_expression":
+            scope = scope.parent
+        return self._text(scope.child_by_field_name("self")) if scope is not None else ""
+
+    def _ocaml_local(self, node: Node, name: str) -> bool:
+        """Whether a parameter, a functor's parameter, a ``match`` case or a ``let ... in`` around
+        ``node`` binds ``name``."""
+        inner, scope = node, node.parent
+        while scope is not None:
+            binders: list[Node | None] = []
+            if scope.type == "match_case":
+                binders = [scope.child_by_field_name("pattern")]
+            elif scope.type == "let_expression":
+                let = scope.named_children[0]
+                # `let f = f x in`: the second `f` is the one outside, unless it's `let rec`.
+                if let != inner or any(c.type == "rec" for c in let.children):
+                    binders = [b.child_by_field_name("pattern") for b in let.named_children]
+            elif scope.type not in {"structure", "compilation_unit"}:
+                binders = [c for c in scope.named_children if c.type.endswith("parameter")]
+            if any(
+                name == self._text(n) for b in binders if b is not None for n in _ocaml_names(b)
+            ):
+                return True
+            inner, scope = scope, scope.parent
+        return False
 
     def _callee_parts(self, callee: Node, call: Node) -> tuple[str, str]:
         if callee is call:  # name/object stored as fields on the call (Java, PHP, Ruby)
@@ -730,6 +759,23 @@ class _Extractor:
         if node is None:
             return ""
         return self.source[node.start_byte : node.end_byte].decode("utf-8", errors="replace")
+
+
+def _ocaml_names(pattern: Node) -> Iterator[Node]:
+    """The names an OCaml pattern or parameter binds, without its types, labels and defaults."""
+    inner = pattern.child_by_field_name("pattern")
+    if pattern.type in {"value_name", "value_pattern"}:
+        yield pattern
+    elif pattern.type in {"module_parameter", "package_pattern"}:
+        yield from pattern.named_children[:1]  # none in `module F () = ...`
+    elif pattern.type == "field_pattern" and inner is None:  # `{name}` is `{name = name}`
+        for path in pattern.named_children[:1]:
+            yield from path.named_children[-1:]
+    elif pattern.type in {"parameter", "field_pattern"} and inner is not None:
+        yield from _ocaml_names(inner)
+    else:
+        for child in pattern.named_children:
+            yield from _ocaml_names(child)
 
 
 def _find_declarator_identifier(node: Node) -> Node | None:
