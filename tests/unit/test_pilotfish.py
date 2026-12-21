@@ -188,12 +188,13 @@ def test_claims_are_limited_per_person() -> None:
     assert not outcome.ok and "limit is 2" in outcome.message and "#1, #2" in outcome.message
 
 
-def test_good_first_issues_are_kept_for_first_contributions() -> None:
+def test_good_first_issues_are_claimed_one_at_a_time() -> None:
     gh = FakeGitHub()
     gh.on("GET", "/search/issues", search({"is:pr is:merged author:ana": 1}))
+    gh.on("POST", f"{BASE}/issues/7/assignees", {"assignees": [{"login": "ana"}]})
     labelled = issue(labels=[{"name": "good first issue"}])
     outcome = issues.assign(make_ctx(gh), labelled, "ana", "")
-    assert not outcome.ok and "first contribution" in outcome.message
+    assert outcome.ok and "this issue is yours" in outcome.message  # merged PRs don't matter
 
     gh.on("GET", "/search/issues", search({'label:"good first issue"': 1}))
     outcome = issues.assign(make_ctx(gh), labelled, "ana", "")

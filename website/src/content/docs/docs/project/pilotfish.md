@@ -47,8 +47,8 @@ Comment `/assign` on an issue to work on it. Pilotfish assigns it to you unless:
 
 - someone already holds it;
 - you hold two open issues already;
-- it's labelled `good first issue` and you have a merged pull request already, or hold another
-  `good first issue` (those are kept for first contributions, one at a time);
+- it's labelled `good first issue` and you hold another `good first issue` already (one at a
+  time, so others can start too);
 - it's labelled `needs-decision`: the approach isn't agreed yet, so discuss it on the issue first.
 
 When an issue is assigned to a contributor, Glowfin's own bot replies with where the issue lives
