@@ -77,6 +77,23 @@ def test_calls_never_resolve_into_another_language(tmp_path: Path) -> None:
     assert ("web/view.ts", "pkg/service.py") not in table.file_edges()
 
 
+def test_objective_c_calls_only_resolve_to_objective_c_definitions() -> None:
+    table = SymbolTable(
+        [
+            _d("Worker.m", "doThing:", "method", "Worker"),
+            _d("legacy.c", "doThing:", "function"),
+        ],
+        [
+            _r("Caller.m", "doThing:", "worker"),
+            _r("caller.c", "doThing:"),
+        ],
+        [],
+    )
+
+    assert _resolved(table, table.refs[0]) == "Worker.m:Worker.doThing:"
+    assert _resolved(table, table.refs[1]) == "legacy.c:doThing:"
+
+
 def test_callers_and_callees(tmp_path: Path) -> None:
     table = _table(tmp_path)
     serve = next(d for d in table.defs if d.name == "serve")

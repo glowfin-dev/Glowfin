@@ -21,8 +21,8 @@ walks the folder instead and git's rules don't apply.
 | Kind | Patterns |
 |---|---|
 | Version control and editors | `.git/`, `.idea/`, `.vscode/` |
-| Dependencies, vendored code, virtual environments | `node_modules/`, `bower_components/`, `vendor/`, `third_party/`, `.venv/`, `venv/`, `env/`, `ENV/`, `site-packages/`, `.tox/`, `.nox/` |
-| Build output | `dist/`, `build/`, `target/`, `out/`, `.next/`, `.nuxt/`, `.svelte-kit/`, `.gradle/`, `.dart_tool/`, `.stack-work/`, `dist-newstyle/`, `zig-cache/`, `.zig-cache/`, `zig-out/`, `*.egg-info/` |
+| Dependencies, vendored code, virtual environments | `node_modules/`, `bower_components/`, `Pods/`, `vendor/`, `third_party/`, `.venv/`, `venv/`, `env/`, `ENV/`, `site-packages/`, `.tox/`, `.nox/` |
+| Build output | `dist/`, `build/`, `target/`, `out/`, `.next/`, `.nuxt/`, `.svelte-kit/`, `DerivedData/`, `.gradle/`, `.dart_tool/`, `.stack-work/`, `dist-newstyle/`, `zig-cache/`, `.zig-cache/`, `zig-out/`, `*.egg-info/` |
 | Caches | `__pycache__/`, `.mypy_cache/`, `.ruff_cache/`, `.pytest_cache/`, `.parcel-cache/`, `.turbo/`, `.terraform/` |
 | Generated code | `*.generated.*`, `*.gen.go`, `*.pb.go`, `*.pb.cc`, `*.pb.h`, `*_pb2.py`, `*_pb2_grpc.py` |
 | Minified and bundled files | `*.min.js`, `*.min.css`, `*.map` |

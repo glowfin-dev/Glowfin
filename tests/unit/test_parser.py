@@ -169,6 +169,46 @@ def test_more_languages(
     assert expected <= names
 
 
+def test_objective_c_definitions_and_message_sends(parser: TreeSitterParser) -> None:
+    source = """\
+@protocol Runnable
+- (void)run;
+@end
+
+@interface Worker : NSObject
+- (void)doThing:(id)value withCount:(int)count;
+@end
+
+@implementation Worker
+- (void)doThing:(id)value withCount:(int)count {
+    [self logValue:value];
+}
+
+- (void)logValue:(id)value {}
+@end
+
+int makeWorker(void) {
+    Worker *worker = [Worker new];
+    [worker doThing:@"hello" withCount:2];
+    return 0;
+}
+"""
+    parsed = parser.parse_file("Worker.m", source, "objc")
+    defs = _defs(parsed)
+
+    assert defs["Runnable"].kind == "interface"  # type: ignore[attr-defined]
+    assert defs["Runnable.run"].kind == "method"  # type: ignore[attr-defined]
+    assert defs["Worker"].kind == "class"  # type: ignore[attr-defined]
+    assert defs["Worker.doThing:withCount:"].parent == "Worker"  # type: ignore[attr-defined]
+    assert defs["Worker.logValue:"].kind == "method"  # type: ignore[attr-defined]
+    assert defs["makeWorker"].kind == "function"  # type: ignore[attr-defined]
+
+    references = {(ref.name, ref.qualifier) for ref in parsed.references}
+    assert ("logValue:", "self") in references
+    assert ("new", "Worker") in references
+    assert ("doThing:withCount:", "worker") in references
+
+
 def test_unknown_language_has_no_definitions(parser: TreeSitterParser) -> None:
     parsed = parser.parse_file("a.zig", "const x = 1;\n", "zig")
     assert parsed.definitions == []

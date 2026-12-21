@@ -27,6 +27,7 @@ extensions are skipped.
 | C# | `csharp` | `.cs` |
 | Kotlin | `kotlin` | `.kt`, `.kts` |
 | Swift | `swift` | `.swift` |
+| Objective-C | `objc` | `.m` |
 | Bash | `bash` | `.sh`, `.bash`, `.zsh` |
 | SQL | `sql` | `.sql` |
 | Dart | `dart` | `.dart` |

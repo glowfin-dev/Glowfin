@@ -726,7 +726,7 @@ def _segment_match(path: str, dotted: str) -> bool:
 _LANGUAGE_FAMILIES = {
     **dict.fromkeys((".py", ".pyi", ".pyx", ".ipynb"), "python"),
     **dict.fromkeys((".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"), "js"),
-    **dict.fromkeys((".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx", ".m"), "c"),
+    **dict.fromkeys((".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx"), "c"),
     **dict.fromkeys((".java", ".kt", ".kts", ".scala"), "jvm"),
     **dict.fromkeys((".sh", ".bash", ".zsh"), "shell"),
     ".go": "go",
@@ -735,6 +735,7 @@ _LANGUAGE_FAMILIES = {
     ".php": "php",
     ".cs": "csharp",
     ".swift": "swift",
+    ".m": "objc",
     ".sql": "sql",
     ".dart": "dart",
 }
