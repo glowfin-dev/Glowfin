@@ -36,10 +36,7 @@ zig-out/
 *_pb2_grpc.py
 *.generated.*
 *.gen.go
-"*.g.dart",
-"*.freezed.dart",
-"*.pb.dart",
-"*.mocks.dart",
+
 
 # Minified / bundled assets
 *.min.js

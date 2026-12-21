@@ -434,6 +434,12 @@ class _Extractor:
             kind = "method"
         if node.type == "method" and parent is None:
             kind = "function"  # a Ruby method outside any class
+        if self.grammar == "dart" and node.type == "method_signature":
+            if any(
+                c.type in {"constructor_signature", "factory_constructor_signature"}
+                for c in node.named_children
+            ):
+                kind = "constructor"
         definition = self._make(node, node, name or "<anonymous>", kind, parent)
         if node.type == "method_declaration" and self.grammar == "go":
             definition.parent = self._go_receiver(node)  # `func (c *Command) Run()`: Command.Run
@@ -535,7 +541,7 @@ class _Extractor:
             "factory_constructor_signature",
         }:
             idents = [self._text(c) for c in node.named_children if c.type == "identifier"]
-            return ".".join(idents) if idents else None
+            return idents[-1] if idents else None
         if self.grammar == "dart" and node.type == "operator_signature":
             for c in node.named_children:
                 if c.type in {
@@ -727,11 +733,8 @@ class _Extractor:
                     (c for c in spec.named_children if c.type == "identifier"),
                     None,
                 )
-                if alias_node is not None:
-                    name = self._text(alias_node)
-                else:
-                    name = module.rsplit("/", 1)[-1].rsplit(":", 1)[-1].removesuffix(".dart")
                 if module:
+                    name = self._text(alias_node) if alias_node is not None else ""
                     self.imports.append(Import(name, module))
 
     def _python_import(self, node: Node) -> None:

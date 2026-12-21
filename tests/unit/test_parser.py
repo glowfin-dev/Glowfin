@@ -277,8 +277,8 @@ class Foo {
     assert {
         "Foo",
         "Foo.Foo",
-        "Foo.Foo.named",
-        "Foo.Foo.make",
+        "Foo.named",
+        "Foo.make",
         "Foo.operator+",
     } <= defs
 
@@ -322,7 +322,7 @@ import 'package:foo/bar.dart';
 """
     parsed = parser.parse_file("imports.dart", source, "dart")
     imports = {(imp.name, imp.module) for imp in parsed.imports}
-    assert {("math", "dart:math"), ("bar", "package:foo/bar.dart")} <= imports
+    assert {("math", "dart:math"), ("", "package:foo/bar.dart")} <= imports
 
 
 def test_dart_doc_comments_and_annotations(parser: TreeSitterParser) -> None:
@@ -335,3 +335,20 @@ class Foo {}
     foo = next(d for d in parsed.definitions if d.name == "Foo")
     assert foo.start_line == 1
     assert "A widget doc." in foo.docstring
+
+
+def test_dart_method_doc_comment_and_override() -> None:
+    source = """class MyWidget extends Widget {
+  /// Builds the widget tree.
+  @override
+  void build() {}
+}
+"""
+    parsed = TreeSitterParser().parse_file("lib/widget.dart", source, "dart")
+    cls = parsed.definitions[0]
+    method = cls.children[0]
+
+    assert method.name == "build"
+    assert method.kind == "method"
+    assert method.start_line == 2
+    assert "Builds the widget tree." in method.docstring
