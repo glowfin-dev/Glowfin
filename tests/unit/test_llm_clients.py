@@ -12,6 +12,7 @@ from pydantic import SecretStr
 
 from glowfin.config import Config
 from glowfin.generation.llm import create_llm_client
+from glowfin.generation.llm.ollama import OllamaClient
 from glowfin.generation.llm.openai import GroqClient, OpenAIClient, is_daily_limit
 
 
@@ -204,3 +205,68 @@ async def test_servers_that_reject_a_temperature_still_answer() -> None:
     assert await client.complete([{"role": "user", "content": "hi"}]) == "ok"
     assert "temperature" not in completions.requests[1]
     assert client.temperature is None
+
+
+async def test_ollama_streams_text_sends_temperature_and_records_usage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import json
+
+    captured: list[dict[str, Any]] = []
+    lines = [
+        "",
+        json.dumps({"message": {"content": "Hel"}, "done": False}),
+        json.dumps({"message": {"content": "lo"}, "done": False}),
+        json.dumps(
+            {"message": {"content": ""}, "done": True, "prompt_eval_count": 42, "eval_count": 7}
+        ),
+        json.dumps({"message": {"content": "ignored-after-done"}, "done": False}),
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == "http://localhost:11434/api/chat"
+        captured.append(json.loads(request.content.decode("utf-8")))
+        return httpx.Response(200, content=("\n".join(lines) + "\n").encode("utf-8"))
+
+    real_async_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        lambda **kwargs: real_async_client(transport=httpx.MockTransport(handler), **kwargs),
+    )
+
+    client = OllamaClient("http://localhost:11434/", "qwen2.5-coder")
+    client.temperature = 0.3
+    text = await client.complete([{"role": "user", "content": "hi"}], system="Be brief.")
+    assert text == "Hello"
+    assert captured[0] == {
+        "model": "qwen2.5-coder",
+        "messages": [
+            {"role": "system", "content": "Be brief."},
+            {"role": "user", "content": "hi"},
+        ],
+        "stream": True,
+        "options": {"temperature": 0.3},
+    }
+    assert client.last_usage.as_dict() == {
+        "prompt_tokens": 42,
+        "cached_tokens": 0,
+        "completion_tokens": 7,
+        "calls": 1,
+    }
+
+
+async def test_ollama_raises_on_http_error_status(monkeypatch: pytest.MonkeyPatch) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(500, json={"error": "model not found"})
+
+    real_async_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        lambda **kwargs: real_async_client(transport=httpx.MockTransport(handler), **kwargs),
+    )
+
+    client = OllamaClient("http://localhost:11434", "missing-model")
+    with pytest.raises(httpx.HTTPStatusError):
+        await client.complete([{"role": "user", "content": "hi"}])
