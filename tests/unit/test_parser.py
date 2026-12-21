@@ -261,3 +261,77 @@ void main() {
     assert {"MyWidget", "MyWidget.MyWidget", "MyWidget.greet", "helper", "main"} <= set(defs)
     refs = {(r.name, r.qualifier) for r in parsed.references}
     assert {("print", ""), ("MyWidget", ""), ("greet", "w"), ("helper", "")} <= refs
+
+
+def test_dart_constructors_factories_and_operators(parser: TreeSitterParser) -> None:
+    source = """\
+class Foo {
+  Foo() {}
+  Foo.named() {}
+  factory Foo.make() => Foo();
+  Foo operator +(Foo other) => this;
+}
+"""
+    parsed = parser.parse_file("foo.dart", source, "dart")
+    defs = set(_defs(parsed))
+    assert {
+        "Foo",
+        "Foo.Foo",
+        "Foo.Foo.named",
+        "Foo.Foo.make",
+        "Foo.operator+",
+    } <= defs
+
+
+def test_dart_chained_call_receiver(parser: TreeSitterParser) -> None:
+    source = """\
+void bar() {
+  widget.controller.dispose();
+}
+"""
+    parsed = parser.parse_file("chain.dart", source, "dart")
+    refs = {(r.name, r.qualifier) for r in parsed.references}
+    assert ("dispose", "widget.controller") in refs
+
+
+def test_dart_mixins_enums_and_extensions(parser: TreeSitterParser) -> None:
+    source = """\
+mixin MyMixin {
+  void m() {}
+}
+
+enum MyEnum {
+  a,
+  b;
+  void e() {}
+}
+
+extension MyExt on int {
+  void x() {}
+}
+"""
+    parsed = parser.parse_file("containers.dart", source, "dart")
+    defs = set(_defs(parsed))
+    assert {"MyMixin", "MyMixin.m", "MyEnum", "MyEnum.e", "MyExt", "MyExt.x"} <= defs
+
+
+def test_dart_imports(parser: TreeSitterParser) -> None:
+    source = """\
+import 'dart:math' as math;
+import 'package:foo/bar.dart';
+"""
+    parsed = parser.parse_file("imports.dart", source, "dart")
+    imports = {(imp.name, imp.module) for imp in parsed.imports}
+    assert {("math", "dart:math"), ("bar", "package:foo/bar.dart")} <= imports
+
+
+def test_dart_doc_comments_and_annotations(parser: TreeSitterParser) -> None:
+    source = """\
+/// A widget doc.
+@override
+class Foo {}
+"""
+    parsed = parser.parse_file("doc.dart", source, "dart")
+    foo = next(d for d in parsed.definitions if d.name == "Foo")
+    assert foo.start_line == 1
+    assert "A widget doc." in foo.docstring

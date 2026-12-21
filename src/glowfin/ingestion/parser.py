@@ -153,6 +153,9 @@ _DEFINITION_TYPES: dict[str, dict[str, str]] = {
     "bash": {"function_definition": "function"},
     "dart": {
         "class_definition": "class",
+        "mixin_declaration": "class",
+        "enum_declaration": "enum",
+        "extension_declaration": "class",
         "method_signature": "method",
         "function_signature": "function",
         "constructor_signature": "constructor",
@@ -374,7 +377,6 @@ class _Extractor:
         return []
 
     # --- traversal ------------------------------------------------------------------------
-
     def _collect(self, node: Node, parent: Definition | None) -> list[Definition]:
         found: list[Definition] = []
         children = node.named_children
@@ -384,6 +386,18 @@ class _Extractor:
             match = self._definition(child, parent)
             if match is not None:
                 definition, body = match
+                if self.grammar == "dart":
+                    j = i - 1
+                    doc_lines: list[str] = []
+                    while j >= 0 and children[j].type in {"documentation_comment", "annotation"}:
+                        if children[j].type == "documentation_comment":
+                            doc_lines.append(self._text(children[j]).lstrip("/").strip())
+                        definition.start_line = min(
+                            definition.start_line, children[j].start_point[0] + 1
+                        )
+                        j -= 1
+                    if doc_lines and not definition.docstring:
+                        definition.docstring = " ".join(reversed(doc_lines))
                 if (
                     self.grammar == "dart"
                     and child.type in {"function_signature", "method_signature"}
@@ -507,8 +521,30 @@ class _Extractor:
     def _name(self, node: Node) -> str | None:
         if self.grammar == "dart" and node.type == "method_signature":
             for child in node.named_children:
-                if child.type in {"function_signature", "getter_signature", "setter_signature"}:
+                if child.type in {
+                    "function_signature",
+                    "getter_signature",
+                    "setter_signature",
+                    "constructor_signature",
+                    "factory_constructor_signature",
+                    "operator_signature",
+                }:
                     return self._name(child)
+        if self.grammar == "dart" and node.type in {
+            "constructor_signature",
+            "factory_constructor_signature",
+        }:
+            idents = [self._text(c) for c in node.named_children if c.type == "identifier"]
+            return ".".join(idents) if idents else None
+        if self.grammar == "dart" and node.type == "operator_signature":
+            for c in node.named_children:
+                if c.type in {
+                    "binary_operator",
+                    "tilde_operator",
+                    "assignment_operator",
+                } or c.type.endswith("_operator"):
+                    return f"operator{self._text(c)}"
+            return "operator"
         if node.type == "impl_item":  # Rust: the implementing type, not the trait or generics
             return self._rust_type_name(node.child_by_field_name("type"))
         if node.type == "type_declaration":  # Go: the name lives in the type_spec
@@ -582,8 +618,15 @@ class _Extractor:
             if prev.type == "identifier":
                 name, qualifier = self._text(prev), ""
             elif prev.type == "selector":
-                target = prev.prev_named_sibling
-                qualifier = self._text(target) if target is not None else ""
+                parts: list[str] = []
+                cur = prev.prev_named_sibling
+                while cur is not None and cur.type == "selector":
+                    parts.append(self._text(cur).lstrip("?."))
+                    cur = cur.prev_named_sibling
+                if cur is not None and cur.type == "identifier":
+                    parts.append(self._text(cur))
+                parts.reverse()
+                qualifier = ".".join(parts)
                 name = self._text(prev).lstrip("?.")
             else:
                 return
@@ -636,6 +679,8 @@ class _Extractor:
         return name, qualifier
 
     def _is_import(self, node: Node) -> bool:
+        if self.grammar == "dart":
+            return node.type == "import_or_export"
         return node.type in {
             "import_statement",
             "import_from_statement",
@@ -661,6 +706,33 @@ class _Extractor:
             module, _, name = text.rpartition(".")
             if name and name != "*":
                 self.imports.append(Import(name, module, name))
+        elif self.grammar == "dart" and node.type == "import_or_export":
+            for child in node.named_children:
+                if child.type != "library_import":
+                    continue
+                spec = next(
+                    (c for c in child.named_children if c.type == "import_specification"),
+                    None,
+                )
+                if spec is None:
+                    continue
+                uri_node = next(
+                    (c for c in spec.named_children if c.type == "configurable_uri"),
+                    None,
+                )
+                if uri_node is None:
+                    continue
+                module = self._text(uri_node).strip("'\"")
+                alias_node = next(
+                    (c for c in spec.named_children if c.type == "identifier"),
+                    None,
+                )
+                if alias_node is not None:
+                    name = self._text(alias_node)
+                else:
+                    name = module.rsplit("/", 1)[-1].rsplit(":", 1)[-1].removesuffix(".dart")
+                if module:
+                    self.imports.append(Import(name, module))
 
     def _python_import(self, node: Node) -> None:
         if node.type == "import_statement":

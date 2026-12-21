@@ -706,6 +706,7 @@ _LANGUAGE_FAMILIES = {
     ".cs": "csharp",
     ".swift": "swift",
     ".sql": "sql",
+    ".dart": "dart",
 }
 
 
