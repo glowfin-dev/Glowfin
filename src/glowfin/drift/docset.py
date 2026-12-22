@@ -46,6 +46,7 @@ class DocRole(StrEnum):
     DESIGN = "design"  # proposals, KEPs, RFCs, ADRs, roadmaps: plans, not descriptions
     HISTORY = "history"  # changelogs, release notes, migration and upgrade guides
     BLOG = "blog"
+    AGENT = "agent"  # instructions for coding agents (AGENTS.md, CLAUDE.md, .cursor/rules, ...)
     GENERATED = "generated"  # written by a tool from the code; regenerate rather than edit
     TEMPLATE = "template"  # issue templates, scaffolds for new projects
     FIXTURE = "fixture"  # test data
@@ -54,7 +55,12 @@ class DocRole(StrEnum):
     EXCLUDED = "excluded"  # left out by the repository's own `[drift] exclude`
 
 
-CHECKED_ROLES = frozenset({DocRole.CURRENT, DocRole.PROCESS})
+CHECKED_ROLES = frozenset({DocRole.CURRENT, DocRole.PROCESS, DocRole.AGENT})
+
+# Roles whose text describes the code as it is now: the value checks read them, and a finding in
+# them can be "high" confidence. (A contributing guide is checked, but a name in it may be
+# about someone else's tool.)
+CURRENT_ROLES = frozenset({DocRole.CURRENT, DocRole.AGENT})
 
 # Why a role is skipped, for reports ("Skipped 129 translations"): one, then several.
 ROLE_LABELS: dict[DocRole, tuple[str, str]] = {
@@ -91,6 +97,35 @@ class DocFile:
     @property
     def checked(self) -> bool:
         return self.role in CHECKED_ROLES
+
+
+# Files that coding agents read and follow (Claude Code, Codex and other AGENTS.md readers, Gemini
+# CLI, Copilot, Cursor, Windsurf, Cline). The three Markdown names count at any depth, since
+# agents read the one nearest the file they work on.
+_AGENT_FILE_NAMES = frozenset(
+    {"AGENTS.md", "CLAUDE.md", "GEMINI.md", ".windsurfrules", ".clinerules"}
+)
+_COPILOT_INSTRUCTIONS = ".github/copilot-instructions.md"
+
+
+def _inside(parts: tuple[str, ...], *folder: str) -> bool:
+    """Whether the directory names ``folder`` follow each other in ``parts`` (``.cursor/rules``)."""
+    n = len(folder)
+    return any(parts[i : i + n] == folder for i in range(len(parts) - n + 1))
+
+
+def is_agent_file(path: str) -> bool:
+    """Instructions for AI coding agents: ``AGENTS.md``, ``CLAUDE.md``, ``GEMINI.md``,
+    ``.github/copilot-instructions.md``, ``.cursor/rules/*.md`` and ``*.mdc``, ``.windsurfrules``
+    and ``.clinerules`` (a file, or a folder of rule files)."""
+    pure = PurePosixPath(path)
+    if pure.name in _AGENT_FILE_NAMES or path == _COPILOT_INSTRUCTIONS:
+        return True
+    folders = pure.parts[:-1]
+    suffix = pure.suffix.lower()
+    if suffix in {".md", ".mdc"} and _inside(folders, ".cursor", "rules"):
+        return True
+    return suffix in {".md", ".txt"} and ".clinerules" in folders
 
 
 _VENDORED_DIRS = frozenset(
@@ -260,6 +295,12 @@ def _matches(path: str, pattern: str) -> bool:
     )
 
 
+def glob_matches(path: str, pattern: str) -> bool:
+    """Whether a repo-relative ``path`` matches a glob such as ``src/**/*.py`` or ``*.tsx`` (a
+    pattern without a folder matches at any depth, as in the rule files of coding agents)."""
+    return _matches(path, pattern)
+
+
 def classify(
     path: str,
     tree: Tree | None = None,
@@ -290,7 +331,8 @@ def classify(
     for d in dirs:
         if d in _VENDORED_DIRS:
             return DocFile(path, DocRole.VENDORED, f"{d}/")
-    if path.startswith(".github/") or any(
+    agent = is_agent_file(path)
+    if (path.startswith(".github/") and not agent) or any(
         d in _TEMPLATE_DIRS or d.startswith("template-") for d in dirs
     ):
         return DocFile(path, DocRole.TEMPLATE, "template directory")
@@ -316,6 +358,10 @@ def classify(
             return DocFile(path, DocRole.HISTORY, f"{d}/")
         if d in _BLOG_DIRS:
             return DocFile(path, DocRole.BLOG, f"{d}/")
+    if agent:  # after the folder rules, before the file-name rules: changelog.mdc is a rule
+        if head and _GENERATED_RE.search(_comment_lines(head)):
+            return DocFile(path, DocRole.GENERATED, "generated-file marker")
+        return DocFile(path, DocRole.AGENT, pure.name)
     if stem.startswith(_LEGAL_STEMS):
         return DocFile(path, DocRole.LEGAL, pure.name)
     if stem.startswith(_HISTORY_STEMS):
@@ -376,8 +422,11 @@ def _comment_lines(head: str) -> str:
 
 
 def is_doc_path(path: str) -> bool:
-    """Documentation (Markdown, reStructuredText, AsciiDoc, and ``README.txt``-style files), as
-    opposed to everything that can define a name (code, configuration, build files)."""
+    """Documentation (Markdown, reStructuredText, AsciiDoc, ``README.txt``-style files and the
+    instruction files of coding agents), as opposed to everything that can define a name (code,
+    configuration, build files)."""
+    if is_agent_file(path):
+        return True
     pure = PurePosixPath(path)
     suffix = pure.suffix.lower()
     if suffix in DOC_EXTENSIONS:

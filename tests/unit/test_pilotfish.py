@@ -188,12 +188,13 @@ def test_claims_are_limited_per_person() -> None:
     assert not outcome.ok and "limit is 2" in outcome.message and "#1, #2" in outcome.message
 
 
-def test_good_first_issues_are_kept_for_first_contributions() -> None:
+def test_good_first_issues_are_claimed_one_at_a_time() -> None:
     gh = FakeGitHub()
     gh.on("GET", "/search/issues", search({"is:pr is:merged author:ana": 1}))
+    gh.on("POST", f"{BASE}/issues/7/assignees", {"assignees": [{"login": "ana"}]})
     labelled = issue(labels=[{"name": "good first issue"}])
     outcome = issues.assign(make_ctx(gh), labelled, "ana", "")
-    assert not outcome.ok and "first contribution" in outcome.message
+    assert outcome.ok and "this issue is yours" in outcome.message  # merged PRs don't matter
 
     gh.on("GET", "/search/issues", search({'label:"good first issue"': 1}))
     outcome = issues.assign(make_ctx(gh), labelled, "ana", "")
@@ -1072,6 +1073,33 @@ def test_a_merge_that_races_another_is_tried_again(monkeypatch: pytest.MonkeyPat
     assert len(tries) == 2
     gh.on("PUT", f"{BASE}/pulls/40/merge", GitHubError(405, "Pull Request is not mergeable"))
     assert "not mergeable" in review.try_merge(rctx(gh), 40)
+
+
+def test_a_branch_behind_workflow_changes_is_explained() -> None:
+    gh = ReviewHub()
+    refused = GitHubError(403, "Resource not accessible by integration")
+    gh.on("PUT", f"{BASE}/pulls/40/merge", refused)
+    compare = f"{BASE}/compare/head1...main"
+    gh.on("GET", compare, {"files": [
+        {"filename": "src/glowfin/cli.py"},
+        {"filename": ".github/workflows/ci.yml"},
+        {"filename": ".github/workflows/pages.yml", "previous_filename": ".github/workflows/site.yml"},
+    ]})  # fmt: skip
+    review.lgtm(rctx(gh), PR_THREAD, "other", "")
+    said = review.approve(rctx(gh), PR_THREAD, "maint", "").message
+    assert said.startswith("GitHub didn't let me merge it: this branch is behind `main`")
+    assert "(`.github/workflows/ci.yml`, `.github/workflows/pages.yml`, " in said
+    assert "`.github/workflows/site.yml`)" in said and "Update branch" in said
+    # Refused for another reason (no workflow changes behind, or the comparison fails): as before.
+    gh.on("GET", compare, {"files": [{"filename": "src/glowfin/cli.py"}]})
+    assert review.try_merge(rctx(gh), 40) == f"GitHub didn't let me merge it: {refused.message}"
+    del gh.routes[("GET", compare)]
+    assert review.try_merge(rctx(gh), 40) == f"GitHub didn't let me merge it: {refused.message}"
+    # Only a permission refusal leads to the comparison.
+    compared = len([c for c in gh.calls if c[1] == compare])
+    gh.on("PUT", f"{BASE}/pulls/40/merge", GitHubError(405, "Pull Request is not mergeable"))
+    assert "not mergeable" in review.try_merge(rctx(gh), 40)
+    assert compared == len([c for c in gh.calls if c[1] == compare]) == 3
 
 
 def test_who_may_lgtm_and_approve() -> None:

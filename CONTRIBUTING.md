@@ -30,9 +30,8 @@ Pilotfish, the project's bot, keeps track of who works on what. It answers comma
 line of their own in an issue or pull request comment.
 
 1. **Claim the issue** by commenting `/assign`. Pilotfish assigns it to you if nobody holds it.
-   You can hold two open issues at a time. Issues labelled `good first issue` are kept for people
-   whose first contribution to Glowfin it is, one at a time. Issues labelled `needs-decision`
-   can't be claimed until the approach is agreed.
+   You can hold two open issues at a time, but only one of them labelled `good first issue`.
+   Issues labelled `needs-decision` can't be claimed until the approach is agreed.
 2. **Keep it moving.** If there's no update from you for 7 days, Pilotfish asks how it's going;
    with no answer 3 days later, the issue goes back to the pool. A comment from you, or an open
    pull request of yours that links the issue, counts as an update. Ask questions on the issue at

@@ -243,8 +243,37 @@ def try_merge(ctx: Context, number: int, ignore: frozenset[str] = frozenset()) -
             if "base branch was modified" in exc.message.lower() and attempt + 1 < _MERGE_ATTEMPTS:
                 time.sleep(_MERGE_RETRY_SECONDS)
                 continue
+            workflows = _workflows_behind(ctx, pr) if exc.status == 403 else []
+            if workflows:
+                base = pr["base"]["ref"]
+                listed = ", ".join(f"`{name}`" for name in workflows)
+                return (
+                    f"GitHub didn't let me merge it: this branch is behind `{base}`, which has "
+                    f"changed workflow files since ({listed}). Merging it would bring those in, "
+                    "and I'm not allowed to change workflow files. Merge "
+                    f"`{base}` into the branch (or press **Update branch**) and give it a new "
+                    "`/lgtm`, or a maintainer can merge it by hand."
+                )
             return f"GitHub didn't let me merge it: {exc.message}"
     return "GitHub didn't let me merge it."
+
+
+def _workflows_behind(ctx: Context, pr: dict[str, Any]) -> list[str]:
+    """Workflow files the base branch changed after the pull request's branch left it. A GitHub
+    App without the workflows permission can't merge such a branch: GitHub counts the merge as
+    changing them."""
+    try:
+        compare = ctx.gh.get(f"{ctx.gh.base}/compare/{pr['head']['sha']}...{pr['base']['ref']}")
+    except GitHubError:
+        return []
+    return sorted(
+        {
+            name
+            for changed in compare.get("files") or []
+            for name in (changed.get("filename", ""), changed.get("previous_filename", ""))
+            if name.startswith(".github/workflows/")
+        }
+    )
 
 
 def merge_ready(ctx: Context, numbers: list[int], ignore: frozenset[str] = frozenset()) -> None:

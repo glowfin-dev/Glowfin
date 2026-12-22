@@ -12,7 +12,7 @@ from typing import Any
 class Assign:
     max_open: int = 2  # open issues one contributor may hold at once
     first_timer_labels: list[str] = field(default_factory=lambda: ["good first issue"])
-    first_timer_max_open: int = 1  # of those, held at once by someone with no merged PR yet
+    first_timer_max_open: int = 1  # of those, held at once by one person
     unclaimable_labels: list[str] = field(default_factory=lambda: ["needs-decision"])
     remind_after_days: int = 7
     unassign_after_days: int = 10

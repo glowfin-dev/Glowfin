@@ -32,7 +32,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 
-from glowfin.drift.docset import DocRole, is_doc_path
+from glowfin.drift.docset import CURRENT_ROLES, DocRole, is_doc_path
 from glowfin.drift.mentions import Mention, mentions
 
 if TYPE_CHECKING:
@@ -314,7 +314,7 @@ def _readers_file(m: Mention, role: DocRole | None, tree: Tree) -> bool:
     doc = m.statement.doc_file
     parts = doc.lower().split("/")
     stem = posixpath.splitext(parts[-1])[0]
-    if role == DocRole.PROCESS or stem in _CONTRIBUTOR_STEMS:
+    if role in {DocRole.PROCESS, DocRole.AGENT} or stem in _CONTRIBUTOR_STEMS:
         return False
     if any(p in _CONTRIBUTOR_DIRS for p in parts[:-1]):
         return False
@@ -952,7 +952,7 @@ def _confidence(
         # Read from the environment, without the project's prefix: perhaps a variable of a tool
         # the docs describe rather than the project's own.
         level = "medium"
-    if role != DocRole.CURRENT and level == "high":
+    if role not in CURRENT_ROLES and level == "high":
         level = "medium"
     return level
 
