@@ -544,7 +544,7 @@ def _env_read(m: Mention, before: list[tuple[str, int, str]]) -> bool:
 
 _CODE_FILE_RE = re.compile(
     r"\.(py|pyi|go|js|jsx|mjs|cjs|ts|tsx|mts|cts|rs|c|h|cc|cpp|cxx|hpp|hh|hxx|java|rb|rake|"
-    r"php|cs|kt|kts|swift|sh|bash|zsh|scala|ex|exs|lua|pl|ps1|dart)$"
+    r"php|cs|kt|kts|swift|sh|bash|zsh|scala|ex|exs|lua|pl|ps1|dart|m)$"
 )
 _SHELL_FILE_RE = re.compile(r"\.(sh|bash|zsh)$")
 _COMMENT_RE = re.compile(r"^\s*(?:#(?!\s*(?:if|ifdef|ifndef|elif|define|undef)\b)|//|/\*|\*|--|;)")

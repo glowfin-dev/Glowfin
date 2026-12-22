@@ -24,7 +24,10 @@ export default defineConfig({
 				'Ask how any repository works and get answers from its checked-out code, with every sentence cited and checked.',
 			logo: { src: './src/assets/glowfin.svg', alt: '' },
 			favicon: '/favicon.svg',
-			social: [{ icon: 'github', label: 'GitHub', href: REPO }],
+			social: [
+				{ icon: 'slack', label: 'Slack', href: `${BASE}slack/` },
+				{ icon: 'github', label: 'GitHub', href: REPO },
+			],
 			editLink: { baseUrl: `${REPO}/edit/main/website/` },
 			lastUpdated: true,
 			customCss: ['./src/styles/theme.css'],

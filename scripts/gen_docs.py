@@ -175,7 +175,8 @@ def languages() -> str:
     names = {
         "python": "Python", "go": "Go", "javascript": "JavaScript", "typescript": "TypeScript",
         "rust": "Rust", "c": "C", "cpp": "C++", "java": "Java", "ruby": "Ruby", "php": "PHP",
-        "csharp": "C#", "kotlin": "Kotlin", "swift": "Swift", "bash": "Bash", "sql": "SQL", "dart": "Dart",
+        "csharp": "C#", "kotlin": "Kotlin", "swift": "Swift", "objc": "Objective-C",
+        "bash": "Bash", "sql": "SQL", "dart": "Dart",
         "markdown": "Markdown", "rst": "reStructuredText", "toml": "TOML", "yaml": "YAML",
         "json": "JSON", "ini": "INI",
     }  # fmt: skip

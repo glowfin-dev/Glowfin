@@ -96,3 +96,6 @@ Diagrams and issue lookup use no language model. See
   VS Code Glowfin's search and checked answers.
 - [Check docs on every pull request](/docs/tutorials/drift-in-ci/) with the GitHub Action.
 - [CLI reference](/docs/reference/cli/) for every command and option.
+
+Stuck, or want to talk about what you're building? Ask in the
+[community Slack](/slack/) or [Discussions](https://github.com/glowfin-dev/Glowfin/discussions).

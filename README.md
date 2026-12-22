@@ -22,7 +22,8 @@ with every sentence cited and checked against the lines it cites.
 [Documentation](https://glowfin-dev.github.io/Glowfin/docs/) ·
 [Quickstart](https://glowfin-dev.github.io/Glowfin/docs/getting-started/quickstart/) ·
 [Changelog](https://github.com/glowfin-dev/Glowfin/blob/main/CHANGELOG.md) ·
-[Contributing](https://github.com/glowfin-dev/Glowfin/blob/main/CONTRIBUTING.md)
+[Contributing](https://github.com/glowfin-dev/Glowfin/blob/main/CONTRIBUTING.md) ·
+[Slack](https://glowfin-dev.github.io/Glowfin/slack/)
 
 <br>
 

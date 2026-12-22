@@ -48,6 +48,7 @@ _GRAMMAR_MODULES: dict[str, tuple[str, str]] = {
     "csharp": ("tree_sitter_c_sharp", "language"),
     "kotlin": ("tree_sitter_kotlin", "language"),
     "swift": ("tree_sitter_swift", "language"),
+    "objc": ("tree_sitter_objc", "language"),
     "bash": ("tree_sitter_bash", "language"),
     "dart": ("tree_sitter_dart", "language"),
 }
@@ -150,6 +151,17 @@ _DEFINITION_TYPES: dict[str, dict[str, str]] = {
         "protocol_function_declaration": "method",
         "init_declaration": "constructor",
     },
+    "objc": {
+        "function_definition": "function",
+        "struct_specifier": "struct",
+        "union_specifier": "struct",
+        "enum_specifier": "enum",
+        "class_interface": "class",
+        "class_implementation": "class",
+        "protocol_declaration": "interface",
+        "method_declaration": "method",
+        "method_definition": "method",
+    },
     "bash": {"function_definition": "function"},
     "dart": {
         "class_definition": "class",
@@ -183,6 +195,7 @@ _CALL_TYPES: dict[str, set[str]] = {
     "csharp": {"invocation_expression", "object_creation_expression"},
     "kotlin": {"call_expression"},
     "swift": {"call_expression"},
+    "objc": {"call_expression", "message_expression"},
     "bash": {"command"},
     "dart": {"selector"},
 }
@@ -371,7 +384,7 @@ class _Extractor:
         if grammar == "rust" and kind in {"const_item", "static_item"}:
             name = node.child_by_field_name("name")
             return [name] if name is not None else []
-        if grammar in {"c", "cpp"} and kind in {"preproc_def", "preproc_function_def"}:
+        if grammar in {"c", "cpp", "objc"} and kind in {"preproc_def", "preproc_function_def"}:
             name = node.child_by_field_name("name")
             return [name] if name is not None else []
         return []
@@ -426,6 +439,22 @@ class _Extractor:
         kind = self.definition_types.get(node.type)
         if kind is None:
             return self._function_variable(node, parent)
+        if self.grammar == "objc" and node.type == "function_definition":
+            body = node.child_by_field_name("body")
+            header = (
+                self._text(node)
+                if body is None
+                else self.source[node.start_byte : body.start_byte].decode(
+                    "utf-8", errors="replace"
+                )
+            )
+            stripped = header.lstrip()
+            if (
+                "(" not in header
+                or ":" in header
+                or re.match(r"(?:else\s+)?(?:if|for|while|switch)\s*\(", stripped)
+            ):
+                return None  # A control-flow fragment recovered as a C function.
         if node.type in {"struct_specifier", "union_specifier", "enum_specifier", "enum_constant"}:
             if node.child_by_field_name("body") is None:
                 return None  # a use of the type (struct foo x;), or a plain enum constant
@@ -496,6 +525,7 @@ class _Extractor:
             "decorated_definition",
             "export_statement",
             "template_declaration",
+            "implementation_definition",
         }:
             outer = outer.parent
         start = outer.start_point[0]
@@ -551,6 +581,21 @@ class _Extractor:
                 } or c.type.endswith("_operator"):
                     return f"operator{self._text(c)}"
             return "operator"
+        if self.grammar == "objc" and node.type in {"method_declaration", "method_definition"}:
+            parts: list[str] = []
+            for child in node.named_children:
+                if child.type != "identifier":
+                    continue
+                has_parameter = (
+                    child.next_named_sibling is not None
+                    and child.next_named_sibling.type == "method_parameter"
+                )
+                if not has_parameter:
+                    if not parts:
+                        parts.append(self._text(child))
+                    break
+                parts.append(f"{self._text(child)}:")
+            return "".join(parts) or None
         if node.type == "impl_item":  # Rust: the implementing type, not the trait or generics
             return self._rust_type_name(node.child_by_field_name("type"))
         if node.type == "type_declaration":  # Go: the name lives in the type_spec
@@ -558,7 +603,7 @@ class _Extractor:
                 if spec.type in {"type_spec", "type_alias"}:
                     name_node = spec.child_by_field_name("name")
                     return self._text(name_node) if name_node else None
-        if node.type == "function_definition" and self.grammar in {"c", "cpp"}:
+        if node.type == "function_definition" and self.grammar in {"c", "cpp", "objc"}:
             ident = _find_declarator_identifier(node)
             if ident is not None:
                 return self._text(ident)
@@ -594,7 +639,13 @@ class _Extractor:
 
     def _signature(self, node: Node, inner: Node) -> str:
         body = inner.child_by_field_name("body")
-        if body is not None and body.start_byte > node.start_byte:
+        if body is None and self.grammar == "objc" and node.type == "method_definition":
+            body = next(
+                (child for child in node.named_children if child.type == "compound_statement"), None
+            )
+        if self.grammar == "objc" and node.type == "method_declaration":
+            raw = self.source[node.start_byte : node.end_byte]
+        elif body is not None and body.start_byte > node.start_byte:
             raw = self.source[node.start_byte : body.start_byte]
         else:
             raw = self.source[node.start_byte : node.end_byte].split(b"\n", 1)[0]
@@ -642,7 +693,9 @@ class _Extractor:
                 )
             return
         callee: Node | None
-        if node.type == "command":  # bash: `name args`
+        if node.type == "message_expression":  # Objective-C: `[receiver doThing:value]`
+            callee = node
+        elif node.type == "command":  # bash: `name args`
             callee = node.child_by_field_name("name")
         elif node.type in {"member_call_expression", "scoped_call_expression"}:
             callee = node  # PHP: name and object are fields of the call itself
@@ -663,6 +716,28 @@ class _Extractor:
             self.references.append(Reference(name, qualifier, node.start_point[0] + 1))
 
     def _callee_parts(self, callee: Node, call: Node) -> tuple[str, str]:
+        if call.type == "message_expression":
+            methods = call.children_by_field_name("method")
+            name = "".join(
+                self._text(method) + (":" if method.next_sibling.type == ":" else "")
+                for method in methods
+                if method.next_sibling is not None
+            )
+            receiver = call.child_by_field_name("receiver")
+            qualifier = self._text(receiver) if receiver is not None else ""
+            if qualifier == "super":
+                return "", ""  # The superclass is not known, so this cannot be linked safely.
+            if receiver is not None and receiver.type == "message_expression":
+                inner_receiver = receiver.child_by_field_name("receiver")
+                inner_methods = receiver.children_by_field_name("method")
+                if (
+                    inner_receiver is not None
+                    and inner_receiver.type == "identifier"
+                    and self._text(inner_receiver)[:1].isupper()
+                    and [self._text(method) for method in inner_methods] in [["alloc"], ["new"]]
+                ):
+                    qualifier = self._text(inner_receiver)
+            return name, _WS_RE.sub("", qualifier)[:80]
         if callee is call:  # name/object stored as fields on the call (Java, PHP, Ruby)
             name_node = call.child_by_field_name("name") or call.child_by_field_name("method")
             obj = (

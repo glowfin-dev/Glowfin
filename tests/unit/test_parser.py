@@ -169,6 +169,92 @@ def test_more_languages(
     assert expected <= names
 
 
+def test_objective_c_definitions_and_message_sends(parser: TreeSitterParser) -> None:
+    source = """\
+@protocol Runnable
+- (void)run;
+@end
+
+@interface Worker : NSObject
+- (void)doThing:(id)value withCount:(int)count;
+@end
+
+@implementation Worker
+- (void)doThing:(id)value withCount:(int)count {
+    [self logValue:value];
+}
+
+- (void)logValue:(id)value {}
+@end
+
+int makeWorker(void) {
+    Worker *worker = [Worker new];
+    [worker doThing:@"hello" withCount:2];
+    return 0;
+}
+"""
+    parsed = parser.parse_file("Worker.m", source, "objc")
+    defs = _defs(parsed)
+
+    assert defs["Runnable"].kind == "interface"  # type: ignore[attr-defined]
+    assert defs["Runnable.run"].kind == "method"  # type: ignore[attr-defined]
+    assert defs["Worker"].kind == "class"  # type: ignore[attr-defined]
+    assert defs["Worker.doThing:withCount:"].parent == "Worker"  # type: ignore[attr-defined]
+    assert defs["Worker.logValue:"].kind == "method"  # type: ignore[attr-defined]
+    assert defs["makeWorker"].kind == "function"  # type: ignore[attr-defined]
+
+    references = {(ref.name, ref.qualifier) for ref in parsed.references}
+    assert ("logValue:", "self") in references
+    assert ("new", "Worker") in references
+    assert ("doThing:withCount:", "worker") in references
+
+
+def test_objective_c_super_message_is_not_recorded(parser: TreeSitterParser) -> None:
+    source = """\
+@implementation Worker
+- (instancetype)init {
+    return [super init];
+}
+@end
+"""
+    parsed = parser.parse_file("Worker.m", source, "objc")
+
+    assert not parsed.references
+
+
+def test_objective_c_nested_alloc_receiver_and_method_doc_comment(
+    parser: TreeSitterParser,
+) -> None:
+    source = """\
+@implementation Worker
+/// Creates a named worker.
+- (instancetype)initWithName:(id)name {
+    return [[Worker alloc] initWithName:name];
+}
+@end
+"""
+    parsed = parser.parse_file("Worker.m", source, "objc")
+    method = next(d for d in parsed.definitions[0].children if d.name == "initWithName:")
+
+    assert method.docstring == "/// Creates a named worker."
+    assert method.start_line == 2
+    assert ("initWithName:", "Worker") in {
+        (reference.name, reference.qualifier) for reference in parsed.references
+    }
+
+
+def test_objective_c_recovered_control_flow_is_not_a_function(
+    parser: TreeSitterParser,
+) -> None:
+    source = """\
+else if ([keyPath isEqualToString:NSStringFromSelector(@selector(tasks))]) {
+    tasks = uploadTasks;
+}
+"""
+
+    assert parser.parse_file("Worker.m", source, "objc").definitions == []
+
+
 def test_unknown_language_has_no_definitions(parser: TreeSitterParser) -> None:
     parsed = parser.parse_file("a.zig", "const x = 1;\n", "zig")
     assert parsed.definitions == []

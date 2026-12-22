@@ -41,7 +41,7 @@ Environment variables are listed in [Environment variables](/docs/reference/envi
 
 | Key | Default | Purpose |
 |---|---|---|
-| `languages` | python, go, javascript, typescript, rust, c, cpp, java, ruby, php, csharp, kotlin, swift, bash, sql | Code languages to index; files in other languages are skipped. |
+| `languages` | python, go, javascript, typescript, rust, c, cpp, java, ruby, php, csharp, kotlin, swift, objc, bash, sql, dart | Code languages to index; files in other languages are skipped. |
 | `include_docs` | `true` | Also index docs, configuration and build files (README, `docs/`, `pyproject.toml`, Dockerfile, Makefile, CI workflows, notebooks), so setup questions can be answered. Code is still preferred for questions about behaviour. |
 | `embedding_model` | `jinaai/jina-embeddings-v2-small-en` | Embedding model for search by meaning, run locally with ONNX Runtime. The default is small and fast; `jinaai/jina-embeddings-v2-base-code` (the default before v0.2) is trained on code and finds the right code slightly more often (159 vs 156 of 184 benchmark questions), but indexes about 3x slower. Any Hugging Face repo with `onnx/model.onnx` and `tokenizer.json` works (pin with `org/model@<commit>`, pick another ONNX file with `#<path>`). Changing it requires re-indexing. |
 | `max_chunk_tokens` | `512` | Token budget per chunk. Bigger definitions are split into their parts; small neighbours are merged up to it. Changing it rebuilds the index. |

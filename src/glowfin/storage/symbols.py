@@ -91,6 +91,15 @@ BUILTIN_MEMBERS = frozenset(
         "or_insert_with", "or_default", "get_mut", "as_slice", "into_inner",
     }
 )  # fmt: skip
+_OBJC_BUILTIN_MEMBERS = frozenset(
+    {
+        "alloc", "init", "new", "copy", "mutableCopy", "description", "isEqual:", "count",
+        "objectAtIndex:", "objectForKey:", "addObject:", "removeObject:", "containsObject:",
+        "setObject:forKey:", "sharedApplication", "sharedSession", "defaultCenter",
+        "dataTaskWithURL:completionHandler:", "addSubview:", "removeFromSuperview",
+        "isKindOfClass:", "isMemberOfClass:", "respondsToSelector:", "conformsToProtocol:",
+    }
+)  # fmt: skip
 # Go tests' `t`, `b` and `tb`: a call on one is the testing package's (`t.Cleanup()`).
 _GO_TESTING_NAMES = frozenset({"t", "b", "tb"})
 # The language's own global objects, used without an import: `JSON.parse()`, `Math.max()`,
@@ -244,6 +253,8 @@ class SymbolTable:
             self.by_file[d.file].append(d)
             self.by_name[d.name].append(d)
             self.by_norm[normalise(d.name)].append(d)
+            if d.file.endswith(".m") and ":" in d.name:
+                self.by_norm[normalise(d.name.split(":", 1)[0])].append(d)
             if d.chunk_id:
                 self.by_chunk[d.chunk_id].append(d)
         self.refs_by_chunk: dict[str, list[RefRow]] = defaultdict(list)
@@ -402,11 +413,14 @@ class SymbolTable:
         return target
 
     def _resolve(self, ref: RefRow) -> DefRow | None:
-        candidates = first_overloads(_same_language(self.by_name.get(ref.name, []), ref.file))
+        family = _language_family(ref.file)
+        candidates = _same_language(self.by_name.get(ref.name, []), ref.file)
+        if family == "objc" and ref.qualifier:
+            candidates = [d for d in candidates if _language_family(d.file) != "c"]
+        candidates = first_overloads(candidates)
         if not candidates:
             return None
         root = ref.qualifier.split(".", 1)[0].split("(", 1)[0] if ref.qualifier else ""
-        family = _language_family(ref.file)
         own = self._own_method(ref, candidates, family)
         if own is not None:
             return own
@@ -441,7 +455,12 @@ class SymbolTable:
             ):
                 return None
             target = candidates[0]
-            if ref.name in BUILTIN_MEMBERS and not _named_after(ref.qualifier, target.parent):
+            if family == "objc" and root[:1].isupper() and not _object_of_type(root, target):
+                return None  # A class message must reach a method on that class.
+            builtin = ref.name in BUILTIN_MEMBERS or (
+                family == "objc" and ref.name in _OBJC_BUILTIN_MEMBERS
+            )
+            if builtin and not _named_after(ref.qualifier, target.parent):
                 return None
             if family == "go" and root not in imported:
                 if target.kind != "method" or not self._go_reaches(ref.file, target.file):
@@ -726,7 +745,7 @@ def _segment_match(path: str, dotted: str) -> bool:
 _LANGUAGE_FAMILIES = {
     **dict.fromkeys((".py", ".pyi", ".pyx", ".ipynb"), "python"),
     **dict.fromkeys((".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"), "js"),
-    **dict.fromkeys((".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx", ".m"), "c"),
+    **dict.fromkeys((".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx"), "c"),
     **dict.fromkeys((".java", ".kt", ".kts", ".scala"), "jvm"),
     **dict.fromkeys((".sh", ".bash", ".zsh"), "shell"),
     ".go": "go",
@@ -735,6 +754,7 @@ _LANGUAGE_FAMILIES = {
     ".php": "php",
     ".cs": "csharp",
     ".swift": "swift",
+    ".m": "objc",
     ".sql": "sql",
     ".dart": "dart",
 }
@@ -791,12 +811,25 @@ def _language_family(path: str) -> str | None:
 def first_overloads(defs: list[DefRow]) -> list[DefRow]:
     """``defs`` with overloads counted once: a name defined several times on one type of one
     file (Java's `toJson(Object)` and `toJson(Object, Type)`, a Python property's getter and
-    setter) is one definition, the first. A call reaches one of them, and which one is a type
-    question the symbol table can't answer."""
+    setter) is one definition, normally the first. Objective-C method implementations take
+    precedence over declarations. A call reaches one overload, and which one is a type question
+    the symbol table can't answer."""
     first: dict[tuple[str, str, str, str], DefRow] = {}
     for d in defs:
         key = (d.file, d.parent, d.name, d.kind)
-        if key not in first or d.start < first[key].start:
+        existing = first.get(key)
+        objc_implementation = (
+            existing is not None
+            and d.file.endswith(".m")
+            and (
+                (existing.signature.endswith(";") and not d.signature.endswith(";"))
+                or (
+                    existing.signature.startswith("@interface")
+                    and d.signature.startswith("@implementation")
+                )
+            )
+        )
+        if existing is None or objc_implementation or d.start < existing.start:
             first[key] = d
     return list(first.values()) if len(first) < len(defs) else defs
 
@@ -823,4 +856,7 @@ def _same_language(candidates: list[DefRow], from_file: str) -> list[DefRow]:
     family = _language_family(from_file)
     if family is None:
         return candidates
-    return [d for d in candidates if _language_family(d.file) in (family, None)]
+    families = {family, None}
+    if family == "objc":
+        families.add("c")  # Objective-C is a superset of C and can call C functions.
+    return [d for d in candidates if _language_family(d.file) in families]

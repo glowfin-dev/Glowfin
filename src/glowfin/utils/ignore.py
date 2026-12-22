@@ -32,6 +32,7 @@ DEFAULT_PATTERNS: tuple[str, ...] = (
     # Dependencies / vendored code / virtualenvs
     "node_modules/",
     "bower_components/",
+    "Pods/",
     "vendor/",
     "third_party/",
     ".venv/",
@@ -49,6 +50,7 @@ DEFAULT_PATTERNS: tuple[str, ...] = (
     ".next/",
     ".nuxt/",
     ".svelte-kit/",
+    "DerivedData/",
     ".gradle/",
     ".dart_tool/",
     ".stack-work/",
