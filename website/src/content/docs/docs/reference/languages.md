@@ -29,7 +29,7 @@ extensions are skipped.
 | Swift | `swift` | `.swift` |
 | Bash | `bash` | `.sh`, `.bash`, `.zsh` |
 | SQL | `sql` | `.sql` |
-| Dart | `dart` | `.dart` |
+| dart | `dart` | `.dart` |
 
 Documentation, configuration and build files:
 
