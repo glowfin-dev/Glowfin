@@ -222,6 +222,27 @@ def test_objective_c_super_message_is_not_recorded(parser: TreeSitterParser) -> 
     assert not parsed.references
 
 
+def test_objective_c_nested_alloc_receiver_and_method_doc_comment(
+    parser: TreeSitterParser,
+) -> None:
+    source = """\
+@implementation Worker
+/// Creates a named worker.
+- (instancetype)initWithName:(id)name {
+    return [[Worker alloc] initWithName:name];
+}
+@end
+"""
+    parsed = parser.parse_file("Worker.m", source, "objc")
+    method = next(d for d in parsed.definitions[0].children if d.name == "initWithName:")
+
+    assert method.docstring == "/// Creates a named worker."
+    assert method.start_line == 2
+    assert ("initWithName:", "Worker") in {
+        (reference.name, reference.qualifier) for reference in parsed.references
+    }
+
+
 def test_unknown_language_has_no_definitions(parser: TreeSitterParser) -> None:
     parsed = parser.parse_file("a.zig", "const x = 1;\n", "zig")
     assert parsed.definitions == []

@@ -89,7 +89,10 @@ BUILTIN_MEMBERS = frozenset(
         "is_file", "is_dir", "exists", "current_dir", "args", "arg", "envs", "spawn", "lines",
         "cloned", "copied", "enumerate", "zip", "chain", "rev", "nth", "position", "or_insert",
         "or_insert_with", "or_default", "get_mut", "as_slice", "into_inner",
-        # Objective-C Foundation and UIKit selectors
+    }
+)  # fmt: skip
+_OBJC_BUILTIN_MEMBERS = frozenset(
+    {
         "alloc", "init", "new", "copy", "mutableCopy", "description", "isEqual:", "count",
         "objectAtIndex:", "objectForKey:", "addObject:", "removeObject:", "containsObject:",
         "setObject:forKey:", "sharedApplication", "sharedSession", "defaultCenter",
@@ -249,6 +252,8 @@ class SymbolTable:
             self.by_file[d.file].append(d)
             self.by_name[d.name].append(d)
             self.by_norm[normalise(d.name)].append(d)
+            if d.file.endswith(".m") and ":" in d.name:
+                self.by_norm[normalise(d.name.split(":", 1)[0])].append(d)
             if d.chunk_id:
                 self.by_chunk[d.chunk_id].append(d)
         self.refs_by_chunk: dict[str, list[RefRow]] = defaultdict(list)
@@ -448,7 +453,10 @@ class SymbolTable:
             target = candidates[0]
             if family == "objc" and root[:1].isupper() and not _object_of_type(root, target):
                 return None  # A class message must reach a method on that class.
-            if ref.name in BUILTIN_MEMBERS and not _named_after(ref.qualifier, target.parent):
+            builtin = ref.name in BUILTIN_MEMBERS or (
+                family == "objc" and ref.name in _OBJC_BUILTIN_MEMBERS
+            )
+            if builtin and not _named_after(ref.qualifier, target.parent):
                 return None
             if family == "go" and root not in imported:
                 if target.kind != "method" or not self._go_reaches(ref.file, target.file):
@@ -839,4 +847,7 @@ def _same_language(candidates: list[DefRow], from_file: str) -> list[DefRow]:
     family = _language_family(from_file)
     if family is None:
         return candidates
-    return [d for d in candidates if _language_family(d.file) in (family, None)]
+    families = {family, None}
+    if family == "objc":
+        families.add("c")  # Objective-C is a superset of C and can call C functions.
+    return [d for d in candidates if _language_family(d.file) in families]

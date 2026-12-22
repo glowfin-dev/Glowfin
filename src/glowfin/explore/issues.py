@@ -91,14 +91,14 @@ _RUBY_FRAME_RE = re.compile(
 )
 _PATH_LINE_RE = re.compile(
     r"(?<![\w/.@-])(?P<path>(?:[A-Za-z]:)?/?(?:[\w.@+-]+/)*[\w.@+-]+\."
-    r"(?:go|rs|py|rb|c|h|cc|cpp|hpp|java|kt|ts|tsx|js|jsx|mjs|cjs|php|cs|swift|scala|dart)):"
+    r"(?:go|rs|py|rb|c|h|cc|cpp|hpp|java|kt|ts|tsx|js|jsx|mjs|cjs|php|cs|swift|scala|dart|m)):"
     r"(?P<line>\d+)"
 )
 _GO_FUNC_RE = re.compile(r"^\s*(?:[\w.-]+/)*[\w.-]+\.(?:\(\*?(?P<type>\w+)\)\.)?(?P<func>\w+)\(")
 _PATH_RE = re.compile(
     r"(?<![\w/.@-])(?P<path>(?:[\w.@+-]+/)+[\w.@+-]+\.[A-Za-z0-9]{1,5}|[\w.-]+\."
     r"(?:go|rs|py|rb|java|kt|ts|tsx|js|jsx|mjs|vue|svelte|c|h|cc|cpp|hpp|php|cs|swift|toml|"
-    r"yaml|yml|dart))(?![\w/])"
+    r"yaml|yml|dart|m))(?![\w/])"
 )
 # The message of an exception or error line, as the code that raises it would have it.
 _ERROR_LINE_RE = re.compile(

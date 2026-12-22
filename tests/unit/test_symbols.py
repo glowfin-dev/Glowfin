@@ -94,6 +94,32 @@ def test_objective_c_calls_only_resolve_to_objective_c_definitions() -> None:
     assert _resolved(table, table.refs[1]) == "legacy.c:doThing:"
 
 
+def test_objective_c_calls_c_functions_and_selector_lookup_uses_first_part() -> None:
+    table = SymbolTable(
+        [
+            _d("Worker.m", "doThing:withCount:", "method", "Worker"),
+            _d("helpers.c", "make_worker"),
+        ],
+        [_r("Caller.m", "make_worker")],
+        [],
+    )
+
+    assert _resolved(table, table.refs[0]) == "helpers.c:make_worker"
+    assert [d.qualified_name for d in table.lookup("doThing")] == [
+        "Worker.doThing:withCount:"
+    ]
+
+
+def test_objective_c_builtins_do_not_change_other_languages() -> None:
+    table = SymbolTable(
+        [_d("worker.py", "init", "method", "Worker")],
+        [_r("caller.py", "init", "x")],
+        [],
+    )
+
+    assert _resolved(table, table.refs[0]) == "worker.py:Worker.init"
+
+
 def test_objective_c_framework_and_class_messages_do_not_resolve_to_repo_methods() -> None:
     table = SymbolTable(
         [

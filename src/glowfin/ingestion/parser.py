@@ -509,6 +509,7 @@ class _Extractor:
             "decorated_definition",
             "export_statement",
             "template_declaration",
+            "implementation_definition",
         }:
             outer = outer.parent
         start = outer.start_point[0]
@@ -706,6 +707,16 @@ class _Extractor:
             qualifier = self._text(receiver) if receiver is not None else ""
             if qualifier == "super":
                 return "", ""  # The superclass is not known, so this cannot be linked safely.
+            if receiver is not None and receiver.type == "message_expression":
+                inner_receiver = receiver.child_by_field_name("receiver")
+                inner_methods = receiver.children_by_field_name("method")
+                if (
+                    inner_receiver is not None
+                    and inner_receiver.type == "identifier"
+                    and self._text(inner_receiver)[:1].isupper()
+                    and [self._text(method) for method in inner_methods] in [["alloc"], ["new"]]
+                ):
+                    qualifier = self._text(inner_receiver)
             return name, _WS_RE.sub("", qualifier)[:80]
         if callee is call:  # name/object stored as fields on the call (Java, PHP, Ruby)
             name_node = call.child_by_field_name("name") or call.child_by_field_name("method")
