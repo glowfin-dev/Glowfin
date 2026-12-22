@@ -612,11 +612,17 @@ class SymbolTable:
             if module.startswith("dart:"):
                 return []
             if module.startswith("package:"):
-                _, _, rest = module.removeprefix("package:").partition("/")
-                if not rest:
+                package, _, rest = module.removeprefix("package:").partition("/")
+                if not package or not rest:
                     return []
-                target = f"lib/{rest}"
-                return [f for f in self.files if f == target or f.endswith("/" + target)]
+                target = f"/{package}/lib/{rest}"
+                matches = [f for f in self.files if f.endswith(target) or f == target.lstrip("/")]
+                if matches:
+                    return matches
+                root_target = f"lib/{rest}"
+                if root_target in self.files and "pubspec.yaml" in self.files:
+                    return [root_target]
+                return []
             target = posixpath.normpath(posixpath.join(base_dir, module))
             return [target] if target in self.files else []
         if module.startswith(("./", "../")):  # JS/TS relative import
