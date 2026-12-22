@@ -4,7 +4,7 @@ import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import { unified } from '@astrojs/markdown-remark';
 import remarkBaseLinks from './src/plugins/remark-base-links.mjs';
-import { REPO, SITE, BASE, sidebar } from './src/site.mjs';
+import { REPO, SITE, BASE, SLACK_INVITE, sidebar } from './src/site.mjs';
 
 // The version shown in the header comes from the Python package itself.
 const pyproject = readFileSync(new URL('../pyproject.toml', import.meta.url), 'utf8');
@@ -14,6 +14,7 @@ export default defineConfig({
 	site: SITE,
 	base: BASE,
 	trailingSlash: 'always',
+	redirects: { '/slack': SLACK_INVITE },
 	markdown: { processor: unified({ remarkPlugins: [[remarkBaseLinks, { base: BASE }]] }) },
 	vite: { define: { __GLOWFIN_VERSION__: JSON.stringify(version) } },
 	integrations: [
