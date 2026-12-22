@@ -439,6 +439,22 @@ class _Extractor:
         kind = self.definition_types.get(node.type)
         if kind is None:
             return self._function_variable(node, parent)
+        if self.grammar == "objc" and node.type == "function_definition":
+            body = node.child_by_field_name("body")
+            header = (
+                self._text(node)
+                if body is None
+                else self.source[node.start_byte : body.start_byte].decode(
+                    "utf-8", errors="replace"
+                )
+            )
+            stripped = header.lstrip()
+            if (
+                "(" not in header
+                or ":" in header
+                or re.match(r"(?:else\s+)?(?:if|for|while|switch)\s*\(", stripped)
+            ):
+                return None  # A control-flow fragment recovered as a C function.
         if node.type in {"struct_specifier", "union_specifier", "enum_specifier", "enum_constant"}:
             if node.child_by_field_name("body") is None:
                 return None  # a use of the type (struct foo x;), or a plain enum constant
@@ -566,17 +582,19 @@ class _Extractor:
                     return f"operator{self._text(c)}"
             return "operator"
         if self.grammar == "objc" and node.type in {"method_declaration", "method_definition"}:
-            parts = [
-                self._text(child)
-                + (
-                    ":"
-                    if child.next_named_sibling is not None
+            parts: list[str] = []
+            for child in node.named_children:
+                if child.type != "identifier":
+                    continue
+                has_parameter = (
+                    child.next_named_sibling is not None
                     and child.next_named_sibling.type == "method_parameter"
-                    else ""
                 )
-                for child in node.named_children
-                if child.type == "identifier"
-            ]
+                if not has_parameter:
+                    if not parts:
+                        parts.append(self._text(child))
+                    break
+                parts.append(f"{self._text(child)}:")
             return "".join(parts) or None
         if node.type == "impl_item":  # Rust: the implementing type, not the trait or generics
             return self._rust_type_name(node.child_by_field_name("type"))
@@ -625,7 +643,9 @@ class _Extractor:
             body = next(
                 (child for child in node.named_children if child.type == "compound_statement"), None
             )
-        if body is not None and body.start_byte > node.start_byte:
+        if self.grammar == "objc" and node.type == "method_declaration":
+            raw = self.source[node.start_byte : node.end_byte]
+        elif body is not None and body.start_byte > node.start_byte:
             raw = self.source[node.start_byte : body.start_byte]
         else:
             raw = self.source[node.start_byte : node.end_byte].split(b"\n", 1)[0]

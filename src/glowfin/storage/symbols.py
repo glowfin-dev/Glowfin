@@ -97,6 +97,7 @@ _OBJC_BUILTIN_MEMBERS = frozenset(
         "objectAtIndex:", "objectForKey:", "addObject:", "removeObject:", "containsObject:",
         "setObject:forKey:", "sharedApplication", "sharedSession", "defaultCenter",
         "dataTaskWithURL:completionHandler:", "addSubview:", "removeFromSuperview",
+        "isKindOfClass:", "isMemberOfClass:", "respondsToSelector:", "conformsToProtocol:",
     }
 )  # fmt: skip
 # Go tests' `t`, `b` and `tb`: a call on one is the testing package's (`t.Cleanup()`).
@@ -412,11 +413,14 @@ class SymbolTable:
         return target
 
     def _resolve(self, ref: RefRow) -> DefRow | None:
-        candidates = first_overloads(_same_language(self.by_name.get(ref.name, []), ref.file))
+        family = _language_family(ref.file)
+        candidates = _same_language(self.by_name.get(ref.name, []), ref.file)
+        if family == "objc" and ref.qualifier:
+            candidates = [d for d in candidates if _language_family(d.file) != "c"]
+        candidates = first_overloads(candidates)
         if not candidates:
             return None
         root = ref.qualifier.split(".", 1)[0].split("(", 1)[0] if ref.qualifier else ""
-        family = _language_family(ref.file)
         own = self._own_method(ref, candidates, family)
         if own is not None:
             return own
@@ -817,8 +821,13 @@ def first_overloads(defs: list[DefRow]) -> list[DefRow]:
         objc_implementation = (
             existing is not None
             and d.file.endswith(".m")
-            and existing.signature.endswith(";")
-            and not d.signature.endswith(";")
+            and (
+                (existing.signature.endswith(";") and not d.signature.endswith(";"))
+                or (
+                    existing.signature.startswith("@interface")
+                    and d.signature.startswith("@implementation")
+                )
+            )
         )
         if existing is None or objc_implementation or d.start < existing.start:
             first[key] = d

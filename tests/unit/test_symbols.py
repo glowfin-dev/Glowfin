@@ -8,7 +8,7 @@ from glowfin.ingestion.chunker import SemanticChunker
 from glowfin.ingestion.parser import TreeSitterParser
 from glowfin.retrieval.repomap import build_repo_map, pagerank
 from glowfin.storage.pipeline import file_symbols
-from glowfin.storage.symbols import DefRow, RefRow, SymbolStore, SymbolTable
+from glowfin.storage.symbols import DefRow, RefRow, SymbolStore, SymbolTable, first_overloads
 
 FILES = {
     "pkg/store.py": (
@@ -110,6 +110,16 @@ def test_objective_c_calls_c_functions_and_selector_lookup_uses_first_part() -> 
     ]
 
 
+def test_objective_c_receiver_does_not_resolve_to_a_c_function() -> None:
+    table = SymbolTable(
+        [_d("tasks.c", "resume")],
+        [_r("Caller.m", "resume", "task")],
+        [],
+    )
+
+    assert table.resolve(table.refs[0]) is None
+
+
 def test_objective_c_builtins_do_not_change_other_languages() -> None:
     table = SymbolTable(
         [_d("worker.py", "init", "method", "Worker")],
@@ -125,11 +135,13 @@ def test_objective_c_framework_and_class_messages_do_not_resolve_to_repo_methods
         [
             _d("CustomArray.m", "addObject:", "method", "CustomArray"),
             _d("Session.m", "sharedSession", "method", "Session"),
+            _d("Inspectable.m", "isKindOfClass:", "method", "Inspectable"),
             _d("Worker.m", "performWork", "method", "Worker"),
         ],
         [
             _r("Caller.m", "addObject:", "a"),
             _r("Caller.m", "sharedSession", "NSURLSession"),
+            _r("Caller.m", "isKindOfClass:", "value"),
             _r("Caller.m", "performWork", "OtherWorker"),
             _r("Caller.m", "performWork", "Worker"),
         ],
@@ -139,6 +151,7 @@ def test_objective_c_framework_and_class_messages_do_not_resolve_to_repo_methods
     calls = {(ref.qualifier, ref.name): _resolved(table, ref) for ref in table.refs}
     assert calls[("a", "addObject:")] is None
     assert calls[("NSURLSession", "sharedSession")] is None
+    assert calls[("value", "isKindOfClass:")] is None
     assert calls[("OtherWorker", "performWork")] is None
     assert calls[("Worker", "performWork")] == "Worker.m:Worker.performWork"
 
@@ -170,6 +183,36 @@ void callWorker(Worker *worker) {
     assert target is not None
     assert target.start == 6
     assert not target.signature.endswith(";")
+
+
+def test_objective_c_multiline_declarations_and_classes_prefer_implementations(
+    tmp_path: Path,
+) -> None:
+    source = """\
+@interface Worker
+- (void)performWork:(id)value
+             count:(int)count;
+@end
+
+@implementation Worker
+- (void)performWork:(id)value count:(int)count {}
+@end
+
+void callWorker(Worker *worker) {
+    [worker performWork:nil count:1];
+}
+"""
+    parser, chunker = TreeSitterParser(), SemanticChunker(merge_tokens=0, min_tokens=1)
+    parsed = parser.parse_file("Worker.m", source, "objc")
+    store = SymbolStore("repo", tmp_path)
+    store.replace_files([file_symbols(parsed, chunker.chunk_file(parsed))])
+    table = store.load()
+    ref = next(ref for ref in table.refs if ref.name == "performWork:count:")
+
+    target = table.resolve(ref)
+    assert target is not None and target.start == 7
+    classes = first_overloads([d for d in table.defs if d.name == "Worker"])
+    assert len(classes) == 1 and classes[0].start == 6
 
 
 def test_callers_and_callees(tmp_path: Path) -> None:

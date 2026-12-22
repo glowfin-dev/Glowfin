@@ -243,6 +243,18 @@ def test_objective_c_nested_alloc_receiver_and_method_doc_comment(
     }
 
 
+def test_objective_c_recovered_control_flow_is_not_a_function(
+    parser: TreeSitterParser,
+) -> None:
+    source = """\
+else if ([keyPath isEqualToString:NSStringFromSelector(@selector(tasks))]) {
+    tasks = uploadTasks;
+}
+"""
+
+    assert parser.parse_file("Worker.m", source, "objc").definitions == []
+
+
 def test_unknown_language_has_no_definitions(parser: TreeSitterParser) -> None:
     parsed = parser.parse_file("a.zig", "const x = 1;\n", "zig")
     assert parsed.definitions == []
