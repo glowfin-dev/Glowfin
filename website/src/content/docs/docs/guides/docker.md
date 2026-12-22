@@ -1,13 +1,14 @@
 ---
 title: Run with Docker
-description: Build the Glowfin image, run it with Docker Compose, keep its data in a volume and index folders from your computer.
+description: Run the Glowfin image, run it with Docker Compose, keep its data in a volume and index folders from your computer.
 sidebar:
   order: 12
 ---
 
-The repository has a `Dockerfile` and a `docker-compose.yml` that run `glowfin serve` (the web
-app and the API) in a container, with no Python setup on your machine. There is no published
-image: you build it from a clone of the repository.
+Every release is published as a Docker image for  `linux/amd64` and `linux/arm64` so you can run
+`glowfin serve` (the web app and the API) in a container with no Python setup on your machine.
+The repository also has a `Dockerfile` and a `docker-compose.yml` if you would rather build the
+image yourself
 
 ## Start it with Docker Compose
 
@@ -129,11 +130,10 @@ docker compose exec glowfin glowfin list
 ## Run without Compose
 
 ```sh
-docker build -t glowfin .
 docker run --rm -p 127.0.0.1:8000:8000 \
   -v glowfin-data:/data \
   -e GROQ_API_KEY \
-  glowfin
+  ghcr.io/glowfin-dev/glowfin
 ```
 
 `-e GROQ_API_KEY` passes the variable from your shell. Keep `127.0.0.1:` in the port mapping
@@ -155,10 +155,19 @@ this, especially for TLS and reverse proxies.
 
 ## Update
 
+With Docker Compose, from your clone:
+
 ```sh
 git pull
 docker compose build
 docker compose up -d
+```
+
+If you run the published image, pull the new one, then stop the container and start it again with
+the same `docker run` command as above:
+
+```sh
+docker pull ghcr.io/glowfin-dev/glowfin
 ```
 
 The volume keeps your indexes. If the new version needs them rebuilt, the web app says "This
