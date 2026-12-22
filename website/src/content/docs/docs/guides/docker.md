@@ -1,14 +1,14 @@
 ---
 title: Run with Docker
-description: Run the Glowfin image, run it with Docker Compose, keep its data in a volume and index folders from your computer.
+description: Run the Glowfin image with Docker or Docker Compose, keep its data in a volume and index folders from your computer.
 sidebar:
   order: 12
 ---
 
-Every release is published as a Docker image for  `linux/amd64` and `linux/arm64` so you can run
+Every release is published as a Docker image for `linux/amd64` and `linux/arm64`, so you can run
 `glowfin serve` (the web app and the API) in a container with no Python setup on your machine.
 The repository also has a `Dockerfile` and a `docker-compose.yml` if you would rather build the
-image yourself
+image yourself.
 
 ## Start it with Docker Compose
 

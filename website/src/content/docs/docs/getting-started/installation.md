@@ -105,7 +105,21 @@ GROQ_API_KEY=gsk_... docker compose up
 ```
 
 Then open `http://localhost:8000`. Indexes and models are kept in a Docker volume between
-restarts. Indexing your own folders from the container and other options are covered in
+restarts.
+
+Every release is also published as an image for `linux/amd64` and `linux/arm64`, so you can run
+Glowfin without cloning the repository or installing Python:
+
+```sh
+docker run --rm -p 127.0.0.1:8000:8000 \
+  -v glowfin-data:/data \
+  -e GROQ_API_KEY \
+  ghcr.io/glowfin-dev/glowfin
+```
+
+Then open `http://localhost:8000`. `-e GROQ_API_KEY` passes the key from your shell, so make sure it's set there before the command is run.
+
+Indexing your own folders from the container and other options are covered in
 [Run with Docker](/docs/guides/docker/).
 
 ## From source
