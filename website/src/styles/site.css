@@ -414,6 +414,37 @@ a.row:hover .row-name {
 	color: var(--muted);
 	font-size: 0.9375rem;
 }
+.footer-stats {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin: 0.4rem 0 0;
+	padding: 0;
+	list-style: none;
+}
+.footer-stats a {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 4px 10px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	color: var(--muted);
+	font-family: var(--mono);
+	font-size: 0.75rem;
+	text-decoration: none;
+	transition:
+		border-color 120ms,
+		color 120ms;
+}
+.footer-stats a:hover {
+	border-color: var(--border-strong);
+	color: var(--text);
+}
+.footer-stats .stat-value {
+	color: var(--text);
+	font-weight: 600;
+}
 .site-footer nav {
 	display: flex;
 	flex-direction: column;

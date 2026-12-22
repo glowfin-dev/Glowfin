@@ -1,8 +1,15 @@
 ---
 import logo from '../assets/glowfin.svg?url';
+import { projectStats } from '../lib/stats';
 import { REPO } from '../site.mjs';
 
 const base = import.meta.env.BASE_URL;
+const stats = await projectStats();
+// Stroke icons in the text colour, 24x24 like the rest of the site's icons.
+const icons = {
+	stars: '<path d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3l-5.6 2.9 1.1-6.2L3 9.6l6.2-.9z"/>',
+	downloads: '<path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/>',
+};
 const columns = [
 	{
 		title: 'Product',
@@ -37,6 +44,31 @@ const columns = [
 		<div class="footer-brand">
 			<span class="wordmark"><img src={logo} alt="" width="26" height="26" />glowfin</span>
 			<p>Light on the line that matters.</p>
+			{
+				stats.length > 0 && (
+					<ul class="footer-stats" aria-label="Glowfin in numbers">
+						{stats.map((stat) => (
+							<li>
+								<a href={stat.href}>
+									<svg
+										viewBox="0 0 24 24"
+										width="14"
+										height="14"
+										aria-hidden="true"
+										fill="none"
+										stroke="currentColor"
+										stroke-width="1.8"
+										stroke-linecap="round"
+										stroke-linejoin="round"
+										set:html={icons[stat.kind]}
+									/>
+									<span class="stat-value">{stat.value}</span> <span>{stat.label}</span>
+								</a>
+							</li>
+						))}
+					</ul>
+				)
+			}
 		</div>
 		{
 			columns.map((column) => (

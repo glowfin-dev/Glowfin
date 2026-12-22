@@ -6,6 +6,9 @@ export const REPO = 'https://github.com/glowfin-dev/Glowfin';
 export const SITE = process.env.SITE_URL ?? 'https://glowfin-dev.github.io';
 export const BASE = process.env.BASE_PATH ?? '/Glowfin/';
 
+// The package whose downloads the footer shows.
+export const PYPI_PACKAGE = 'glowfin';
+
 // The header's sections. `match` is the path prefix that marks one as the current section.
 export const nav = [
 	{ label: 'Docs', href: 'docs/', match: 'docs/' },
