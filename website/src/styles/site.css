@@ -232,7 +232,7 @@ p {
 	gap: 0.5rem;
 }
 .search-link,
-.github-link {
+.icon-link {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
@@ -248,7 +248,7 @@ p {
 	font-size: 0.875rem;
 }
 .search-link:hover,
-.github-link:hover {
+.icon-link:hover {
 	color: var(--text);
 	border-color: var(--border-strong);
 }
@@ -259,7 +259,7 @@ p {
 	padding: 0 0.3rem;
 	margin-left: auto;
 }
-.github-link {
+.icon-link {
 	padding: 0;
 	color: var(--text);
 }
