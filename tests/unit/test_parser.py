@@ -322,7 +322,7 @@ import 'package:foo/bar.dart';
 """
     parsed = parser.parse_file("imports.dart", source, "dart")
     imports = {(imp.name, imp.module) for imp in parsed.imports}
-    assert {("math", "dart:math"), ("", "package:foo/bar.dart")} <= imports
+    assert {("math", "dart:math"), ("package:foo/bar.dart", "package:foo/bar.dart")} <= imports
 
 
 def test_dart_doc_comments_and_annotations(parser: TreeSitterParser) -> None:

@@ -37,7 +37,6 @@ zig-out/
 *.generated.*
 *.gen.go
 
-
 # Minified / bundled assets
 *.min.js
 *.min.css

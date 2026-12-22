@@ -546,7 +546,11 @@ class SymbolTable:
         repository doesn't contain, or a Go path outside the repository's own modules."""
         family = _language_family(from_file)
         if family == "dart":
-            return module.startswith("dart:")
+            if module.startswith("dart:"):
+                return True
+            if module.startswith("package:"):
+                return not self.module_files(module, from_file)
+            return False
         if module.startswith(".") or family not in {"go", "python", "jvm", "js"}:
             return False
         if family == "go":

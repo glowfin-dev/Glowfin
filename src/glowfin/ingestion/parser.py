@@ -734,7 +734,7 @@ class _Extractor:
                     None,
                 )
                 if module:
-                    name = self._text(alias_node) if alias_node is not None else ""
+                    name = self._text(alias_node) if alias_node is not None else module
                     self.imports.append(Import(name, module))
 
     def _python_import(self, node: Node) -> None:
