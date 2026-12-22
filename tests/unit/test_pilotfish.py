@@ -558,7 +558,11 @@ def test_entries_decide_the_next_version(tmp_path: Path) -> None:
     fixed = fragments(tmp_path, **{"12_fixed_md": "A fix."})
     assert str(releases.next_version(Version.parse("0.2.1"), fixed)) == "0.2.2"
     added = fragments(tmp_path, **{"13_added_md": "A feature."})
-    assert str(releases.next_version(Version.parse("0.2.1"), added)) == "0.3.0"
+    assert str(releases.next_version(Version.parse("0.2.1"), added)) == "0.2.2"
+    assert str(releases.next_version(Version.parse("1.2.1"), added)) == "1.3.0"
+    removed = fragments(tmp_path, **{"15_removed_md": "An old option."})
+    assert str(releases.next_version(Version.parse("0.2.1"), removed)) == "0.3.0"
+    (tmp_path / "changelog.d" / "15.removed.md").unlink()
     breaking = fragments(tmp_path, **{"14_breaking_md": "Gone."})
     assert str(releases.next_version(Version.parse("0.2.1"), breaking)) == "0.3.0"
     assert str(releases.next_version(Version.parse("1.2.1"), breaking)) == "2.0.0"
