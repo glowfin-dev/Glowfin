@@ -89,6 +89,11 @@ BUILTIN_MEMBERS = frozenset(
         "is_file", "is_dir", "exists", "current_dir", "args", "arg", "envs", "spawn", "lines",
         "cloned", "copied", "enumerate", "zip", "chain", "rev", "nth", "position", "or_insert",
         "or_insert_with", "or_default", "get_mut", "as_slice", "into_inner",
+        # Objective-C Foundation and UIKit selectors
+        "alloc", "init", "new", "copy", "mutableCopy", "description", "isEqual:", "count",
+        "objectAtIndex:", "objectForKey:", "addObject:", "removeObject:", "containsObject:",
+        "setObject:forKey:", "sharedApplication", "sharedSession", "defaultCenter",
+        "dataTaskWithURL:completionHandler:", "addSubview:", "removeFromSuperview",
     }
 )  # fmt: skip
 # Go tests' `t`, `b` and `tb`: a call on one is the testing package's (`t.Cleanup()`).
@@ -441,6 +446,8 @@ class SymbolTable:
             ):
                 return None
             target = candidates[0]
+            if family == "objc" and root[:1].isupper() and not _object_of_type(root, target):
+                return None  # A class message must reach a method on that class.
             if ref.name in BUILTIN_MEMBERS and not _named_after(ref.qualifier, target.parent):
                 return None
             if family == "go" and root not in imported:
@@ -792,12 +799,20 @@ def _language_family(path: str) -> str | None:
 def first_overloads(defs: list[DefRow]) -> list[DefRow]:
     """``defs`` with overloads counted once: a name defined several times on one type of one
     file (Java's `toJson(Object)` and `toJson(Object, Type)`, a Python property's getter and
-    setter) is one definition, the first. A call reaches one of them, and which one is a type
-    question the symbol table can't answer."""
+    setter) is one definition, normally the first. Objective-C method implementations take
+    precedence over declarations. A call reaches one overload, and which one is a type question
+    the symbol table can't answer."""
     first: dict[tuple[str, str, str, str], DefRow] = {}
     for d in defs:
         key = (d.file, d.parent, d.name, d.kind)
-        if key not in first or d.start < first[key].start:
+        existing = first.get(key)
+        objc_implementation = (
+            existing is not None
+            and d.file.endswith(".m")
+            and existing.signature.endswith(";")
+            and not d.signature.endswith(";")
+        )
+        if existing is None or objc_implementation or d.start < existing.start:
             first[key] = d
     return list(first.values()) if len(first) < len(defs) else defs
 

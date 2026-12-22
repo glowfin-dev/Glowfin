@@ -94,6 +94,58 @@ def test_objective_c_calls_only_resolve_to_objective_c_definitions() -> None:
     assert _resolved(table, table.refs[1]) == "legacy.c:doThing:"
 
 
+def test_objective_c_framework_and_class_messages_do_not_resolve_to_repo_methods() -> None:
+    table = SymbolTable(
+        [
+            _d("CustomArray.m", "addObject:", "method", "CustomArray"),
+            _d("Session.m", "sharedSession", "method", "Session"),
+            _d("Worker.m", "performWork", "method", "Worker"),
+        ],
+        [
+            _r("Caller.m", "addObject:", "a"),
+            _r("Caller.m", "sharedSession", "NSURLSession"),
+            _r("Caller.m", "performWork", "OtherWorker"),
+            _r("Caller.m", "performWork", "Worker"),
+        ],
+        [],
+    )
+
+    calls = {(ref.qualifier, ref.name): _resolved(table, ref) for ref in table.refs}
+    assert calls[("a", "addObject:")] is None
+    assert calls[("NSURLSession", "sharedSession")] is None
+    assert calls[("OtherWorker", "performWork")] is None
+    assert calls[("Worker", "performWork")] == "Worker.m:Worker.performWork"
+
+
+def test_objective_c_calls_prefer_implementations_over_interface_declarations(
+    tmp_path: Path,
+) -> None:
+    source = """\
+@interface Worker ()
+- (void)performWork;
+@end
+
+@implementation Worker
+- (void)performWork {}
+@end
+
+void callWorker(Worker *worker) {
+    [worker performWork];
+}
+"""
+    parser, chunker = TreeSitterParser(), SemanticChunker(merge_tokens=0, min_tokens=1)
+    parsed = parser.parse_file("Worker.m", source, "objc")
+    store = SymbolStore("repo", tmp_path)
+    store.replace_files([file_symbols(parsed, chunker.chunk_file(parsed))])
+    table = store.load()
+    ref = next(ref for ref in table.refs if ref.name == "performWork")
+
+    target = table.resolve(ref)
+    assert target is not None
+    assert target.start == 6
+    assert not target.signature.endswith(";")
+
+
 def test_callers_and_callees(tmp_path: Path) -> None:
     table = _table(tmp_path)
     serve = next(d for d in table.defs if d.name == "serve")

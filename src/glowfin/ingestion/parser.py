@@ -704,6 +704,8 @@ class _Extractor:
             )
             receiver = call.child_by_field_name("receiver")
             qualifier = self._text(receiver) if receiver is not None else ""
+            if qualifier == "super":
+                return "", ""  # The superclass is not known, so this cannot be linked safely.
             return name, _WS_RE.sub("", qualifier)[:80]
         if callee is call:  # name/object stored as fields on the call (Java, PHP, Ruby)
             name_node = call.child_by_field_name("name") or call.child_by_field_name("method")

@@ -209,6 +209,19 @@ int makeWorker(void) {
     assert ("doThing:withCount:", "worker") in references
 
 
+def test_objective_c_super_message_is_not_recorded(parser: TreeSitterParser) -> None:
+    source = """\
+@implementation Worker
+- (instancetype)init {
+    return [super init];
+}
+@end
+"""
+    parsed = parser.parse_file("Worker.m", source, "objc")
+
+    assert not parsed.references
+
+
 def test_unknown_language_has_no_definitions(parser: TreeSitterParser) -> None:
     parsed = parser.parse_file("a.zig", "const x = 1;\n", "zig")
     assert parsed.definitions == []
