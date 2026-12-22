@@ -524,7 +524,11 @@ class SymbolTable:
         import is the repository's but can't be placed, ``None`` when it is another project's:
         the standard library or a dependency.
         """
-        key = (module, original, from_file if module.startswith(".") else "")
+        key = (
+            module,
+            original,
+            from_file if module.startswith(".") or _language_family(from_file) == "dart" else "",
+        )
         if key in self._imported_cache:
             return self._imported_cache[key]
         found: set[str] | None = None
@@ -541,6 +545,12 @@ class SymbolTable:
         """Whether an import names another project's code: a Python, Java or JS/TS package the
         repository doesn't contain, or a Go path outside the repository's own modules."""
         family = _language_family(from_file)
+        if family == "dart":
+            if module.startswith("dart:"):
+                return True
+            if module.startswith("package:"):
+                return not self.module_files(module, from_file)
+            return False
         if module.startswith(".") or family not in {"go", "python", "jvm", "js"}:
             return False
         if family == "go":
@@ -584,7 +594,10 @@ class SymbolTable:
 
     def module_files(self, module: str, from_file: str) -> list[str]:
         """Files in this repository that an import of ``module`` from ``from_file`` refers to."""
-        key = (module, from_file if module.startswith(".") else "")
+        key = (
+            module,
+            from_file if module.startswith(".") or _language_family(from_file) == "dart" else "",
+        )
         if key in self._module_cache:
             return self._module_cache[key]
         files = self._module_files(module, from_file)
@@ -595,6 +608,23 @@ class SymbolTable:
         if not module:
             return []
         base_dir = posixpath.dirname(from_file)
+        if _language_family(from_file) == "dart":
+            if module.startswith("dart:"):
+                return []
+            if module.startswith("package:"):
+                package, _, rest = module.removeprefix("package:").partition("/")
+                if not package or not rest:
+                    return []
+                target = f"/{package}/lib/{rest}"
+                matches = [f for f in self.files if f.endswith(target) or f == target.lstrip("/")]
+                if matches:
+                    return matches
+                root_target = f"lib/{rest}"
+                if root_target in self.files and "pubspec.yaml" in self.files:
+                    return [root_target]
+                return []
+            target = posixpath.normpath(posixpath.join(base_dir, module))
+            return [target] if target in self.files else []
         if module.startswith(("./", "../")):  # JS/TS relative import
             target = posixpath.normpath(posixpath.join(base_dir, module))
             stem = target
@@ -706,6 +736,7 @@ _LANGUAGE_FAMILIES = {
     ".cs": "csharp",
     ".swift": "swift",
     ".sql": "sql",
+    ".dart": "dart",
 }
 
 

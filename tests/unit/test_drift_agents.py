@@ -9,6 +9,8 @@ from pathlib import Path
 import pytest
 
 from glowfin.config import Config
+from glowfin.drift.agents import expand_braces, front_matter_globs, glob_matches_any
+from glowfin.drift.docset import Tree
 from glowfin.drift.findings import DriftFinding
 from glowfin.drift.runner import DriftRun, OfflineState, detect_drift
 from glowfin.storage.metadata import RepoRecord
@@ -132,3 +134,112 @@ def test_up_to_date_instructions_are_left_alone(tmp_path: Path) -> None:
     _git(tmp_path, "add", "-A")
     _git(tmp_path, "commit", "-qm", "refresh the instructions")
     assert [f for f in _drift(tmp_path).findings if f.status == "stale"] == []
+
+
+def test_globs_are_read_from_the_front_matter_in_every_form() -> None:
+    text = """\
+---
+description: Style of the API handlers
+globs: src/api/**/*.py, tests/api/**
+alwaysApply: false
+---
+globs: not/in/the/front/matter
+"""
+    assert front_matter_globs(text) == [(3, "src/api/**/*.py"), (3, "tests/api/**")]
+    assert front_matter_globs("---\nglobs: *.ts\n---\n") == [(2, "*.ts")]  # not valid YAML
+    assert front_matter_globs("---\nglobs: [\"a/*.py\", 'b/*.go']\n---\n") == [
+        (2, "a/*.py"),
+        (2, "b/*.go"),
+    ]
+    assert front_matter_globs("---\nglobs:\n  - a/*.py\n  - b/*.go # why\n---\n") == [
+        (3, "a/*.py"),
+        (4, "b/*.go"),
+    ]
+    assert front_matter_globs("---\nglobs: src/**/*.{ts,tsx}\n---\n") == [(2, "src/**/*.{ts,tsx}")]
+    assert front_matter_globs("---\nglobs:\nalwaysApply: true\n---\n") == []
+    assert front_matter_globs("# no front matter\nglobs: *.py\n") == []
+    assert front_matter_globs("---\nglobs: *.py\n") == []  # never closed
+
+
+def test_braces_are_expanded() -> None:
+    assert expand_braces("src/**/*.{ts,tsx}") == ["src/**/*.ts", "src/**/*.tsx"]
+    assert expand_braces("{a,b}/{c,d}") == ["a/c", "a/d", "b/c", "b/d"]
+    assert expand_braces("plain/*.py") == ["plain/*.py"]
+
+
+@pytest.mark.parametrize(
+    ("glob", "matches"),
+    [
+        ("src/**/*.py", True),
+        ("**/*.py", True),
+        ("*.py", True),  # no folder: any depth
+        ("src/app/", True),
+        ("src/app/*.{py,pyi}", True),
+        ("docs/**/*.md", False),
+        ("src/**/*.ts", False),
+        ("src/*.{ts,tsx}", False),
+    ],
+)
+def test_a_glob_is_stale_when_no_file_matches(glob: str, matches: bool) -> None:
+    tree = Tree.of(["src/app/main.py", "README.md", "Makefile"])
+    assert glob_matches_any(glob, tree) is matches
+
+
+RULE = """\
+---
+description: Style of the app
+globs: {globs}
+alwaysApply: false
+---
+Keep handlers short.
+"""
+
+
+def _rule_project(root: Path, globs: str, extra: tuple[str, str] | None = None) -> None:
+    _write(root, "src/app/main.py", "def main():\n    return 1\n")
+    _write(root, ".cursor/rules/style.mdc", RULE.format(globs=globs))
+    if extra:
+        _write(root, *extra)
+    _git(root, "init", "-q", ".")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "one")
+
+
+def test_a_rule_whose_glob_matches_nothing_is_reported(tmp_path: Path) -> None:
+    _rule_project(tmp_path, "src/**/*.py, docs/**/*.md, *.{ts,tsx}")
+    found = _stale(_drift(tmp_path), ".cursor/rules/style.mdc")
+    assert set(found) == {"docs/**/*.md", "*.{ts,tsx}"}
+    finding = found["docs/**/*.md"]
+    assert (finding.doc_line, finding.doc_role, finding.confidence) == (3, "agent", "medium")
+    assert finding.kind == "reference" and finding.status == "stale"
+    assert "matches no file" in finding.reason
+
+
+def test_a_rule_whose_globs_all_match_is_left_alone(tmp_path: Path) -> None:
+    _rule_project(tmp_path, "src/**/*.py")
+    assert _stale(_drift(tmp_path), ".cursor/rules/style.mdc") == {}
+
+
+def test_globs_are_only_checked_in_cursor_rule_files(tmp_path: Path) -> None:
+    other = ("docs/page.md", "---\nglobs: nothing/here/*.zz\n---\n# Page\n")
+    _rule_project(tmp_path, "src/**/*.py", extra=other)
+    run = _drift(tmp_path)
+    assert [f for f in run.findings if f.subject == "nothing/here/*.zz"] == []
+
+
+def test_a_nested_rule_may_name_files_from_its_own_folder() -> None:
+    tree = Tree.of(["packages/web/src/app.tsx", "README.md"])
+    assert glob_matches_any("src/**/*.tsx", tree, base="packages/web/")  # relative to its folder
+    assert glob_matches_any("packages/web/**", tree, base="packages/web/")  # from the root
+    assert not glob_matches_any("src/**/*.tsx", tree)  # a root rule: nothing at src/
+    assert not glob_matches_any("lib/**", tree, base="packages/web/")
+
+
+def test_a_nested_rule_with_folder_relative_globs_is_left_alone(tmp_path: Path) -> None:
+    _write(tmp_path, "packages/web/src/app.tsx", "export const a = 1;\n")
+    _write(tmp_path, "packages/web/.cursor/rules/ui.mdc", RULE.format(globs="src/**/*.tsx, lib/**"))
+    _git(tmp_path, "init", "-q", ".")
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "-qm", "one")
+    found = _stale(_drift(tmp_path), "packages/web/.cursor/rules/ui.mdc")
+    assert set(found) == {"lib/**"}

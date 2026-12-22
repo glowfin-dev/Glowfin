@@ -20,7 +20,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from glowfin.drift.docset import role_label
+from glowfin.drift.docset import DocRole, role_label
 from glowfin.drift.findings import CONFIDENCE_RANK, PROBLEMS, DriftFinding, at_least
 
 _STATUS_ORDER = ("contradicted", "stale", "not_found", "supported")
@@ -37,6 +37,11 @@ _RULES = {
     ("contradicted", "claim"): ("contradicted-claim", "Docs contradict the code"),
 }
 _MAX_ANNOTATIONS = 50
+_AGENT_HEADING = "Agent instructions"
+_AGENT_NOTE = (
+    "Coding agents read these files and follow them, so a stale line misleads every agent "
+    "working on the project."
+)
 _LEVEL_HEADING = {
     "high": "Stale or contradicted",
     "medium": "Probably stale (please check)",
@@ -194,8 +199,15 @@ class DriftReporter:
         if not self.problems:
             lines.append("No stale or contradicted documentation found.")
             lines.append("")
+        problems = self.problems
+        agent = [f for f in problems if f.doc_role == DocRole.AGENT.value]
+        if agent:  # first: every agent that works on the project follows these
+            lines += [f"## {_AGENT_HEADING} ({len(agent)})", "", _AGENT_NOTE, ""]
+            for finding in agent:
+                lines.extend(self._render_finding(finding, show_level=True))
+        other = [f for f in problems if f.doc_role != DocRole.AGENT.value]
         for level in ("high", "medium", "low"):
-            group = [f for f in self.problems if f.confidence == level]
+            group = [f for f in other if f.confidence == level]
             if not group:
                 continue
             lines += [f"## {_LEVEL_HEADING[level]} ({len(group)})", ""]
@@ -234,8 +246,10 @@ class DriftReporter:
         )
 
     @staticmethod
-    def _render_finding(finding: DriftFinding) -> list[str]:
+    def _render_finding(finding: DriftFinding, *, show_level: bool = False) -> list[str]:
         block = [f"### `{finding.doc_file}:{finding.doc_line}`", "", f"> {finding.claim}", ""]
+        if show_level and finding.confidence != "high":  # not under a heading that says so
+            block.append(f"- **Confidence:** {finding.confidence} (please check)")
         if finding.reason:
             block.append(f"- **Why:** {finding.reason}")
         if finding.suggestion and finding.status == "stale":
@@ -310,6 +324,8 @@ class DriftReporter:
         lines = []
         for finding in self.problems[:_MAX_ANNOTATIONS]:
             title = "Stale documentation" if finding.status == "stale" else "Documentation drift"
+            if finding.doc_role == DocRole.AGENT.value:
+                title = "Stale agent instructions"
             message = finding.reason or finding.claim
             if finding.code_file and finding.code_start:
                 message += f" (code: {finding.code_file}:{finding.code_start})"

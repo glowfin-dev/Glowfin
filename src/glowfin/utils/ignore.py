@@ -73,6 +73,10 @@ DEFAULT_PATTERNS: tuple[str, ...] = (
     "*.pb.h",
     "*_pb2.py",
     "*_pb2_grpc.py",
+    "*.g.dart",
+    "*.freezed.dart",
+    "*.pb.dart",
+    "*.mocks.dart",
     # Minified / bundled assets
     "*.min.js",
     "*.min.css",

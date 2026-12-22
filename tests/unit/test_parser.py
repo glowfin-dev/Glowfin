@@ -154,6 +154,12 @@ def test_imports_per_language(parser: TreeSitterParser) -> None:
         ),
         ("bash", "a.sh", "deploy() {\n  echo hi\n}\n", {"deploy"}),
         ("rust", "a.rs", "struct S;\nimpl S {\n    fn go(&self) {}\n}\n", {"S", "S.go"}),
+        (
+            "dart",
+            "a.dart",
+            "class Foo {\n  int greet(String n) { return 1; }\n}\n",
+            {"Foo", "Foo.greet"},
+        ),
     ],
 )
 def test_more_languages(
@@ -229,3 +235,120 @@ impl Trait for &'static [u8] {
     names = set(_defs(parser.parse_file("a.rs", source, "rust")))
     assert {"Printer.write_line", "Printer.fmt", "Name.from"} <= names
     assert not any(n.startswith(("<anonymous>", "Display", "From")) for n in names)
+
+
+def test_dart_definitions_and_calls(parser: TreeSitterParser) -> None:
+    source = """\
+class MyWidget {
+  final String name;
+  MyWidget(this.name);
+
+  void greet() {
+    print(name);
+  }
+}
+
+void helper() {}
+
+void main() {
+  var w = MyWidget('hi');
+  w.greet();
+  helper();
+}
+"""
+    parsed = parser.parse_file("app.dart", source, "dart")
+    defs = _defs(parsed)
+    assert {"MyWidget", "MyWidget.MyWidget", "MyWidget.greet", "helper", "main"} <= set(defs)
+    refs = {(r.name, r.qualifier) for r in parsed.references}
+    assert {("print", ""), ("MyWidget", ""), ("greet", "w"), ("helper", "")} <= refs
+
+
+def test_dart_constructors_factories_and_operators(parser: TreeSitterParser) -> None:
+    source = """\
+class Foo {
+  Foo() {}
+  Foo.named() {}
+  factory Foo.make() => Foo();
+  Foo operator +(Foo other) => this;
+}
+"""
+    parsed = parser.parse_file("foo.dart", source, "dart")
+    defs = set(_defs(parsed))
+    assert {
+        "Foo",
+        "Foo.Foo",
+        "Foo.named",
+        "Foo.make",
+        "Foo.operator+",
+    } <= defs
+
+
+def test_dart_chained_call_receiver(parser: TreeSitterParser) -> None:
+    source = """\
+void bar() {
+  widget.controller.dispose();
+}
+"""
+    parsed = parser.parse_file("chain.dart", source, "dart")
+    refs = {(r.name, r.qualifier) for r in parsed.references}
+    assert ("dispose", "widget.controller") in refs
+
+
+def test_dart_mixins_enums_and_extensions(parser: TreeSitterParser) -> None:
+    source = """\
+mixin MyMixin {
+  void m() {}
+}
+
+enum MyEnum {
+  a,
+  b;
+  void e() {}
+}
+
+extension MyExt on int {
+  void x() {}
+}
+"""
+    parsed = parser.parse_file("containers.dart", source, "dart")
+    defs = set(_defs(parsed))
+    assert {"MyMixin", "MyMixin.m", "MyEnum", "MyEnum.e", "MyExt", "MyExt.x"} <= defs
+
+
+def test_dart_imports(parser: TreeSitterParser) -> None:
+    source = """\
+import 'dart:math' as math;
+import 'package:foo/bar.dart';
+"""
+    parsed = parser.parse_file("imports.dart", source, "dart")
+    imports = {(imp.name, imp.module) for imp in parsed.imports}
+    assert {("math", "dart:math"), ("package:foo/bar.dart", "package:foo/bar.dart")} <= imports
+
+
+def test_dart_doc_comments_and_annotations(parser: TreeSitterParser) -> None:
+    source = """\
+/// A widget doc.
+@override
+class Foo {}
+"""
+    parsed = parser.parse_file("doc.dart", source, "dart")
+    foo = next(d for d in parsed.definitions if d.name == "Foo")
+    assert foo.start_line == 1
+    assert "A widget doc." in foo.docstring
+
+
+def test_dart_method_doc_comment_and_override() -> None:
+    source = """class MyWidget extends Widget {
+  /// Builds the widget tree.
+  @override
+  void build() {}
+}
+"""
+    parsed = TreeSitterParser().parse_file("lib/widget.dart", source, "dart")
+    cls = parsed.definitions[0]
+    method = cls.children[0]
+
+    assert method.name == "build"
+    assert method.kind == "method"
+    assert method.start_line == 2
+    assert "Builds the widget tree." in method.docstring

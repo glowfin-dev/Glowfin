@@ -429,3 +429,52 @@ def test_python_imports_re_exports_fixtures_and_attributes() -> None:
     assert calls[("tests/test_instance.py", "", "purge_module")] == "tests/conftest.py:purge_module"
     assert calls[("src/flask/ctx.py", "self.items", "append")] is None  # a list's
     assert calls[("src/flask/ctx.py", "self", "push")] == "src/flask/ctx.py:Stack.push"
+
+
+def test_dart_import_resolution() -> None:
+    defs = [
+        DefRow("pubspec.yaml", "name", "", "key", 1, 1, None),
+        DefRow("lib/src/foo.dart", "Foo", "", "class", 1, 5, "c1"),
+        DefRow("lib/src/bar.dart", "barFn", "", "function", 1, 3, "c2"),
+        DefRow("lib/src/main.dart", "main", "", "function", 1, 10, "c3"),
+    ]
+    imports = [
+        ("lib/src/main.dart", "foo", "package:my_app/src/foo.dart", ""),
+        ("lib/src/main.dart", "", "bar.dart", ""),
+        ("lib/src/main.dart", "", "dart:io", ""),
+    ]
+    table = SymbolTable(defs, [], imports)
+
+    # package: URI maps to lib/
+    assert table.imported_files("package:my_app/src/foo.dart", "", "lib/src/main.dart") == {
+        "lib/src/foo.dart"
+    }
+    # Relative path resolves from importing file's directory
+    assert table.imported_files("bar.dart", "", "lib/src/main.dart") == {"lib/src/bar.dart"}
+    # dart: URI is treated as outside code
+    assert table.imported_files("dart:io", "", "lib/src/main.dart") is None
+    # Only explicit `as` binds a name
+    assert "foo" in table.imports["lib/src/main.dart"]
+    assert "bar" not in table.imports["lib/src/main.dart"]
+
+def test_dart_package_import_matches_package_name() -> None:
+    table = SymbolTable(
+        defs=[
+            DefRow("packages/alpha/lib/src/utils.dart", "helper", "", "function", 1, 3, "c1"),
+            DefRow("packages/beta/lib/src/utils.dart", "helper", "", "function", 1, 3, "c2"),
+            DefRow("packages/alpha/lib/main.dart", "main", "", "function", 1, 4, "c3"),
+        ],
+        refs=[
+            RefRow("packages/alpha/lib/main.dart", "c3", "helper", "", 2),
+        ],
+        imports=[
+            ("packages/alpha/lib/main.dart", "package:alpha/src/utils.dart", "package:alpha/src/utils.dart", ""),
+        ],
+    )
+    assert table.module_files("package:alpha/src/utils.dart", "packages/alpha/lib/main.dart") == [
+        "packages/alpha/lib/src/utils.dart"
+    ]
+    assert table.module_files("package:beta/src/utils.dart", "packages/alpha/lib/main.dart") == [
+        "packages/beta/lib/src/utils.dart"
+    ]
+    assert table.module_files("package:gamma/src/utils.dart", "packages/alpha/lib/main.dart") == []

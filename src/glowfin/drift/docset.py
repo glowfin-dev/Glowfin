@@ -295,6 +295,12 @@ def _matches(path: str, pattern: str) -> bool:
     )
 
 
+def glob_matches(path: str, pattern: str) -> bool:
+    """Whether a repo-relative ``path`` matches a glob such as ``src/**/*.py`` or ``*.tsx`` (a
+    pattern without a folder matches at any depth, as in the rule files of coding agents)."""
+    return _matches(path, pattern)
+
+
 def classify(
     path: str,
     tree: Tree | None = None,

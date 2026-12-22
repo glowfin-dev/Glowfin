@@ -6,7 +6,7 @@
 # Code languages to index. Files in other languages are skipped silently.
 languages = [
   "python", "go", "javascript", "typescript", "rust", "c", "cpp", "java",
-  "ruby", "php", "csharp", "kotlin", "swift", "bash", "sql",
+  "ruby", "php", "csharp", "kotlin", "swift", "bash", "sql", "dart",
 ]
 # Also index docs, configuration and build files (README, docs/, pyproject.toml, Dockerfile,
 # Makefile, CI workflows, notebooks) so "how do I run / configure this" questions can be answered.
