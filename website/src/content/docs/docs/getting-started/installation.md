@@ -117,7 +117,8 @@ docker run --rm -p 127.0.0.1:8000:8000 \
   ghcr.io/glowfin-dev/glowfin
 ```
 
-Then open `http://localhost:8000`. `-e GROQ_API_KEY` passes the key from your shell, so make sure it's set there before the command is run.
+Then open `http://localhost:8000`. `-e GROQ_API_KEY` passes the key from your shell, so make
+sure it's set there before the command is run.
 
 Indexing your own folders from the container and other options are covered in
 [Run with Docker](/docs/guides/docker/).
