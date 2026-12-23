@@ -105,3 +105,11 @@ jobs:
             dist/*.whl
             dist/*.tar.gz
             ${{ runner.temp }}/glowfin-*.intoto.jsonl
+  image:
+    name: Publish docker image
+    needs: release
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/publish-image.yml
+
