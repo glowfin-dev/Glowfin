@@ -105,8 +105,9 @@ jobs:
             dist/*.whl
             dist/*.tar.gz
             ${{ runner.temp }}/glowfin-*.intoto.jsonl
+
   image:
-    name: Publish docker image
+    name: Publish Docker image
     needs: release
     permissions:
       contents: read
