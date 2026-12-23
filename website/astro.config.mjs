@@ -4,7 +4,7 @@ import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import { unified } from '@astrojs/markdown-remark';
 import remarkBaseLinks from './src/plugins/remark-base-links.mjs';
-import { REPO, SITE, BASE, sidebar } from './src/site.mjs';
+import { REPO, SITE, BASE, SLACK_INVITE, sidebar } from './src/site.mjs';
 
 // The version shown in the header comes from the Python package itself.
 const pyproject = readFileSync(new URL('../pyproject.toml', import.meta.url), 'utf8');
@@ -14,6 +14,7 @@ export default defineConfig({
 	site: SITE,
 	base: BASE,
 	trailingSlash: 'always',
+	redirects: { '/slack': SLACK_INVITE },
 	markdown: { processor: unified({ remarkPlugins: [[remarkBaseLinks, { base: BASE }]] }) },
 	vite: { define: { __GLOWFIN_VERSION__: JSON.stringify(version) } },
 	integrations: [
@@ -23,7 +24,10 @@ export default defineConfig({
 				'Ask how any repository works and get answers from its checked-out code, with every sentence cited and checked.',
 			logo: { src: './src/assets/glowfin.svg', alt: '' },
 			favicon: '/favicon.svg',
-			social: [{ icon: 'github', label: 'GitHub', href: REPO }],
+			social: [
+				{ icon: 'slack', label: 'Slack', href: `${BASE}slack/` },
+				{ icon: 'github', label: 'GitHub', href: REPO },
+			],
 			editLink: { baseUrl: `${REPO}/edit/main/website/` },
 			lastUpdated: true,
 			customCss: ['./src/styles/theme.css'],

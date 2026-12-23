@@ -6,6 +6,14 @@ export const REPO = 'https://github.com/glowfin-dev/Glowfin';
 export const SITE = process.env.SITE_URL ?? 'https://glowfin-dev.github.io';
 export const BASE = process.env.BASE_PATH ?? '/Glowfin/';
 
+// The community Slack's invite link. Slack's links expire after 30 days: renew it here. Everything
+// else links to the site's /slack/ page, which redirects to it.
+export const SLACK_INVITE =
+	'https://join.slack.com/t/glowfin/shared_invite/zt-4lafbsv9z-dwNe~LLI4xAAGU6QYN3cig';
+
+// The package whose downloads the footer shows.
+export const PYPI_PACKAGE = 'glowfin';
+
 // The header's sections. `match` is the path prefix that marks one as the current section.
 export const nav = [
 	{ label: 'Docs', href: 'docs/', match: 'docs/' },

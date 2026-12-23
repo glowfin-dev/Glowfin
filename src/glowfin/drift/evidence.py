@@ -51,7 +51,7 @@ _DOC_TREE_RE = re.compile(r"^(?:docs?|documentation|website)/")
 
 _DOC_SUFFIXES = frozenset({"md", "mdx", "markdown", "rst", "adoc", "asciidoc", "txt"})
 _CODE_SUFFIXES = frozenset(
-    "py go rs js jsx mjs cjs ts tsx java kt rb php cs c h cc cpp hpp swift scala sh".split()
+    "py go rs js jsx mjs cjs ts tsx java kt rb php cs c h cc cpp hpp swift scala sh dart m".split()
 )
 _MIN_DOC_FILES = 5
 

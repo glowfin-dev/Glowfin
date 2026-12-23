@@ -9,9 +9,9 @@ Name the file `<issue>.<type>.md`, for example `123.fixed.md`:
 | Type | For | Before 1.0 | From 1.0 |
 |---|---|---|---|
 | `breaking` | changes that need users to change something | minor | major |
-| `added` | new features | minor | minor |
-| `changed` | changes in how existing features work | minor | minor |
-| `deprecated` | features that will be removed | minor | minor |
+| `added` | new features | patch | minor |
+| `changed` | changes in how existing features work | patch | minor |
+| `deprecated` | features that will be removed | patch | minor |
 | `removed` | features removed | minor | minor |
 | `fixed` | bug fixes | patch | patch |
 | `security` | fixes for vulnerabilities | patch | patch |

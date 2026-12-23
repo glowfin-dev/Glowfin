@@ -22,7 +22,8 @@ with every sentence cited and checked against the lines it cites.
 [Documentation](https://glowfin-dev.github.io/Glowfin/docs/) ·
 [Quickstart](https://glowfin-dev.github.io/Glowfin/docs/getting-started/quickstart/) ·
 [Changelog](https://github.com/glowfin-dev/Glowfin/blob/main/CHANGELOG.md) ·
-[Contributing](https://github.com/glowfin-dev/Glowfin/blob/main/CONTRIBUTING.md)
+[Contributing](https://github.com/glowfin-dev/Glowfin/blob/main/CONTRIBUTING.md) ·
+[Slack](https://glowfin-dev.github.io/Glowfin/slack/)
 
 <br>
 
@@ -167,7 +168,8 @@ files and indexes keep working, and the `repolens` command still runs for now. S
 ## Contributing
 
 Bug reports, ideas and pull requests are welcome; questions go to
-[Discussions](https://github.com/glowfin-dev/Glowfin/discussions).
+[Discussions](https://github.com/glowfin-dev/Glowfin/discussions) or the
+[community Slack](https://glowfin-dev.github.io/Glowfin/slack/).
 [CONTRIBUTING.md](https://github.com/glowfin-dev/Glowfin/blob/main/CONTRIBUTING.md) covers the
 development setup, the checks CI runs and the commit convention. Please follow the
 [Code of Conduct](https://github.com/glowfin-dev/Glowfin/blob/main/CODE_OF_CONDUCT.md), and report

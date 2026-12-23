@@ -2,7 +2,8 @@ name: Deploy website
 
 # Builds the site in website/ (Astro + Starlight: the landing page and the docs) and publishes it
 # to GitHub Pages. Path-filtered so it never runs for changes to the Python/React product code;
-# pyproject.toml is included because the header shows the package version.
+# pyproject.toml is included because the header shows the package version. It also rebuilds
+# every day, so the footer's stars and downloads stay current.
 on:
   push:
     branches: [main]
@@ -10,6 +11,8 @@ on:
       - "website/**"
       - "pyproject.toml"
       - ".github/workflows/pages.yml"
+  schedule:
+    - cron: "17 4 * * *"
   workflow_dispatch:
 
 permissions:
@@ -45,6 +48,9 @@ jobs:
           # The address Pages serves the site from (a custom domain is served from /).
           SITE_URL: ${{ steps.pages.outputs.origin }}
           BASE_PATH: ${{ steps.pages.outputs.base_path }}/
+          # The footer reads the star count from GitHub's API; a token avoids its anonymous
+          # rate limit, which runners share.
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           npm ci
           npm run build
