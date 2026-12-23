@@ -17,6 +17,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Changes waiting for the next release are in [`changelog.d/`](https://github.com/glowfin-dev/Glowfin/tree/main/changelog.d/).
 
+## [0.3.1rc1]
+
+### Added
+
+- Glowfin can now index Dart (`.dart`) files, for search, answers and diagrams. ([#19](https://github.com/glowfin-dev/Glowfin/issues/19))
+- `glowfin drift` now checks the instruction files that AI coding agents read: `AGENTS.md`, `GEMINI.md`, the
+  Claude Code file (CLAUDE.md), `.github/copilot-instructions.md`, `.cursor/rules/`, `.windsurfrules` and
+  `.clinerules`. It finds names, commands, paths and files the code no longer has, and Cursor `globs` that
+  match no file, and lists these problems first in the report. ([#22](https://github.com/glowfin-dev/Glowfin/issues/22))
+- Docker images for `linux/amd64` and `linux/arm64` are now published to `ghcr.io/glowfin-dev/glowfin` with each release, tagged with the version and `latest`. The Docker guide explains how to pull the image instead of building it. ([#31](https://github.com/glowfin-dev/Glowfin/issues/31))
+- Glowfin now has a [pre-commit](https://pre-commit.com/) hook, `glowfin-drift`, that stops a commit
+  when the documentation no longer matches the code. It needs no LLM and no API key. See
+  [Check locally before each commit](https://glowfin-dev.github.io/Glowfin/docs/tutorials/drift-in-ci/#check-locally-before-each-commit). ([#34](https://github.com/glowfin-dev/Glowfin/issues/34))
+- Glowfin can now index Objective-C (`.m`) files, and links message sends to the methods they call. ([#73](https://github.com/glowfin-dev/Glowfin/issues/73))
+
+### Changed
+
+- `glowfin index` now skips more build, cache, and downloaded dependency folders created by
+  common development tools. ([#81](https://github.com/glowfin-dev/Glowfin/issues/81))
+
+### Fixed
+
+- A fresh install works again: indexing no longer stops with "Tokenizer object has no attribute token_to_id". Glowfin now stays below version 1.0 of `tokenizers`, which removed functions it uses.
+
 ## [0.3.0]
 
 ### Added
@@ -508,7 +532,8 @@ still read when the new names are absent.
   Observatory web UI (streaming chat, grounding ring, drift report).
 - CI/CD workflows, multi-stage Docker build, documentation, and an evaluation harness.
 
-[Unreleased]: https://github.com/glowfin-dev/Glowfin/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/glowfin-dev/Glowfin/compare/v0.3.1rc1...HEAD
+[0.3.1rc1]: https://github.com/glowfin-dev/Glowfin/compare/v0.3.0...v0.3.1rc1
 [0.3.0]: https://github.com/glowfin-dev/Glowfin/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/glowfin-dev/Glowfin/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/glowfin-dev/Glowfin/compare/v0.1.2...v0.2.0
