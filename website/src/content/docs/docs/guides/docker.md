@@ -29,8 +29,8 @@ reuse them and work offline, apart from calls to your language model provider.
 ## What the image contains
 
 The `Dockerfile` builds in three stages: the React web app, then a Python wheel with the web app
-inside it, then a slim `python:3.12-slim` runtime image with only that wheel installed. The
-container:
+inside it, then a slim `python:3.12-slim` runtime image with only git and that wheel installed.
+The container:
 
 - runs as a user named `app` with uid 1000;
 - keeps all data in `/data` (`GLOWFIN_DATA_DIR=/data`), declared as a volume;

@@ -22,6 +22,10 @@ RUN uv build --wheel --out-dir /dist
 
 # --- Stage 3: slim runtime image -------------------------------------------
 FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS runtime
+# Glowfin runs git to clone repositories and to read their history; the slim image has none.
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends git \
+    && rm -rf /var/lib/apt/lists/*
 RUN useradd --create-home --uid 1000 app
 WORKDIR /home/app
 
