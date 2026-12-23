@@ -54,7 +54,7 @@ dependencies = [
     # Local models run on ONNX Runtime from their official ONNX exports (no PyTorch, no
     # trust_remote_code). See src/glowfin/models/.
     "onnxruntime>=1.20",
-    "tokenizers>=0.20",
+    "tokenizers>=0.20,<1",  # 1.0 removed Tokenizer.token_to_id, which models/onnx.py uses
     "huggingface-hub>=0.24",
     "numpy>=1.26",
     "lancedb>=0.33",

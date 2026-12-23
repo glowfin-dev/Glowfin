@@ -571,7 +571,7 @@ requires-dist = [
     { name = "rich", specifier = ">=13.7.0" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.4.0" },
     { name = "sse-starlette", specifier = ">=2.1.0" },
-    { name = "tokenizers", specifier = ">=0.20" },
+    { name = "tokenizers", specifier = ">=0.20,<1" },
     { name = "tree-sitter", specifier = ">=0.25" },
     { name = "tree-sitter-bash", specifier = ">=0.25.1" },
     { name = "tree-sitter-c", specifier = ">=0.21.0" },
