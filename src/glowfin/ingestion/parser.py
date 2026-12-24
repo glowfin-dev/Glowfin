@@ -692,6 +692,7 @@ class _Extractor:
             "import_spec",
             "import_declaration",
             "open_module",
+            "include_module",
             "local_open_expression",
         }
 
@@ -700,7 +701,7 @@ class _Extractor:
             self._python_import(node)
         elif self.grammar in {"javascript", "typescript", "tsx"}:
             self._js_import(node)
-        elif self.language == "ocaml":  # `open Foo`, `let open Foo in ...`, `Foo.(...)`
+        elif self.language == "ocaml":  # `open` or `include Foo`, `let open Foo in`, `Foo.(...)`
             opened = next((c for c in node.named_children if c.type == "module_path"), None)
             module = self._text(opened)
             if module and not self._ocaml_local(node, module.split(".")[0]):

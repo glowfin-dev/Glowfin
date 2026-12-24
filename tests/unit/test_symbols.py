@@ -468,12 +468,13 @@ def test_ocaml_opens_only_count_where_they_are_in_effect(tmp_path: Path) -> None
             "let local x = let open Files in save x\n"
             "let short x = Files.(save x)\n"
             "module M = struct\n  open Files\n  let inside x = save x\nend\n"
+            "module I = struct\n  include Files\n  let included x = save x\nend\n"
             "module F (Files : S) = struct\n  open Files\n  let functor_ x = save x\nend\n"
             "let after x = save x\n"
         ),
     }
     calls = _ocaml_calls(tmp_path, files)
-    assert calls["local"] == calls["short"] == calls["inside"] == ["save"]
+    assert calls["local"] == calls["short"] == calls["inside"] == calls["included"] == ["save"]
     assert calls["before"] == calls["functor_"] == calls["after"] == []
 
 
