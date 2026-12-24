@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import subprocess
+from pathlib import Path
+
 import pytest
 
-from glowfin.drift.history import key, words_of
+from glowfin.drift.history import History, key, words_of
 
 
 def _has(name: str, code: bytes, manifest: bool = False) -> bool:
@@ -66,3 +69,25 @@ def test_what_counts_as_evidence_a_name_was_in_the_code(path: str, counts: bool)
     from glowfin.drift.history import _evidence
 
     assert _evidence(path) is counts
+
+
+@pytest.mark.parametrize("folder", [".", "pkg"])
+def test_ignored_files_are_not_read_without_history(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, folder: str
+) -> None:
+    """Git refuses another user's checkout, and a folder inside a checkout has no .git."""
+    root = tmp_path / "repo"
+    (root / "pkg").mkdir(parents=True)
+    (root / ".gitignore").write_text("local.py\n")
+    (root / "pkg" / "app.py").write_text("shown = 1\n")
+    (root / "pkg" / "local.py").write_text("hidden = 1\n")
+    subprocess.run(["git", "-C", str(root), "init", "-q"], check=True)
+    empty = tmp_path / "empty.gitconfig"
+    empty.touch()
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(empty))
+    monkeypatch.setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+    history = History(root / folder)
+    assert not history.is_git
+    assert key("shown") in history.words_now()
+    assert key("hidden") not in history.words_now()

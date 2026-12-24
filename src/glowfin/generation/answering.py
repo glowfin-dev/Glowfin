@@ -31,8 +31,8 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from glowfin.generation.citations import repair_uncited, resolve_sentence
+from glowfin.generation.identifiers import identifiers
 from glowfin.generation.prompt import NOT_FOUND_MARKER
-from glowfin.generation.scorer import identifiers
 from glowfin.generation.validator import (
     CITATION_RE,
     GAP_PREFIX,

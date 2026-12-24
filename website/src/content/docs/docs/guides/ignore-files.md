@@ -13,8 +13,10 @@ skipped by default.
 
 **Files git ignores.** In a git checkout, Glowfin takes its list of files from git: tracked files
 plus untracked files that git doesn't ignore. So `.gitignore` files (nested ones too) and
-`.git/info/exclude` apply. Outside a git checkout, or when you index a subfolder of one, Glowfin
-walks the folder instead and git's rules don't apply.
+`.git/info/exclude` apply, also when you index a subfolder of the checkout. If git refuses to read
+the checkout, for example because another user owns it, Glowfin still applies these rules, and
+leaves out tracked files that match them. Outside a git checkout, Glowfin walks the folder instead
+and git's rules don't apply.
 
 **Built-in patterns**, applied even when there is no `.glowfinignore`:
 

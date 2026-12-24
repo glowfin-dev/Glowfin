@@ -40,6 +40,7 @@ from pathlib import Path
 
 from glowfin.drift.docset import is_doc_path
 from glowfin.utils.logger import get_logger
+from glowfin.utils.shell import shell_quote
 
 logger = get_logger("drift.history")
 
@@ -207,7 +208,10 @@ class History:
 
     def __init__(self, root: str | Path) -> None:
         self.root = Path(root).expanduser().resolve()
-        self.is_git = (self.root / ".git").exists() and self._git_ok("rev-parse", "HEAD")
+        has_git = (self.root / ".git").exists()
+        self.is_git = has_git and self._git_ok("rev-parse", "HEAD")
+        # Why git won't read this repository, and the fix (None: it can, or there's no .git).
+        self.untrusted = self._untrusted() if has_git and not self.is_git else None
         self.shallow = self.is_git and self._git("rev-parse", "--is-shallow-repository") == "true"
         self._first_parent: list[str] | None = None
         self._blob_words: dict[str, frozenset[bytes]] = {}
@@ -249,6 +253,22 @@ class History:
             )
         except OSError:
             return False
+
+    def _untrusted(self) -> str | None:
+        """What to tell the user if git refuses the folder because another user owns it."""
+        try:
+            done = subprocess.run(
+                ["git", "-C", str(self.root), "rev-parse", "HEAD"], capture_output=True, check=False
+            )
+        except OSError:
+            return None
+        if b"safe.directory" not in done.stderr:  # the setting's name is never translated
+            return None
+        return (
+            "Git doesn't trust this folder because another user owns it, so its history wasn't "
+            "checked. If you trust it, run: "
+            f"`git config --global --add safe.directory {shell_quote(self.root.as_posix())}`"
+        )
 
     def _cat_blobs(self, shas: list[str]) -> Iterator[tuple[str, bytes]]:
         """Stream the contents of ``shas`` (a writer thread feeds git so neither side blocks)."""
@@ -292,6 +312,12 @@ class History:
         if self.is_git:
             listed = self._run("ls-files", "-z", "--cached", "--others", "--exclude-standard")
             return sorted({p for p in listed.decode("utf-8", "replace").split("\0") if p})
+        from glowfin.ingestion.walker import git_files
+
+        # A checkout git won't read, or a folder inside one: ignored files stay out there too.
+        unignored = git_files(self.root)
+        if unignored is not None:
+            return unignored
         return sorted(
             p.relative_to(self.root).as_posix()
             for p in self.root.rglob("*")

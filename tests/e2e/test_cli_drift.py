@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +33,50 @@ def test_offline_json_is_clean_on_stdout(project: Path) -> None:
     report = json.loads(result.stdout)
     statuses = sorted((f["kind"], f["status"]) for f in report["findings"])
     assert statuses == [("reference", "stale"), ("value", "contradicted")]
+
+
+def test_offline_drift_does_not_import_heavy_dependencies(project: Path) -> None:
+    script = """
+import json
+import sys
+
+from typer.testing import CliRunner
+from glowfin import cli
+
+result = CliRunner().invoke(cli.app, ["drift", sys.argv[1], "--no-llm"])
+
+heavy_modules = [
+    name for name in (
+        "numpy",
+        "lancedb",
+        "pyarrow",
+        "onnxruntime",
+        "tokenizers",
+    )
+    if name in sys.modules
+]
+
+print(json.dumps({
+    "exit_code": result.exit_code,
+    "exception": repr(result.exception) if result.exception else None,
+    "output": result.output,
+    "heavy_modules": heavy_modules,
+}))
+"""
+    completed = subprocess.run(
+        [sys.executable, "-c", script, str(project)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+
+    result = json.loads(completed.stdout)
+    assert result["exit_code"] == 0, result["output"]
+    assert result["exception"] is None
+    assert "Documentation drift:" in result["output"]
+    assert result["heavy_modules"] == []
 
 
 def test_ci_fails_on_problems_and_baseline_accepts_them(project: Path, tmp_path: Path) -> None:

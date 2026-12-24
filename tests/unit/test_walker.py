@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
+from git import GitError
 
+from glowfin.ingestion import walker
 from glowfin.ingestion.walker import GitWalker
 
 _MINIFIED = "var a=1;" * 400  # one 3,200-character line, like a bundled JS asset
@@ -57,6 +60,88 @@ def test_a_folder_inside_a_checkout_keeps_the_checkouts_gitignore(git_repo: Path
     _write(git_repo, "app/build/out.py", "def generated():\n    return 3\n")  # gitignored above
     paths = {f.path for f in GitWalker(git_repo / "app", include_docs=False).walk()}
     assert paths == {"main.py", "new_module.py"}
+
+
+@pytest.fixture
+def other_owner(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
+    """Make git act as if another user owns every repository, so it refuses to read them.
+
+    The machine's own git settings are left out: GitHub's runners trust every folder in theirs.
+    """
+    empty = tmp_path_factory.mktemp("git-config") / "empty"
+    empty.touch()
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(empty))
+    monkeypatch.setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+
+
+def _git_refuses(root: Path) -> bool:
+    done = subprocess.run(["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True)
+    return b"safe.directory" in done.stderr
+
+
+@pytest.mark.parametrize("folder", [".", "app"])
+def test_ignored_files_stay_out_when_git_refuses_the_checkout(
+    git_repo: Path, folder: str, request: pytest.FixtureRequest
+) -> None:
+    _write(git_repo, "app/.gitignore", "local/\n!kept.secret.py\n")
+    _write(git_repo, "app/local/settings.py", "PASSWORD = 'x'\n")  # ignored by the nested file
+    _write(git_repo, "app/kept.secret.py", "KEPT = 1\n")  # and this one brought back by it
+    _write(git_repo, "app/scratch.py", "SCRATCH = 1\n")
+    _write(git_repo, ".git/info/exclude", "scratch.py\n")
+    trusted = {f.path for f in GitWalker(git_repo / folder).walk()}
+    request.getfixturevalue("other_owner")
+    assert _git_refuses(git_repo)
+    refused = {f.path for f in GitWalker(git_repo / folder).walk()}
+    assert refused == trusted
+    names = {path.rpartition("/")[2] for path in refused}
+    assert {"main.py", "new_module.py", "kept.secret.py"} <= names
+    assert not {"out.py", "keys.secret.py", "settings.py", "scratch.py"} & names
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the planted program is a shell script")
+def test_a_refused_checkouts_git_settings_are_not_used(
+    git_repo: Path, tmp_path_factory: pytest.TempPathFactory, other_owner: None
+) -> None:
+    planted = tmp_path_factory.mktemp("planted")
+    program = planted / "program.sh"
+    program.write_text(f"#!/bin/sh\ntouch '{planted}/ran'\n")
+    program.chmod(0o755)
+    with (git_repo / ".git" / "config").open("a") as config:
+        config.write(f"[core]\n\tfsmonitor = {program}\n")
+    assert "app/main.py" in {f.path for f in GitWalker(git_repo).walk()}
+    assert not (planted / "ran").exists()
+
+
+def test_ignored_files_stay_out_when_the_git_folder_is_damaged(tmp_path: Path) -> None:
+    (tmp_path / ".git").mkdir()
+    _write(tmp_path, ".gitignore", "local.py\n")
+    _write(tmp_path, "local.py", "PASSWORD = 'x'\n")
+    _write(tmp_path, "app.py", "x = 1\n")
+    assert {f.path for f in GitWalker(tmp_path, include_docs=False).walk()} == {"app.py"}
+
+
+def test_a_checkout_that_cannot_be_listed_is_not_walked(
+    git_repo: Path, monkeypatch: pytest.MonkeyPatch, other_owner: None
+) -> None:
+    def fail(root: Path, top: Path) -> str:
+        raise GitError("no listing")
+
+    monkeypatch.setattr(walker, "_unignored_files", fail)
+    with pytest.raises(GitError, match="no listing"):
+        list(GitWalker(git_repo).walk())
+
+
+def test_a_dollar_sign_in_the_path_is_not_expanded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GLOWFIN_TEST_NAME", "other")
+    root = tmp_path / "my$GLOWFIN_TEST_NAME"
+    _write(root, ".gitignore", "local.py\n")
+    _write(root, "local.py", "PASSWORD = 'x'\n")
+    _write(root, "app.py", "x = 1\n")
+    subprocess.run(["git", "-C", str(root), "init", "-q"], check=True)
+    assert {f.path for f in GitWalker(root, include_docs=False).walk()} == {"app.py"}
 
 
 def test_ignored_folders_are_not_walked_outside_git(

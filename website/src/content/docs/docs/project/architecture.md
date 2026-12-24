@@ -149,6 +149,9 @@ chunking settings change, or with `glowfin index --full`.
 - In a git checkout, lists candidate files with `git ls-files --cached --others
   --exclude-standard`, so `.gitignore`, nested ignore files and `.git/info/exclude` apply;
   outside git it walks the filesystem
+- When git refuses the checkout (another user owns it), lists the files through an empty
+  repository of its own: the ignore files apply, and the checkout's git configuration, which can
+  name programs to run, is never read
 - Applies the ignore file (`[index] ignore_file`, default `.glowfinignore`) plus built-in
   defaults (dependencies, build output, generated code, lock files) before any file is read
 - Yields code in the configured languages and, with `[index] include_docs` (default on), docs,

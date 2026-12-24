@@ -26,10 +26,10 @@ from glowfin.cli._common import (
     complete_repo,
     display_path,
     emit_json,
-    shell_quote,
 )
 from glowfin.storage.lookup import is_url, match_repo, repo_at
 from glowfin.utils.files import remove_tree
+from glowfin.utils.shell import shell_quote
 
 if TYPE_CHECKING:
     from glowfin.api.engine import AppState
