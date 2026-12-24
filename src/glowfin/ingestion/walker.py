@@ -8,17 +8,20 @@ and build files that answer "how do I run / configure / deploy this" (READMEs, `
 
 In a git checkout, candidate files come from ``git ls-files`` (tracked plus untracked files that
 aren't ignored), so ``.gitignore`` rules, nested ignore files and ``.git/info/exclude`` are all
-honoured: build output and local scratch files never reach the index. Outside git, the walker
-falls back to a filesystem walk. Minified or generated files (very long lines) are skipped.
+honoured: build output and local scratch files never reach the index. The same rules apply when
+git refuses to read the checkout, for example because another user owns it. Outside git, the
+walker falls back to a filesystem walk. Minified or generated files (very long lines) are skipped.
 """
 
 from __future__ import annotations
 
+import shutil
+import tempfile
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from git import Git
+from git import Git, GitError
 
 from glowfin.utils.ignore import IGNORE_FILE, IgnoreFilter
 from glowfin.utils.logger import get_logger
@@ -224,20 +227,52 @@ class GitWalker:
         return text
 
 
-def _git_files(root: Path) -> list[str] | None:
+def git_files(root: Path) -> list[str] | None:
     """Tracked + untracked-but-not-ignored files under ``root``, or ``None`` outside git.
 
     ``root`` may be a folder inside a checkout: git then lists that folder's files, relative to
     it, with every ``.gitignore`` above it applied.
+
+    Git refuses to read some checkouts: another user owns the folder, or its ``.git`` is damaged.
+    :func:`_unignored_files` lists those, so ignored files stay out there too. If that fails as
+    well, the error is raised: walking the folder instead would read what ``.gitignore`` hides.
     """
-    if not any((folder / ".git").exists() for folder in (root, *root.parents)):
+    top = next((folder for folder in (root, *root.parents) if (folder / ".git").exists()), None)
+    if top is None:
         return None
     try:
-        out = Git(str(root)).ls_files("--cached", "--others", "--exclude-standard", "-z")
-    except Exception as exc:  # not a repo, git missing, corrupt index...
-        logger.debug("git ls-files failed in %s (%s); walking the filesystem", root, exc)
-        return None
+        # -C rather than Git(root), which expands $NAME in the path.
+        out = Git()(C=str(root)).ls_files("--cached", "--others", "--exclude-standard", "-z")
+    except GitError as exc:
+        logger.debug("git ls-files failed in %s (%s); applying the ignore files only", root, exc)
+        out = _unignored_files(root, top)
     return sorted({p for p in out.split("\0") if p})
+
+
+def _unignored_files(root: Path, top: Path) -> str:
+    """The files under ``root`` that the ignore files of the checkout ``top`` don't hide.
+
+    Git runs on an empty repository of our own, with ``top`` as its working tree. It applies the
+    ignore files but never reads the checkout's configuration, which can name programs for git to
+    run: the reason git refuses another user's checkout. Tracked files that match an ignore rule
+    are left out, since only the checkout's own index tells them apart.
+    """
+    with tempfile.TemporaryDirectory(prefix="glowfin-") as tmp:
+        git_dir = Path(tmp, "empty.git")
+        env = {
+            "GIT_DIR": str(git_dir),
+            "GIT_WORK_TREE": str(top),
+            "GIT_INDEX_FILE": str(git_dir / "index"),
+        }
+        Git().init("--quiet", "--template=", env=env)
+        exclude = top / ".git" / "info" / "exclude"
+        try:
+            if exclude.is_file():
+                (git_dir / "info").mkdir(exist_ok=True)
+                shutil.copyfile(exclude, git_dir / "info" / "exclude")
+        except OSError as exc:
+            logger.warning("Cannot read %s, so its rules don't apply: %s", exclude, exc)
+        return str(Git()(C=str(root)).ls_files("--others", "--exclude-standard", "-z", env=env))
 
 
 def iter_repo_files(root: Path, ignore: IgnoreFilter) -> Iterator[Path]:
@@ -247,7 +282,7 @@ def iter_repo_files(root: Path, ignore: IgnoreFilter) -> Iterator[Path]:
     filesystem and prunes ignored directories early.
     """
     root = root.expanduser().resolve()
-    listed = _git_files(root)
+    listed = git_files(root)
     if listed is not None:
         for rel in listed:
             path = root / rel

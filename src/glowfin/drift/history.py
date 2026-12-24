@@ -292,6 +292,12 @@ class History:
         if self.is_git:
             listed = self._run("ls-files", "-z", "--cached", "--others", "--exclude-standard")
             return sorted({p for p in listed.decode("utf-8", "replace").split("\0") if p})
+        from glowfin.ingestion.walker import git_files
+
+        # A checkout git won't read, or a folder inside one: ignored files stay out there too.
+        unignored = git_files(self.root)
+        if unignored is not None:
+            return unignored
         return sorted(
             p.relative_to(self.root).as_posix()
             for p in self.root.rglob("*")
