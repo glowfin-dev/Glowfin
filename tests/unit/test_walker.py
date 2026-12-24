@@ -90,6 +90,17 @@ def test_walker_includes_docs_and_config_by_default(git_repo: Path) -> None:
     assert "notes.txt" not in languages  # arbitrary text files are usually data
 
 
+def test_objective_c_implementations_are_code_but_headers_stay_c(tmp_path: Path) -> None:
+    _write(tmp_path, "Worker.m", "@implementation Worker\n@end\n")
+    _write(tmp_path, "Worker.h", "struct Worker;\n")
+
+    languages = {
+        file.path: file.language for file in GitWalker(tmp_path, include_docs=False).walk()
+    }
+
+    assert languages == {"Worker.h": "c", "Worker.m": "objc"}
+
+
 def test_walker_reads_the_configured_ignore_file(tmp_path: Path) -> None:
     _write(tmp_path, "keep.py", "def keep():\n    return 1\n")
     _write(tmp_path, "skip/me.py", "def skip():\n    return 2\n")

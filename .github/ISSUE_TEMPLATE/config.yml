@@ -3,6 +3,9 @@ contact_links:
   - name: Questions and ideas
     url: https://github.com/glowfin-dev/Glowfin/discussions
     about: Ask how to do something, share what you built, or float an idea before it becomes an issue.
+  - name: Chat on Slack
+    url: https://glowfin-dev.github.io/Glowfin/slack/
+    about: Get help, meet other contributors and talk about what you're working on.
   - name: Report a security vulnerability
     url: https://github.com/glowfin-dev/Glowfin/security/advisories/new
     about: Please report security issues privately, not as a public issue.

@@ -55,12 +55,14 @@ EXTENSION_LANGUAGES: dict[str, str] = {
     ".kt": "kotlin",
     ".kts": "kotlin",
     ".swift": "swift",
+    ".m": "objc",
     ".sh": "bash",
     ".bash": "bash",
     ".zsh": "bash",
     ".ml": "ocaml",
     ".mli": "ocaml",
     ".sql": "sql",
+    ".dart": "dart",
 }
 
 # Docs, configuration and build files (indexed when ``[index] include_docs`` is on).

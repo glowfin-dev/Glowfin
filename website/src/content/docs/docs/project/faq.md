@@ -97,9 +97,10 @@ tools while they work. See [Use Glowfin from coding agents](/docs/tutorials/codi
 
 ### Which languages does it support?
 
-Python, Go, JavaScript, TypeScript, Rust, C, C++, Java, Ruby, PHP, C#, Kotlin, Swift, Bash,
-OCaml and SQL, split by their syntax tree into functions, classes and methods. Markdown,
-reStructuredText, TOML, YAML, JSON, INI, Makefiles, Dockerfiles and Jupyter notebooks are indexed too, so questions
+Python, Go, JavaScript, TypeScript, Rust, C, C++, Java, Ruby, PHP, C#, Kotlin, Swift,
+Objective-C, Dart, Bash, OCaml and SQL, split by their syntax tree into functions, classes and
+methods. Markdown, reStructuredText, TOML, YAML, JSON, INI, Makefiles, Dockerfiles and Jupyter
+notebooks are indexed too, so questions
 about setup and configuration can be answered. Files in other languages are skipped. See
 [Supported languages](/docs/reference/languages/).
 

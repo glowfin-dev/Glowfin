@@ -10,8 +10,8 @@ open_labels = ["question"]
 
 [assign]
 max_open = 2                               # open issues one contributor may hold at once
-first_timer_labels = ["good first issue"]  # kept for people with no merged pull request yet
-first_timer_max_open = 1
+first_timer_labels = ["good first issue"]  # anyone may claim these, but only
+first_timer_max_open = 1                   # this many at once
 unclaimable_labels = ["needs-decision"]    # the approach isn't agreed yet
 remind_after_days = 7                      # no update for this long: a friendly reminder
 unassign_after_days = 10                   # and then the issue goes back to the pool

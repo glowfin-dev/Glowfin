@@ -280,3 +280,58 @@ glowfin drift . --no-llm --changed-since previous-release
   and output of the action.
 - [Drift detection](/docs/concepts/drift/): what the checks look for, and how they keep false
   alarms down.
+
+## Check locally before each commit
+
+You can also check for documentation drift on your machine before committing changes.
+Glowfin provides a pre-commit hook that runs the no-LLM drift check.
+
+### Step 1: add Glowfin to your pre-commit configuration
+
+If your repository already uses [pre-commit](https://pre-commit.com/), add Glowfin
+to your `.pre-commit-config.yaml`:
+
+```yaml
+repos:
+  - repo: https://github.com/glowfin-dev/Glowfin
+    rev: v0.3.1
+    hooks:
+      - id: glowfin-drift
+```
+
+If you do not have a `.pre-commit-config.yaml` yet, create one with this content.
+
+### Step 2: install pre-commit
+
+If you have not installed pre-commit, follow its
+[installation instructions](https://pre-commit.com/#installation).
+
+From your repository root, run:
+
+```sh
+pre-commit install
+```
+
+This installs a Git hook that runs the configured checks before each commit.
+
+**Note:** On the first run, pre-commit downloads the Glowfin environment and its dependencies (approximately 800 MB). This may take a minute or more depending on your internet connection. Subsequent runs can reuse the installed environment.
+
+### Step 3: run the check
+
+To run the Glowfin check manually across your repository:
+
+```sh
+pre-commit run glowfin-drift --all-files
+```
+
+Once installed, pre-commit runs the Glowfin hook automatically before commits.
+
+The hook runs `glowfin drift --no-llm --ci`. It checks eligible documentation
+across the repository, not just the files changed in the commit.
+
+If the check finds drift at or above its configured failure threshold, it exits
+with a non-zero status and stops the commit. Review the report, fix the
+documentation, or dismiss a finding when it is intentionally different from the code.
+
+See [Step 2: clear the existing drift](#step-2-clear-the-existing-drift)
+for guidance on fixing or dismissing findings.

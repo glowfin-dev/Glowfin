@@ -1,0 +1,6 @@
+- id: glowfin-drift
+  name: Glowfin documentation drift
+  entry: glowfin drift --no-llm --ci
+  language: python
+  pass_filenames: false
+  always_run: true

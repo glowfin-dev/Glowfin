@@ -5,6 +5,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any
 
+import anthropic
 import httpx
 import openai
 import pytest
@@ -12,6 +13,7 @@ from pydantic import SecretStr
 
 from glowfin.config import Config
 from glowfin.generation.llm import create_llm_client
+from glowfin.generation.llm.anthropic import AnthropicClient
 from glowfin.generation.llm.openai import GroqClient, OpenAIClient, is_daily_limit
 
 
@@ -204,3 +206,104 @@ async def test_servers_that_reject_a_temperature_still_answer() -> None:
     assert await client.complete([{"role": "user", "content": "hi"}]) == "ok"
     assert "temperature" not in completions.requests[1]
     assert client.temperature is None
+
+
+class _AnthropicStreamContext:
+    def __init__(self, chunks: list[str], usage: Any, error: Exception | None = None) -> None:
+        self._chunks = chunks
+        self._usage = usage
+        self._error = error
+
+    async def __aenter__(self) -> _AnthropicStreamContext:
+        if self._error is not None:
+            raise self._error
+        return self
+
+    async def __aexit__(self, *args: object) -> None:
+        return None
+
+    @property
+    def text_stream(self) -> Any:
+        async def gen() -> Any:
+            for chunk in self._chunks:
+                yield chunk
+
+        return gen()
+
+    async def get_final_message(self) -> Any:
+        return SimpleNamespace(usage=self._usage)
+
+
+class _AnthropicMessages:
+    def __init__(self, context: _AnthropicStreamContext) -> None:
+        self._context = context
+        self.requests: list[dict[str, Any]] = []
+
+    def stream(self, **kwargs: Any) -> _AnthropicStreamContext:
+        self.requests.append(kwargs)
+        return self._context
+
+
+def _install_anthropic(
+    client: AnthropicClient, chunks: list[str], usage: Any = None, error: Exception | None = None
+) -> _AnthropicMessages:
+    messages = _AnthropicMessages(_AnthropicStreamContext(chunks, usage, error))
+    client._client = SimpleNamespace(messages=messages)  # type: ignore[assignment]
+    return messages
+
+
+async def test_anthropic_streams_text_and_records_cached_usage() -> None:
+    client = AnthropicClient("sk-ant-test", "claude-sonnet-4-5", max_tokens=1024)
+    client.temperature = 0.2
+    usage = SimpleNamespace(
+        input_tokens=100,
+        output_tokens=40,
+        cache_read_input_tokens=500,
+        cache_creation_input_tokens=200,
+    )
+    messages = _install_anthropic(client, ["Hel", "lo!"], usage=usage)
+    text = await client.complete([{"role": "user", "content": "hi"}], system="Be concise.")
+    assert text == "Hello!"
+    assert messages.requests[0] == {
+        "model": "claude-sonnet-4-5",
+        "max_tokens": 1024,
+        "messages": [{"role": "user", "content": "hi"}],
+        "system": "Be concise.",
+        "temperature": 0.2,
+    }
+    assert client.last_usage.as_dict() == {
+        "prompt_tokens": 800,
+        "cached_tokens": 500,
+        "completion_tokens": 40,
+        "calls": 1,
+    }
+
+
+async def test_anthropic_omits_optional_params_and_handles_none_cache_counts() -> None:
+    client = AnthropicClient("sk-ant-test", "claude-sonnet-4-5")
+    usage = SimpleNamespace(
+        input_tokens=25,
+        output_tokens=10,
+        cache_read_input_tokens=None,
+        cache_creation_input_tokens=None,
+    )
+    messages = _install_anthropic(client, ["ok"], usage=usage)
+    assert await client.complete([{"role": "user", "content": "ping"}]) == "ok"
+    assert "system" not in messages.requests[0]
+    assert "temperature" not in messages.requests[0]
+    assert client.last_usage.as_dict() == {
+        "prompt_tokens": 25,
+        "cached_tokens": 0,
+        "completion_tokens": 10,
+        "calls": 1,
+    }
+
+
+async def test_anthropic_propagates_api_error() -> None:
+    client = AnthropicClient("sk-ant-test", "claude-sonnet-4-5")
+    request = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+    response = httpx.Response(429, request=request, json={"error": {"message": "overloaded"}})
+    api_error = anthropic.RateLimitError("overloaded", response=response, body=None)
+    _install_anthropic(client, [], error=api_error)
+    with pytest.raises(anthropic.RateLimitError, match="overloaded"):
+        await client.complete([{"role": "user", "content": "hi"}])

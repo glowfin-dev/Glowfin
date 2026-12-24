@@ -232,7 +232,7 @@ p {
 	gap: 0.5rem;
 }
 .search-link,
-.github-link {
+.icon-link {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
@@ -248,7 +248,7 @@ p {
 	font-size: 0.875rem;
 }
 .search-link:hover,
-.github-link:hover {
+.icon-link:hover {
 	color: var(--text);
 	border-color: var(--border-strong);
 }
@@ -259,7 +259,7 @@ p {
 	padding: 0 0.3rem;
 	margin-left: auto;
 }
-.github-link {
+.icon-link {
 	padding: 0;
 	color: var(--text);
 }
@@ -413,6 +413,37 @@ a.row:hover .row-name {
 .footer-brand p {
 	color: var(--muted);
 	font-size: 0.9375rem;
+}
+.footer-stats {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin: 0.4rem 0 0;
+	padding: 0;
+	list-style: none;
+}
+.footer-stats a {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 4px 10px;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	color: var(--muted);
+	font-family: var(--mono);
+	font-size: 0.75rem;
+	text-decoration: none;
+	transition:
+		border-color 120ms,
+		color 120ms;
+}
+.footer-stats a:hover {
+	border-color: var(--border-strong);
+	color: var(--text);
+}
+.footer-stats .stat-value {
+	color: var(--text);
+	font-weight: 600;
 }
 .site-footer nav {
 	display: flex;

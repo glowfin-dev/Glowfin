@@ -2,7 +2,7 @@
 # Formerly published as `repolens-rag`. The distribution, import package and CLI command are
 # all `glowfin`; the old `repolens` command remains as a deprecated alias (see [project.scripts]).
 name = "glowfin"
-version = "0.3.0"
+version = "0.3.1"
 description = "A local-first RAG engine that answers questions about any repository, grounded exclusively in the checked-out code with verifiable file:line citations."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -48,12 +48,14 @@ dependencies = [
     "tree-sitter-c-sharp>=0.23.1",
     "tree-sitter-kotlin>=1.1.0",
     "tree-sitter-swift>=0.7.2",
+    "tree-sitter-objc>=3.0.2",
     "tree-sitter-bash>=0.25.1",
     "tree-sitter-ocaml>=0.26.0",
+    "tree-sitter-dart==0.1.0",
     # Local models run on ONNX Runtime from their official ONNX exports (no PyTorch, no
     # trust_remote_code). See src/glowfin/models/.
     "onnxruntime>=1.20",
-    "tokenizers>=0.20",
+    "tokenizers>=0.20,<1",  # 1.0 removed Tokenizer.token_to_id, which models/onnx.py uses
     "huggingface-hub>=0.24",
     "numpy>=1.26",
     "lancedb>=0.33",

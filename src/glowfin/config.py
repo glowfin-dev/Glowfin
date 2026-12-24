@@ -114,9 +114,11 @@ class IndexConfig(BaseModel):
             "csharp",
             "kotlin",
             "swift",
+            "objc",
             "bash",
             "ocaml",
             "sql",
+            "dart",
         ]
     )
     # Also index docs, configuration and build files (README, docs/, pyproject.toml, Dockerfile,

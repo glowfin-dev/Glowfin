@@ -18,18 +18,20 @@ Versions follow [Semantic Versioning](https://semver.org/): `MAJOR.MINOR.PATCH`.
 | Change | Before 1.0 | From 1.0 |
 |---|---|---|
 | Something users must change on their side (a removed option, a changed default that alters results, an incompatible index) | minor: 0.2.1 to 0.3.0 | major: 1.4.2 to 2.0.0 |
-| A new feature, a changed or deprecated behaviour | minor | minor |
-| A bug fix or security fix | patch: 0.2.1 to 0.2.2 | patch |
+| A removed feature | minor | minor |
+| A new feature, a changed or deprecated behaviour | patch: 0.2.1 to 0.2.2 | minor |
+| A bug fix or security fix | patch | patch |
 
 Glowfin is before 1.0, so any minor release may include breaking changes; the changelog lists
 them first, under **Breaking changes**, with what to do. A version like `0.3.0rc1` is a release
 candidate, published before `0.3.0` for testing; `pip install glowfin` skips it unless you ask
 for it with `pip install --pre glowfin`.
 
-The next version comes from the changelog entries waiting for release: any breaking, added,
-changed, deprecated or removed entry raises the minor version (the major version from 1.0 on for
-breaking ones), and fixed and security entries alone raise the patch version. A maintainer can
-choose another version, for example to make a release candidate.
+The next version comes from the types of the changelog entries waiting for release. Before 1.0, a
+breaking or removed entry raises the minor version, and everything else, new features included,
+raises the patch version. From 1.0, breaking entries raise the major version, added, changed,
+deprecated and removed ones the minor version, and fixed and security entries alone the patch
+version. A maintainer can choose another version, for example to make a release candidate.
 
 A release candidate leaves the entries in `changelog.d/`: once it's out, the release pull request
 prepares the final version with the same entries (and any added since), so the final release

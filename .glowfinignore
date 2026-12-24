@@ -5,6 +5,7 @@
 vendor/
 node_modules/
 bower_components/
+Pods/
 third_party/
 .venv/
 venv/
@@ -19,6 +20,7 @@ out/
 .next/
 .nuxt/
 .svelte-kit/
+DerivedData/
 .gradle/
 .dart_tool/
 .stack-work/

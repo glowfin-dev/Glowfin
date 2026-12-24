@@ -54,13 +54,6 @@ def _claim_problem(ctx: Context, thread: dict[str, Any], target: str) -> str:
         )
     first_timer = [n for n in rules.first_timer_labels if n.lower() in labels]
     if first_timer:
-        merged, _ = _search(ctx, f"is:pr is:merged author:{target}")
-        if merged:
-            return (
-                f"Issues labelled `{first_timer[0]}` are kept for people making their first "
-                "contribution here. You've already had a pull request merged: thank you! "
-                "Please pick one of the other open issues."
-            )
         label_query = " ".join(f'label:"{n}"' for n in first_timer)
         holding, _ = _search(ctx, f"is:issue is:open assignee:{target} {label_query}")
         if holding >= rules.first_timer_max_open:

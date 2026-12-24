@@ -57,6 +57,33 @@ ci_mode = true           # every run behaves as with --ci
 [Confidence](/docs/concepts/drift/#confidence) explains the levels, and
 [Configuration](/docs/reference/configuration/#drift) lists every `[drift]` key.
 
+## Check the files AI coding agents read
+
+Agents such as Claude Code, Codex, Gemini CLI, Copilot, Cursor, Windsurf and Cline read
+instruction files and follow them closely. When one names a command, path or function the code no
+longer has, every agent working on the project is misled. `glowfin drift` checks these files:
+
+- `AGENTS.md` and `GEMINI.md`, and the Claude Code file (CLAUDE.md), in any folder
+- `.github/copilot-instructions.md`
+- `.cursor/rules/*.md` and `.cursor/rules/*.mdc`
+- `.windsurfrules` and `.clinerules` (a file, or a folder of rule files)
+
+They get the role `agent`, so they are read like current documentation: removed names, commands,
+flags, environment variables, files and changed defaults are found, with the same confidence. The
+Markdown report lists them first, under **Agent instructions**, and GitHub annotations are titled
+*Stale agent instructions*.
+
+A Cursor rule starts with front matter whose `globs` say which files it applies to. A glob that
+matches no file in the repository is reported as stale at `medium` confidence, because the rule
+never applies. It isn't `high`, so `--ci` doesn't fail on it unless you pass `--fail-on medium`:
+a glob can name files that no commit holds, such as an ignored build folder.
+For a rule in a subfolder (`packages/web/.cursor/rules/`), a glob that matches
+relative to that folder counts too, because Cursor's own pages disagree on which one it uses.
+
+A file that carries a "DO NOT EDIT" marker, because a tool writes it from another source, isn't
+checked. To leave an agent file out, or to dismiss one finding, use `exclude` or
+`[drift.dismissed]` as described under [Suppress findings](#suppress-findings).
+
 ## Save reports in other formats
 
 ```sh

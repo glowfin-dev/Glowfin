@@ -22,7 +22,8 @@ with every sentence cited and checked against the lines it cites.
 [Documentation](https://glowfin-dev.github.io/Glowfin/docs/) ·
 [Quickstart](https://glowfin-dev.github.io/Glowfin/docs/getting-started/quickstart/) ·
 [Changelog](https://github.com/glowfin-dev/Glowfin/blob/main/CHANGELOG.md) ·
-[Contributing](https://github.com/glowfin-dev/Glowfin/blob/main/CONTRIBUTING.md)
+[Contributing](https://github.com/glowfin-dev/Glowfin/blob/main/CONTRIBUTING.md) ·
+[Slack](https://glowfin-dev.github.io/Glowfin/slack/)
 
 <br>
 
@@ -144,8 +145,8 @@ Claude Desktop are in [Coding agents](https://glowfin-dev.github.io/Glowfin/docs
 ## Supported languages and platforms
 
 **Code:** Python, Go, JavaScript, TypeScript, Rust, C, C++, Java, Ruby, PHP, C#, Kotlin, Swift,
-Bash, OCaml and SQL, split by syntax tree. **Docs and config:** Markdown, reStructuredText, TOML,
-YAML, JSON, INI, makefiles and Jupyter notebooks. See
+Objective-C, Dart, Bash, OCaml and SQL, split by syntax tree. **Docs and config:** Markdown,
+reStructuredText, TOML, YAML, JSON, INI, makefiles and Jupyter notebooks. See
 [Supported languages](https://glowfin-dev.github.io/Glowfin/docs/reference/languages/).
 
 **Platforms:** Linux (x86-64 and ARM64), macOS on Apple Silicon and 64-bit Windows, with Python 3.11
@@ -167,7 +168,8 @@ files and indexes keep working, and the `repolens` command still runs for now. S
 ## Contributing
 
 Bug reports, ideas and pull requests are welcome; questions go to
-[Discussions](https://github.com/glowfin-dev/Glowfin/discussions).
+[Discussions](https://github.com/glowfin-dev/Glowfin/discussions) or the
+[community Slack](https://glowfin-dev.github.io/Glowfin/slack/).
 [CONTRIBUTING.md](https://github.com/glowfin-dev/Glowfin/blob/main/CONTRIBUTING.md) covers the
 development setup, the checks CI runs and the commit convention. Please follow the
 [Code of Conduct](https://github.com/glowfin-dev/Glowfin/blob/main/CODE_OF_CONDUCT.md), and report

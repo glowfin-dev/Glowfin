@@ -25,8 +25,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from glowfin.drift.agents import agent_glob_findings
 from glowfin.drift.docset import (
     CHECKED_ROLES,
+    CURRENT_ROLES,
     DocFile,
     DocRole,
     DocRules,
@@ -339,7 +341,7 @@ async def check_statements(
             "full history (in GitHub Actions: `fetch-depth: 0`) to find older drift."
         )
     report("values", len(findings), len(statements))
-    current = [s for s in statements if roles.get(s.doc_file, DocRole.CURRENT) == DocRole.CURRENT]
+    current = [s for s in statements if roles.get(s.doc_file, DocRole.CURRENT) in CURRENT_ROLES]
     claims = value_claims(current) + served_port_claims(current, workspace.project)
     index = await asyncio.to_thread(ValueIndex.build, root, workspace.tree, claims)
     for verdict in check_values(claims, index):
@@ -369,7 +371,7 @@ async def check_statements(
                     "sites": verdict.sites,
                     "documented": verdict.claim.value,
                 },
-                doc_role=DocRole.CURRENT.value,
+                doc_role=roles.get(s.doc_file, DocRole.CURRENT).value,
             )
         )
 
@@ -377,6 +379,7 @@ async def check_statements(
         report("links", len(findings), len(statements))
         broken = await asyncio.to_thread(check_links, docs, workspace.tree, workspace.history, root)
         findings += [_link_finding(b, workspace, roles) for b in broken]
+        findings += agent_glob_findings(docs, workspace.tree, roles)
 
     await asyncio.to_thread(attach_fixes, findings, root, workspace.exists)
 
@@ -700,7 +703,7 @@ async def _anchor_hits(store: Any, anchors: list[str]) -> tuple[list[IndexChunk]
 _SECTION_CHUNKS = 2
 _FILE_NAME_RE = re.compile(
     r"(?<![\w/.-])((?:[\w.-]+/)*[\w-]+\.(?:py|go|rs|ts|tsx|js|jsx|mjs|java|kt|rb|php|cs|c|h|cc|"
-    r"cpp|hpp|swift|scala|sh|ml|mli))(?![\w/-])"
+    r"cpp|hpp|swift|scala|sh|dart|m|ml|mli))(?![\w/-])"
 )
 
 

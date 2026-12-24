@@ -48,9 +48,11 @@ _GRAMMAR_MODULES: dict[str, tuple[str, str]] = {
     "csharp": ("tree_sitter_c_sharp", "language"),
     "kotlin": ("tree_sitter_kotlin", "language"),
     "swift": ("tree_sitter_swift", "language"),
+    "objc": ("tree_sitter_objc", "language"),
     "bash": ("tree_sitter_bash", "language"),
     "ocaml": ("tree_sitter_ocaml", "language_ocaml"),
     "ocaml_interface": ("tree_sitter_ocaml", "language_ocaml_interface"),
+    "dart": ("tree_sitter_dart", "language"),
 }
 
 _JS_DEFINITIONS = {
@@ -154,6 +156,17 @@ _DEFINITION_TYPES: dict[str, dict[str, str]] = {
         "protocol_function_declaration": "method",
         "init_declaration": "constructor",
     },
+    "objc": {
+        "function_definition": "function",
+        "struct_specifier": "struct",
+        "union_specifier": "struct",
+        "enum_specifier": "enum",
+        "class_interface": "class",
+        "class_implementation": "class",
+        "protocol_declaration": "interface",
+        "method_declaration": "method",
+        "method_definition": "method",
+    },
     "bash": {"function_definition": "function"},
     "ocaml": {
         "let_binding": "function",
@@ -165,6 +178,15 @@ _DEFINITION_TYPES: dict[str, dict[str, str]] = {
         "method_definition": "method",
     },
     "ocaml_interface": {"type_binding": "type", "module_binding": "module"},
+    "dart": {
+        "class_definition": "class",
+        "mixin_declaration": "class",
+        "enum_declaration": "enum",
+        "extension_declaration": "class",
+        "method_signature": "method",
+        "function_signature": "function",
+        "constructor_signature": "constructor",
+    },
 }
 
 # Call-site node types per grammar.
@@ -188,8 +210,10 @@ _CALL_TYPES: dict[str, set[str]] = {
     "csharp": {"invocation_expression", "object_creation_expression"},
     "kotlin": {"call_expression"},
     "swift": {"call_expression"},
+    "objc": {"call_expression", "message_expression"},
     "bash": {"command"},
     "ocaml": {"application_expression", "infix_expression"},
+    "dart": {"selector"},
 }
 
 # Kinds that hold other definitions; a function directly inside a class-like one is a method.
@@ -381,7 +405,7 @@ class _Extractor:
         if grammar == "rust" and kind in {"const_item", "static_item"}:
             name = node.child_by_field_name("name")
             return [name] if name is not None else []
-        if grammar in {"c", "cpp"} and kind in {"preproc_def", "preproc_function_def"}:
+        if grammar in {"c", "cpp", "objc"} and kind in {"preproc_def", "preproc_function_def"}:
             name = node.child_by_field_name("name")
             return [name] if name is not None else []
         if grammar == "ocaml_interface" and kind in {"value_specification", "external"}:
@@ -389,14 +413,40 @@ class _Extractor:
         return []
 
     # --- traversal ------------------------------------------------------------------------
-
     def _collect(self, node: Node, parent: Definition | None) -> list[Definition]:
         found: list[Definition] = []
-        for child in node.named_children:
+        children = node.named_children
+        i = 0
+        while i < len(children):
+            child = children[i]
             match = self._definition(child, parent)
             if match is not None:
                 definition, body = match
-                definition.children = self._collect(body, definition)
+                if self.grammar == "dart":
+                    j = i - 1
+                    doc_lines: list[str] = []
+                    while j >= 0 and children[j].type in {"documentation_comment", "annotation"}:
+                        if children[j].type == "documentation_comment":
+                            doc_lines.append(self._text(children[j]).lstrip("/").strip())
+                        definition.start_line = min(
+                            definition.start_line, children[j].start_point[0] + 1
+                        )
+                        j -= 1
+                    if doc_lines and not definition.docstring:
+                        definition.docstring = " ".join(reversed(doc_lines))
+                if (
+                    self.grammar == "dart"
+                    and child.type in {"function_signature", "method_signature"}
+                    and i + 1 < len(children)
+                    and children[i + 1].type == "function_body"
+                ):
+                    func_body = children[i + 1]
+                    definition.end_line = func_body.end_point[0] + 1
+                    definition.children = self._collect(func_body, definition)
+                    i += 2
+                else:
+                    definition.children = self._collect(body, definition)
+                    i += 1
                 found.append(definition)
                 continue
             if child.type in self.call_types:
@@ -404,6 +454,7 @@ class _Extractor:
             elif self._is_import(child):
                 self._import(child)
             found.extend(self._collect(child, parent))
+            i += 1
         return found
 
     def _definition(self, node: Node, parent: Definition | None) -> tuple[Definition, Node] | None:
@@ -413,6 +464,22 @@ class _Extractor:
             return self._function_variable(node, parent)
         if self.language == "ocaml":
             return self._ocaml_definition(node, kind, parent)
+        if self.grammar == "objc" and node.type == "function_definition":
+            body = node.child_by_field_name("body")
+            header = (
+                self._text(node)
+                if body is None
+                else self.source[node.start_byte : body.start_byte].decode(
+                    "utf-8", errors="replace"
+                )
+            )
+            stripped = header.lstrip()
+            if (
+                "(" not in header
+                or ":" in header
+                or re.match(r"(?:else\s+)?(?:if|for|while|switch)\s*\(", stripped)
+            ):
+                return None  # A control-flow fragment recovered as a C function.
         if node.type in {"struct_specifier", "union_specifier", "enum_specifier", "enum_constant"}:
             if node.child_by_field_name("body") is None:
                 return None  # a use of the type (struct foo x;), or a plain enum constant
@@ -421,6 +488,12 @@ class _Extractor:
             kind = "method"
         if node.type == "method" and parent is None:
             kind = "function"  # a Ruby method outside any class
+        if self.grammar == "dart" and node.type == "method_signature":
+            if any(
+                c.type in {"constructor_signature", "factory_constructor_signature"}
+                for c in node.named_children
+            ):
+                kind = "constructor"
         definition = self._make(node, node, name or "<anonymous>", kind, parent)
         if node.type == "method_declaration" and self.grammar == "go":
             definition.parent = self._go_receiver(node)  # `func (c *Command) Run()`: Command.Run
@@ -497,6 +570,7 @@ class _Extractor:
             "decorated_definition",
             "export_statement",
             "template_declaration",
+            "implementation_definition",
         }:
             outer = outer.parent
         start = outer.start_point[0]
@@ -526,6 +600,47 @@ class _Extractor:
     # --- names, signatures, docs ----------------------------------------------------------
 
     def _name(self, node: Node) -> str | None:
+        if self.grammar == "dart" and node.type == "method_signature":
+            for child in node.named_children:
+                if child.type in {
+                    "function_signature",
+                    "getter_signature",
+                    "setter_signature",
+                    "constructor_signature",
+                    "factory_constructor_signature",
+                    "operator_signature",
+                }:
+                    return self._name(child)
+        if self.grammar == "dart" and node.type in {
+            "constructor_signature",
+            "factory_constructor_signature",
+        }:
+            idents = [self._text(c) for c in node.named_children if c.type == "identifier"]
+            return idents[-1] if idents else None
+        if self.grammar == "dart" and node.type == "operator_signature":
+            for c in node.named_children:
+                if c.type in {
+                    "binary_operator",
+                    "tilde_operator",
+                    "assignment_operator",
+                } or c.type.endswith("_operator"):
+                    return f"operator{self._text(c)}"
+            return "operator"
+        if self.grammar == "objc" and node.type in {"method_declaration", "method_definition"}:
+            parts: list[str] = []
+            for child in node.named_children:
+                if child.type != "identifier":
+                    continue
+                has_parameter = (
+                    child.next_named_sibling is not None
+                    and child.next_named_sibling.type == "method_parameter"
+                )
+                if not has_parameter:
+                    if not parts:
+                        parts.append(self._text(child))
+                    break
+                parts.append(f"{self._text(child)}:")
+            return "".join(parts) or None
         if node.type == "impl_item":  # Rust: the implementing type, not the trait or generics
             return self._rust_type_name(node.child_by_field_name("type"))
         if node.type == "type_declaration":  # Go: the name lives in the type_spec
@@ -533,7 +648,7 @@ class _Extractor:
                 if spec.type in {"type_spec", "type_alias"}:
                     name_node = spec.child_by_field_name("name")
                     return self._text(name_node) if name_node else None
-        if node.type == "function_definition" and self.grammar in {"c", "cpp"}:
+        if node.type == "function_definition" and self.grammar in {"c", "cpp", "objc"}:
             ident = _find_declarator_identifier(node)
             if ident is not None:
                 return self._text(ident)
@@ -569,7 +684,13 @@ class _Extractor:
 
     def _signature(self, node: Node, inner: Node) -> str:
         body = inner.child_by_field_name("body")
-        if body is not None and body.start_byte > node.start_byte:
+        if body is None and self.grammar == "objc" and node.type == "method_definition":
+            body = next(
+                (child for child in node.named_children if child.type == "compound_statement"), None
+            )
+        if self.grammar == "objc" and node.type == "method_declaration":
+            raw = self.source[node.start_byte : node.end_byte]
+        elif body is not None and body.start_byte > node.start_byte:
             raw = self.source[node.start_byte : body.start_byte]
         else:
             raw = self.source[node.start_byte : node.end_byte].split(b"\n", 1)[0]
@@ -592,8 +713,36 @@ class _Extractor:
     def _reference(self, node: Node) -> None:
         if self.language == "ocaml":
             return self._ocaml_reference(node)
+        if self.grammar == "dart":
+            if not any(c.type == "argument_part" for c in node.named_children):
+                return  # skip `.field` or `[index]` selectors
+            prev = node.prev_named_sibling
+            if prev is None:
+                return
+            if prev.type == "identifier":
+                name, qualifier = self._text(prev), ""
+            elif prev.type == "selector":
+                parts: list[str] = []
+                cur = prev.prev_named_sibling
+                while cur is not None and cur.type == "selector":
+                    parts.append(self._text(cur).lstrip("?."))
+                    cur = cur.prev_named_sibling
+                if cur is not None and cur.type == "identifier":
+                    parts.append(self._text(cur))
+                parts.reverse()
+                qualifier = ".".join(parts)
+                name = self._text(prev).lstrip("?.")
+            else:
+                return
+            if _IDENT_RE.fullmatch(name):
+                self.references.append(
+                    Reference(name, _WS_RE.sub("", qualifier)[:80], node.start_point[0] + 1)
+                )
+            return
         callee: Node | None
-        if node.type == "command":  # bash: `name args`
+        if node.type == "message_expression":  # Objective-C: `[receiver doThing:value]`
+            callee = node
+        elif node.type == "command":  # bash: `name args`
             callee = node.child_by_field_name("name")
         elif node.type in {"member_call_expression", "scoped_call_expression"}:
             callee = node  # PHP: name and object are fields of the call itself
@@ -664,6 +813,28 @@ class _Extractor:
         return False
 
     def _callee_parts(self, callee: Node, call: Node) -> tuple[str, str]:
+        if call.type == "message_expression":
+            methods = call.children_by_field_name("method")
+            name = "".join(
+                self._text(method) + (":" if method.next_sibling.type == ":" else "")
+                for method in methods
+                if method.next_sibling is not None
+            )
+            receiver = call.child_by_field_name("receiver")
+            qualifier = self._text(receiver) if receiver is not None else ""
+            if qualifier == "super":
+                return "", ""  # The superclass is not known, so this cannot be linked safely.
+            if receiver is not None and receiver.type == "message_expression":
+                inner_receiver = receiver.child_by_field_name("receiver")
+                inner_methods = receiver.children_by_field_name("method")
+                if (
+                    inner_receiver is not None
+                    and inner_receiver.type == "identifier"
+                    and self._text(inner_receiver)[:1].isupper()
+                    and [self._text(method) for method in inner_methods] in [["alloc"], ["new"]]
+                ):
+                    qualifier = self._text(inner_receiver)
+            return name, _WS_RE.sub("", qualifier)[:80]
         if callee is call:  # name/object stored as fields on the call (Java, PHP, Ruby)
             name_node = call.child_by_field_name("name") or call.child_by_field_name("method")
             obj = (
@@ -686,6 +857,8 @@ class _Extractor:
         return name, qualifier
 
     def _is_import(self, node: Node) -> bool:
+        if self.grammar == "dart":
+            return node.type == "import_or_export"
         return node.type in {
             "import_statement",
             "import_from_statement",
@@ -722,6 +895,30 @@ class _Extractor:
             module, _, name = text.rpartition(".")
             if name and name != "*":
                 self.imports.append(Import(name, module, name))
+        elif self.grammar == "dart" and node.type == "import_or_export":
+            for child in node.named_children:
+                if child.type != "library_import":
+                    continue
+                spec = next(
+                    (c for c in child.named_children if c.type == "import_specification"),
+                    None,
+                )
+                if spec is None:
+                    continue
+                uri_node = next(
+                    (c for c in spec.named_children if c.type == "configurable_uri"),
+                    None,
+                )
+                if uri_node is None:
+                    continue
+                module = self._text(uri_node).strip("'\"")
+                alias_node = next(
+                    (c for c in spec.named_children if c.type == "identifier"),
+                    None,
+                )
+                if module:
+                    name = self._text(alias_node) if alias_node is not None else module
+                    self.imports.append(Import(name, module))
 
     def _python_import(self, node: Node) -> None:
         if node.type == "import_statement":
