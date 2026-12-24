@@ -647,7 +647,10 @@ class _Extractor:
                 let = scope.named_children[0]
                 # `let f = f x in`: the second `f` is the one outside, unless it's `let rec`.
                 if let != inner or any(c.type == "rec" for c in let.children):
-                    binders = [b.child_by_field_name("pattern") for b in let.named_children]
+                    binders = [
+                        b if b.type == "module_binding" else b.child_by_field_name("pattern")
+                        for b in let.named_children
+                    ]
             elif scope.type not in {"structure", "compilation_unit"}:
                 binders = [c for c in scope.named_children if c.type.endswith("parameter")]
             if any(
@@ -772,7 +775,7 @@ def _ocaml_names(pattern: Node) -> Iterator[Node]:
     inner = pattern.child_by_field_name("pattern")
     if pattern.type in {"value_name", "value_pattern"}:
         yield pattern
-    elif pattern.type in {"module_parameter", "package_pattern"}:
+    elif pattern.type in {"module_parameter", "package_pattern", "module_binding"}:
         yield from pattern.named_children[:1]  # none in `module F () = ...`
     elif pattern.type == "field_pattern" and inner is None:  # `{name}` is `{name = name}`
         for path in pattern.named_children[:1]:

@@ -283,6 +283,7 @@ let () = print_int @@ even limit
         ("let f = function Some {at = run} -> run 1 | None -> ()", False),
         ("module F (M : S) = struct let f x = M.run x end", False),
         ("let f (module M : S) x = M.run x", False),
+        ("let f x = let module M = N in M.run x", False),
     ],
 )
 def test_ocaml_calls_to_local_names_are_left_out(
