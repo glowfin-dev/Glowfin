@@ -474,7 +474,9 @@ def _only_documentation(found: list[int], excerpts: list[ContextExcerpt]) -> boo
     return bool(written) and all(prose[n] for n in written)
 
 
-_STRING_RE = re.compile(r'"(?:\\.|[^"\\])*"')
+# OCaml's "..." on one line, and {|...|} or {id|...|id} over any number.
+_STRING_RE = re.compile(r'"(?:\\.|[^"\\\n])*"|\{([a-z_]*)\|[\s\S]*?\|\1\}')
+_CLOSED_COMMENT_RE = re.compile(r"\(\*(?:(?!\(\*|\*\)).)*\*\)")
 _TRIPLE_QUOTES = ('"""', "'''")
 # Code that opens a string literal: `x = """`, `f("""`, `return """`.
 _OPENS_STRING_RE = re.compile(r"(?:[=(\[{,:+]|\breturn|\byield)\s*[rbuRBUfF]{0,2}$")
@@ -511,13 +513,18 @@ def documentation_lines(lines: Sequence[str], language: str = "") -> list[bool]:
 
 def _ocaml_documentation_lines(lines: Sequence[str]) -> list[bool]:
     """Which of ``lines`` are ``(* ... *)`` comments, which can hold other comments."""
-    code = [_STRING_RE.sub("", line) for line in lines]
+    text = _STRING_RE.sub(lambda m: "\n" * m[0].count("\n"), "\n".join(lines))
+    code = text.split("\n") if lines else []
     changes = [line.count("(*") - line.count("*)") for line in code]
     # A comment closed more often than opened was already open where the excerpt starts.
     depth = max(0, -min(accumulate(changes), default=0))
     flags = []
     for line, change in zip(code, changes, strict=True):
-        flags.append(depth > 0 or line.lstrip().startswith("(*"))
+        rest = line.strip()  # `(* old *) let x = 1` is code
+        while _CLOSED_COMMENT_RE.search(rest):  # the innermost comments first
+            rest = _CLOSED_COMMENT_RE.sub("", rest).strip()
+        opens = line.lstrip().startswith("(*") and (not rest or rest.startswith("(*"))
+        flags.append(depth > 0 or opens)
         depth += change
     return flags
 

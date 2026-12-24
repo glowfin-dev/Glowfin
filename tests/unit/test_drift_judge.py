@@ -483,5 +483,8 @@ def test_ocaml_comments_are_documentation() -> None:
     assert flags("ends here. *)", "let x = 1") == [True, False]
     # An operator, a pattern in a string and a line of multiplication are code.
     assert flags("let f = ( * )", 'let g = "(*.ml"', "  * 2") == [False, False, False]
+    assert flags("let g = {|(*|}", "let h = {x|", "(* |}", "|x}", "let y = 2") == [False] * 5
+    assert flags("(* old *) let x = 1", "(* a *) (* b *)") == [False, True]
+    assert flags("(* a (* b *) c *) let x = 1") == [False]
     # `(*` is a pointer in C.
     assert documentation_lines(["(*f)(x);", "x = 1;"], "c") == [False, False]
