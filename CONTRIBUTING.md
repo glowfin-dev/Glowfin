@@ -32,7 +32,8 @@ line of their own in an issue or pull request comment.
 
 1. **Claim the issue** by commenting `/assign`. Pilotfish assigns it to you if nobody holds it.
    You can hold two open issues at a time, but only one of them labelled `good first issue`.
-   Issues labelled `needs-decision` can't be claimed until the approach is agreed.
+   Issues labelled `needs-decision` can't be claimed until the approach is agreed. For choices
+   that are hard to undo, that takes a short [architecture decision record](adr/README.md).
 2. **Keep it moving.** If there's no update from you for 7 days, Pilotfish asks how it's going;
    with no answer 3 days later, the issue goes back to the pool. A comment from you, or an open
    pull request of yours that links the issue, counts as an update. Ask questions on the issue at
@@ -228,6 +229,7 @@ made by Pilotfish and the organisation's owners, since a tag publishes to PyPI.
 | `website/` | the website and documentation (Astro + Starlight) |
 | `tests/unit`, `tests/integration`, `tests/e2e` | fast tests, pipeline tests, full-server tests |
 | `tests/eval/` | the retrieval, answer, drift and issue benchmarks |
+| `adr/` | architecture decision records: big decisions and their reasons |
 
 [Architecture](https://glowfin-dev.github.io/Glowfin/docs/project/architecture/) explains how the
 pieces fit together.

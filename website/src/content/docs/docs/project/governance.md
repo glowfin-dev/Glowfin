@@ -38,6 +38,9 @@ Both are code owners of the repository, so every pull request asks both for a re
 - **Larger changes** (new features, changes to the CLI, configuration or HTTP API, new
   dependencies, anything breaking) start as an issue. While the approach is open the issue is
   labelled `needs-decision`, and nobody can claim it.
+- **Choices that are hard to undo** (packaging, core dependencies, breaking changes) also get an
+  architecture decision record: a page with the reasons, kept in `adr/`.
+  [adr/README.md](https://github.com/glowfin-dev/Glowfin/blob/main/adr/README.md) says when one is needed and how it works.
 - **Lazy consensus:** a proposal with no objection from a maintainer within 3 working days goes
   ahead. An objection must say why and, where possible, what would resolve it.
 - **When maintainers disagree** they discuss it on the issue. If they still can't agree, the
@@ -48,7 +51,7 @@ Both are code owners of the repository, so every pull request asks both for a re
   [CODE_OF_CONDUCT.md](https://github.com/glowfin-dev/Glowfin/blob/main/CODE_OF_CONDUCT.md) describes. A maintainer involved in a report steps
   aside from deciding it.
 
-Decisions and their reasons are written down in the issue or pull request they belong to, so
+Other decisions and their reasons are written down in the issue or pull request they belong to, so
 anyone can follow them later.
 
 ## Becoming a reviewer
