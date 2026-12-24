@@ -240,6 +240,9 @@ class Import:
     name: str
     module: str
     original: str = ""
+    # The lines an OCaml `open` is in effect on.
+    start: int = 0
+    end: int = 0
 
 
 @dataclass
@@ -702,9 +705,9 @@ class _Extractor:
             module = self._text(opened)
             if module and not self._ocaml_local(node, module.split(".")[0]):
                 # In effect from here to the end of what holds it, so the lines are kept.
-                scope = node.parent if node.type == "open_module" and node.parent else node
-                lines = f"{node.start_point[0] + 1}-{scope.end_point[0] + 1}"
-                self.imports.append(Import(f"{module}:{lines}", module, "*"))
+                scope = node if node.type == "local_open_expression" else node.parent or node
+                start, end = node.start_point[0] + 1, scope.end_point[0] + 1
+                self.imports.append(Import(module, module, "*", start, end))
         elif node.type == "import_spec":  # Go
             path = node.child_by_field_name("path")
             alias = node.child_by_field_name("name")

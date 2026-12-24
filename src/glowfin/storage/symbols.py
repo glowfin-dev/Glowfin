@@ -43,6 +43,10 @@ CREATE TABLE IF NOT EXISTS imports (
     file TEXT NOT NULL, name TEXT NOT NULL, module TEXT NOT NULL, original TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_imports_file ON imports(file);
+CREATE TABLE IF NOT EXISTS opens (
+    file TEXT NOT NULL, module TEXT NOT NULL, start INTEGER NOT NULL, end_line INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_opens_file ON opens(file);
 """
 
 _SELF_NAMES = frozenset({"self", "this", "cls", "super", "static", "Self"})
@@ -161,6 +165,7 @@ class FileSymbols:
     defs: list[DefRow] = field(default_factory=list)
     refs: list[RefRow] = field(default_factory=list)
     imports: list[tuple[str, str, str]] = field(default_factory=list)  # (name, module, original)
+    opens: list[tuple[str, int, int]] = field(default_factory=list)  # OCaml: (module, start, end)
 
 
 def normalise(name: str) -> str:
@@ -188,12 +193,13 @@ class SymbolStore:
 
     def reset(self) -> None:
         with self._connect() as conn:
-            conn.executescript("DELETE FROM defs; DELETE FROM refs; DELETE FROM imports;")
+            for table in ("defs", "refs", "imports", "opens"):
+                conn.execute(f"DELETE FROM {table}")  # noqa: S608
 
     def delete_files(self, paths: Iterable[str]) -> None:
         rows = [(p,) for p in paths]
         with self._connect() as conn:
-            for table in ("defs", "refs", "imports"):
+            for table in ("defs", "refs", "imports", "opens"):
                 conn.executemany(f"DELETE FROM {table} WHERE file = ?", rows)  # noqa: S608
 
     def replace_files(self, files: list[FileSymbols]) -> None:
@@ -216,13 +222,18 @@ class SymbolStore:
                 "INSERT INTO imports VALUES (?, ?, ?, ?)",
                 [(f.path, *imp) for f in files for imp in f.imports],
             )
+            conn.executemany(
+                "INSERT INTO opens VALUES (?, ?, ?, ?)",
+                [(f.path, *opened) for f in files for opened in f.opens],
+            )
 
     def load(self) -> SymbolTable:
         with self._connect() as conn:
             defs = [DefRow(*row) for row in conn.execute("SELECT * FROM defs")]
             refs = [RefRow(*row) for row in conn.execute("SELECT * FROM refs")]
             imports = list(conn.execute("SELECT file, name, module, original FROM imports"))
-        return SymbolTable(defs, refs, imports)
+            opens = list(conn.execute("SELECT * FROM opens"))
+        return SymbolTable(defs, refs, imports, opens)
 
 
 class SymbolTable:
@@ -233,6 +244,7 @@ class SymbolTable:
         defs: list[DefRow],
         refs: list[RefRow],
         imports: Iterable[tuple[str, str, str, str]],
+        opens: Iterable[tuple[str, str, int, int]] = (),
     ) -> None:
         self.defs = defs
         self.refs = refs
@@ -255,6 +267,9 @@ class SymbolTable:
         self.imports: dict[str, dict[str, tuple[str, str]]] = defaultdict(dict)
         for file, name, module, original in imports:
             self.imports[file][name] = (module, original)
+        self._opens: dict[str, list[tuple[str, int, int]]] = defaultdict(list)
+        for file, module, start, end in opens:
+            self._opens[file].append((module, start, end))
         self.files = {d.file for d in defs} | {r.file for r in refs} | set(self.imports)
         self._dirs: dict[str, list[str]] = defaultdict(list)
         for f in self.files:
@@ -529,11 +544,8 @@ class SymbolTable:
             ]
             return found[0] if len(found) == 1 else None
         here = _ocaml_path(ref.file, inside)
-        opened = [""]
-        for name, (module, _) in reversed(self.imports.get(ref.file, {}).items()):
-            start, _, end = name.rpartition(":")[2].partition("-")
-            if int(start) <= ref.line <= int(end):
-                opened.append(module)
+        opens = reversed(self._opens.get(ref.file, []))
+        opened = ["", *(module for module, start, end in opens if start <= ref.line <= end)]
         for module in opened:
             path = [normalise(m) for m in f"{module}.{ref.qualifier}".split(".") if m]
             places: list[list[str | None]] = [[*here[:n]] for n in range(len(here), 0, -1)]

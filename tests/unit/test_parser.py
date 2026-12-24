@@ -261,7 +261,7 @@ let () = print_int @@ even limit
     }
     calls = {(r.qualifier, r.name) for r in parsed.references}
     assert calls == {("", "odd"), ("", "even"), ("Files", "save"), ("", "apply"), ("", "print_int")}
-    assert [i.module for i in parsed.imports] == ["Util"]
+    assert [(i.name, i.start, i.end) for i in parsed.imports] == [("Util", 1, 16)]
 
     interface = parser.parse_file("a.mli", "val save : int -> unit\ntype t\n", "ocaml")
     assert set(_defs(interface)) == {"t"}
