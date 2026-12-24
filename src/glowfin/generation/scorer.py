@@ -22,13 +22,14 @@ The model is loaded lazily and injectable so unit tests run without the download
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
 
-from glowfin.generation.validator import CITATION_RE, split_answer, strip_citations
+from glowfin.generation.identifiers import identifier_coverage
+from glowfin.generation.identifiers import identifiers as identifiers
+from glowfin.generation.validator import split_answer, strip_citations
 from glowfin.utils.logger import get_logger
 
 if TYPE_CHECKING:
@@ -43,29 +44,6 @@ _ENTAILMENT_INDEX = 1
 _NEUTRAL_INDEX = 2
 
 Verdict = str  # "high" | "medium" | "low" | "none"
-
-# Code-like tokens: `backticked text`, camelCase or snake_case words.
-_IDENTIFIER_RE = re.compile(
-    r"`([^`]+)`|\b([A-Za-z_]*[a-z][A-Z][A-Za-z0-9_]*|[A-Za-z0-9]*_[A-Za-z0-9_]+)\b"
-)
-_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{2,}")
-
-
-def identifiers(sentence: str) -> set[str]:
-    """Code identifiers a sentence names (citation spans are ignored)."""
-    found: set[str] = set()
-    for match in _IDENTIFIER_RE.finditer(CITATION_RE.sub("", sentence)):
-        found.update(_NAME_RE.findall(match.group(1) or match.group(2)))
-    return found
-
-
-def identifier_coverage(sentence: str, premises: list[str]) -> float | None:
-    """Share of the sentence's identifiers present in ``premises`` (``None`` if it names none)."""
-    names = identifiers(sentence)
-    if not names:
-        return None
-    text = "\n".join(premises)
-    return sum(1 for name in names if name in text) / len(names)
 
 
 class _NLIModel(Protocol):

@@ -22,7 +22,7 @@ import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from glowfin.generation.scorer import identifiers
+from glowfin.generation.identifiers import identifiers
 
 if TYPE_CHECKING:
     from collections.abc import Sequence

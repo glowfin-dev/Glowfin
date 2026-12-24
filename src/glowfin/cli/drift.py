@@ -165,7 +165,6 @@ def _drift_settings() -> Any:
 
 
 async def _drift_report(path: str, repo: str | None, no_llm: bool) -> tuple[Any, Path]:
-    from glowfin.api.engine import IndexOutdatedError, LLMUnavailableError
     from glowfin.drift.reporter import DriftReporter
 
     if no_llm and repo is None:
@@ -193,7 +192,13 @@ async def _drift_report(path: str, repo: str | None, no_llm: bool) -> tuple[Any,
 
     _common.ensure_models()
     _common.preload_models()
-    from glowfin.api.engine import _DRIFT_STAGES, build_state, run_drift
+    from glowfin.api.engine import (
+        _DRIFT_STAGES,
+        IndexOutdatedError,
+        LLMUnavailableError,
+        build_state,
+        run_drift,
+    )
 
     state = build_state()
     if repo is not None:

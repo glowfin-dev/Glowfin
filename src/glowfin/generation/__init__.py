@@ -1,18 +1,26 @@
-"""Answer generation: prompt builder, LLM backends, citation validator, grounding scorer."""
+"""Answer generation: prompt builder, LLM backends, citation validator, grounding scorer.
 
-from glowfin.generation.llm import BaseLLMClient, create_llm_client
-from glowfin.generation.prompt import (
-    NOT_FOUND_MARKER,
-    build_system_prompt,
-    build_user_message,
-)
-from glowfin.generation.scorer import GroundingResult, GroundingScorer
-from glowfin.generation.validator import (
-    Citation,
-    CitationValidator,
-    ValidationResult,
-    parse_citations,
-)
+Public exports are loaded lazily so lightweight submodules do not pull in model dependencies.
+"""
+
+from __future__ import annotations
+
+from importlib import import_module
+from typing import Any
+
+_EXPORTS = {
+    "NOT_FOUND_MARKER": "prompt",
+    "build_system_prompt": "prompt",
+    "build_user_message": "prompt",
+    "BaseLLMClient": "llm",
+    "create_llm_client": "llm",
+    "GroundingResult": "scorer",
+    "GroundingScorer": "scorer",
+    "Citation": "validator",
+    "CitationValidator": "validator",
+    "ValidationResult": "validator",
+    "parse_citations": "validator",
+}
 
 __all__ = [
     "NOT_FOUND_MARKER",
@@ -27,3 +35,19 @@ __all__ = [
     "create_llm_client",
     "parse_citations",
 ]
+
+
+def __getattr__(name: str) -> Any:
+    """Load a public export only when it is accessed."""
+    module_name = _EXPORTS.get(name)
+    if module_name is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+    module = import_module(f".{module_name}", __name__)
+    value = getattr(module, name)
+    globals()[name] = value
+    return value
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(__all__))
