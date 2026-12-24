@@ -117,6 +117,10 @@ but **Open in editor** links use the path inside the container, so they only ope
 computer if the folder has the same path there (mount `~/code` at the same absolute path to get
 that).
 
+If a mounted repository belongs to another uid, git refuses to read it and `glowfin drift --ci`
+fails. If you trust the repository, run the `git config --global --add safe.directory` command
+from the message inside the container.
+
 ## Run CLI commands in the container
 
 Every `glowfin` command is available inside the running container and uses the same data:

@@ -330,7 +330,9 @@ async def check_statements(
             )
         )
     notes: list[str] = []
-    if not workspace.history.is_git:
+    if workspace.history.untrusted:
+        notes.append(workspace.history.untrusted)
+    elif not workspace.history.is_git:
         notes.append(
             "Not a git checkout: without history, names the docs mention can't be shown to have "
             "been removed, so none are reported."

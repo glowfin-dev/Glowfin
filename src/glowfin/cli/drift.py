@@ -140,6 +140,12 @@ def drift(
             noun = "finding" if len(failing) == 1 else "findings"
             err.print(f"[red]Documentation drift: {len(failing)} {level} {noun}.[/red]")
             raise typer.Exit(1)
+        from glowfin.drift.history import History
+
+        untrusted = History(root).untrusted
+        if untrusted:  # nothing was found because git wouldn't let us look
+            err.print(f"[red]{escape(untrusted)}[/red]", soft_wrap=True)
+            raise typer.Exit(1)
 
 
 _LEVELS = ("high", "medium", "low")

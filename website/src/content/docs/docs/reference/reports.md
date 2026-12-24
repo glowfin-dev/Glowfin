@@ -294,7 +294,7 @@ The key in `llm-api-key` is passed to Glowfin in the environment variable the ch
 | Code | When |
 |---|---|
 | `0` | The report was written. With `--ci`, no problem at `--fail-on` confidence or above is left after `--changed-since`, `--baseline` and dismissals. |
-| `1` | With `--ci` (or `ci_mode = true` in `[drift]`): at least one such problem. Also when the run can't start or finish: the path isn't a folder, `--repo` matches no indexed repository, the index must be rebuilt, a local model can't be downloaded, the check stops with an error, the `--changed-since` ref can't be compared (for `previous-release`: no earlier tag), or the baseline can't be read. |
+| `1` | With `--ci` (or `ci_mode = true` in `[drift]`): at least one such problem, or git doesn't trust the folder because another user owns it. Also when the run can't start or finish: the path isn't a folder, `--repo` matches no indexed repository, the index must be rebuilt, a local model can't be downloaded, the check stops with an error, the `--changed-since` ref can't be compared (for `previous-release`: no earlier tag), or the baseline can't be read. |
 | `2` | An invalid value for `--format`, `--min-confidence`, `--fail-on` or `--fix-confidence`, an unknown option, or a `--repo` that matches several repositories. |
 
 With `--ci`, the message on standard error says how many findings failed the check. `--fix` does

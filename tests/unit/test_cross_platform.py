@@ -12,8 +12,8 @@ from typing import Any
 
 import pytest
 
-from glowfin.cli import _common
 from glowfin.utils.files import remove_tree
+from glowfin.utils.shell import shell_quote
 
 
 def test_remove_tree_deletes_read_only_files(tmp_path: Path) -> None:
@@ -51,16 +51,16 @@ def test_remove_tree_reports_what_it_could_not_delete(
 
 def test_suggested_commands_quote_for_posix_shells(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sys, "platform", "linux")
-    assert _common.shell_quote("requests") == "requests"
-    assert _common.shell_quote("/home/me/my repo") == "'/home/me/my repo'"
+    assert shell_quote("requests") == "requests"
+    assert shell_quote("/home/me/my repo") == "'/home/me/my repo'"
 
 
 def test_suggested_commands_quote_for_windows_shells(monkeypatch: pytest.MonkeyPatch) -> None:
     # Command Prompt doesn't read single quotes; it and PowerShell both read double quotes.
     monkeypatch.setattr(sys, "platform", "win32")
-    assert _common.shell_quote(r"C:\Users\me\code\app") == r"C:\Users\me\code\app"
-    assert _common.shell_quote(r"C:\Users\Me Too\app") == r'"C:\Users\Me Too\app"'
-    assert _common.shell_quote("a&b") == '"a&b"'
+    assert shell_quote(r"C:\Users\me\code\app") == r"C:\Users\me\code\app"
+    assert shell_quote(r"C:\Users\Me Too\app") == r'"C:\Users\Me Too\app"'
+    assert shell_quote("a&b") == '"a&b"'
 
 
 def test_remove_tree_waits_for_windows_to_let_go_of_a_file(

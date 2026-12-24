@@ -8,8 +8,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
-import shlex
 import sys
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -23,6 +21,7 @@ from rich.markup import escape
 from glowfin.cli._app import err
 from glowfin.storage.lookup import AmbiguousRepoError, indexable, is_url, match_repo
 from glowfin.storage.lookup import repo_at as repo_at  # for the commands
+from glowfin.utils.shell import shell_quote
 
 if TYPE_CHECKING:
     from glowfin.models import ModelSpec
@@ -163,19 +162,6 @@ def display_path(path: str | Path) -> str:
     text = str(path)
     home = str(Path.home())
     return "~" + text[len(home) :] if text == home or text.startswith(home + os.sep) else text
-
-
-_WINDOWS_PLAIN_RE = re.compile(r"[\w.:\\/@+=,-]+")
-
-
-def shell_quote(text: str) -> str:
-    """``text`` quoted for pasting into the user's shell: POSIX shells on Linux and macOS,
-    Command Prompt and PowerShell on Windows (which both read double quotes, not single)."""
-    if sys.platform != "win32":
-        return shlex.quote(text)
-    if _WINDOWS_PLAIN_RE.fullmatch(text):
-        return text
-    return '"' + text.replace('"', '""') + '"'
 
 
 def ago(timestamp: str | None) -> str:

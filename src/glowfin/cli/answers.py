@@ -26,8 +26,9 @@ from rich.text import Text
 
 from glowfin.cli import _common, warm
 from glowfin.cli._app import QUESTIONS, app, console, err
-from glowfin.cli._common import REPO_HELP, complete_repo, emit_json, print_usage, shell_quote
+from glowfin.cli._common import REPO_HELP, complete_repo, emit_json, print_usage
 from glowfin.cli.repos import index_offer
+from glowfin.utils.shell import shell_quote
 
 if TYPE_CHECKING:
     from glowfin.api.engine import AppState, Focus
