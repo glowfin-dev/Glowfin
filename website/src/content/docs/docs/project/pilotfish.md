@@ -97,20 +97,24 @@ Two different yeses, as in Kubernetes:
 
 - **`/lgtm`** ("looks good to me") is about the code: someone read this exact change and found it
   right. Maintainers and the people listed under `[review] reviewers` give it, never the pull
-  request's author. New commits clear it, since they haven't been reviewed.
+  request's author. A contributor's pull request needs it from two people; one is enough for a
+  maintainer's own, and for those by Dependabot and Pilotfish. New commits clear it, since they
+  haven't been reviewed.
 - **`/approve`** is about the project: a maintainer says the change is wanted. It stays when new
   commits arrive.
 
-Pilotfish squash-merges the pull request, at the commit that was reviewed, as soon as it has one
-`/lgtm` and one `/approve`, nobody has put it on `/hold`, and every check on its latest commit
+Pilotfish squash-merges the pull request, at the commit that was reviewed, as soon as it has
+its `/lgtm`s and one `/approve`, nobody has put it on `/hold`, and every check on its latest commit
 has passed (including the ones under `[review] required_checks`, so it can't merge before CI has
-started). If the checks are still running, it merges when they finish.
+started). If the checks are still running, it merges when they finish. The commit message keeps
+the contributor's words and co-authors, without the lines AI tools add about themselves (see the
+[AI policy](https://github.com/glowfin-dev/Glowfin/blob/main/AI_POLICY.md)).
 
-A maintainer reviewing someone else's pull request can comment **`/merge`**: that's `/lgtm` and
-`/approve` at once. CI that hasn't run blocks the merge, so for a contributor's pull request the
+A maintainer reviewing someone else's pull request can comment **`/merge`**: that's their `/lgtm`
+and `/approve` at once; a contributor's still needs the second `/lgtm`. CI that hasn't run blocks the merge, so for a contributor's pull request the
 usual comment is `/test` and `/merge` on two lines: CI runs, and Pilotfish merges when it passes. A maintainer's own pull request still needs a `/lgtm` from someone else.
 
-The **Pilotfish / review** status shows what's missing ("Waiting for /lgtm and /approve"). With
+The **Pilotfish / review** status shows what's missing ("Waiting for /lgtm (1 of 2) and /approve"). With
 that status required by the branch rules, the merge button stays locked until the review is
 done, too. Labels (`lgtm`, `approved`, `hold`) mirror the state for filtering; Pilotfish keeps
 the real record in its own review comment, so adding a label by hand changes nothing.

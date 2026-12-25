@@ -515,6 +515,7 @@ def test_held_ci_blocks_the_merge_and_says_to_test() -> None:
     gh.runs.append({"id": 7, "name": "Python tests (ubuntu-latest, py3.12)",
                     "status": "completed", "conclusion": "action_required"})  # fmt: skip
     config = Config()
+    config.review.lgtms = 1
     config.review.required_checks = ["Python tests (ubuntu-latest, py3.12)"]
     review.lgtm(make_ctx(gh, config=config), PR_THREAD, "other", "")
     outcome = review.approve(make_ctx(gh, config=config), PR_THREAD, "maint", "")
@@ -999,6 +1000,7 @@ class ReviewHub(FakeGitHub):
             {"id": 2, "name": "Python lint (ruff + mypy)", "status": "completed",
              "conclusion": "success"},
         ]  # fmt: skip
+        self.on("GET", f"{BASE}/pulls/40/commits", [])
         roles(self, maint="admin", other="write", ana="read")
 
     def request(self, method: str, path: str, body: Any = None, params: Any = None) -> Any:
@@ -1040,6 +1042,7 @@ class ReviewHub(FakeGitHub):
 
 REVIEW_CONFIG = Config()
 REVIEW_CONFIG.review.required_checks = ["pull request", "Python lint (ruff + mypy)"]
+REVIEW_CONFIG.review.lgtms = 1  # the tests for two set it themselves
 PR_THREAD = issue(40, pull_request={})
 
 
@@ -1146,7 +1149,7 @@ def test_new_commits_need_a_new_lgtm() -> None:
     review.lgtm(rctx(gh), PR_THREAD, "other", "")
     gh.pr["head"]["sha"] = "head2"
     review.on_push(rctx(gh), gh.pr)
-    assert review.load(rctx(gh), 40).lgtm is None
+    assert review.load(rctx(gh), 40).lgtms == []
     assert "needs a new one" in gh.thread[0]["body"]
     outcome = review.approve(rctx(gh), PR_THREAD, "maint", "")
     assert outcome.message == "" and gh.merged() == []
@@ -1194,3 +1197,96 @@ def test_ci_finishing_merges_reviewed_pull_requests_from_forks() -> None:
     assert numbers == [40]
     review.merge_ready(rctx(gh), numbers)
     assert len(gh.merged()) == 1
+
+
+def two(gh: ReviewHub) -> Context:
+    config = copy.deepcopy(REVIEW_CONFIG)
+    config.review.lgtms = 2
+    config.review.reviewers = ["mentor"]
+    return make_ctx(gh, config=config)
+
+
+def test_the_repository_asks_for_two_lgtms() -> None:
+    rules = load(ROOT / ".github" / "pilotfish.toml").review
+    assert (rules.lgtms, rules.lgtms_for_maintainers) == (2, 1)
+
+
+def test_a_contributors_pull_request_needs_lgtm_from_two_people() -> None:
+    gh = ReviewHub()
+    roles(gh, Other="write")
+    review.approve(two(gh), PR_THREAD, "maint", "")
+    assert gh.status()["description"] == "Waiting for /lgtm (0 of 2)"
+    review.lgtm(two(gh), PR_THREAD, "other", "")
+    assert review.lgtm(two(gh), PR_THREAD, "Other", "").message == ""  # the same person again
+    assert gh.status()["description"] == "Waiting for /lgtm (1 of 2)"
+    assert "| LGTM (1 of 2) | `Other` at head1 |" in gh.thread[0]["body"]
+    assert "from 2 people other than the author" in gh.thread[0]["body"]
+    assert {"labels": ["lgtm"]} not in gh.sent("POST", f"{BASE}/issues/40/labels")
+    assert "`/lgtm` from 1 more, besides `Other`" in review.try_merge(two(gh), 40)
+    assert gh.merged() == []
+    assert review.lgtm(two(gh), PR_THREAD, "mentor", "").message == "Merged."
+    assert {"labels": ["lgtm"]} in gh.sent("POST", f"{BASE}/issues/40/labels")
+
+
+def test_merge_gives_one_of_the_two_lgtms() -> None:
+    gh = ReviewHub()
+    said = review.merge(two(gh), PR_THREAD, "maint", "").message
+    assert "`/lgtm` from 1 more, besides `maint`" in said and gh.merged() == []
+    assert review.merge(two(gh), PR_THREAD, "other", "").message == "Merged."
+
+
+@pytest.mark.parametrize("author", ["maint", BOT, "dependabot[bot]"])
+def test_maintainers_and_project_bots_need_one_lgtm(author: str) -> None:
+    gh = ReviewHub(author=author)
+    review.approve(two(gh), PR_THREAD, "maint", "")
+    assert gh.status()["description"] == "Waiting for /lgtm"
+    assert review.lgtm(two(gh), PR_THREAD, "other", "").message == "Merged."
+
+
+def test_a_coding_agents_pull_request_needs_two() -> None:
+    gh = ReviewHub(author="copilot-swe-agent[bot]")
+    review.merge(two(gh), PR_THREAD, "maint", "")
+    assert gh.status()["description"] == "Waiting for /lgtm (1 of 2)" and gh.merged() == []
+
+
+def test_new_commits_clear_both_lgtms() -> None:
+    gh = ReviewHub()
+    review.lgtm(two(gh), PR_THREAD, "other", "")
+    review.lgtm(two(gh), PR_THREAD, "mentor", "")
+    gh.pr["head"]["sha"] = "head2"
+    review.lgtm(two(gh), PR_THREAD, "mentor", "")  # before the check has seen the push
+    assert [m.by for m in review.load(two(gh), 40).lgtms] == ["mentor"]
+    review.on_push(two(gh), gh.pr)
+    assert gh.status()["description"] == "Waiting for /lgtm (1 of 2) and /approve"
+
+
+def test_people_cancel_their_own_lgtm_and_maintainers_any() -> None:
+    gh = ReviewHub()
+    for person in ("other", "mentor"):
+        review.lgtm(two(gh), PR_THREAD, person, "")
+    refused = review.lgtm(two(gh), PR_THREAD, "ana", "cancel")
+    assert not refused.ok and "`other`, `mentor`" in refused.message
+    assert review.lgtm(two(gh), PR_THREAD, "mentor", "cancel").ok
+    assert [m.by for m in review.load(two(gh), 40).lgtms] == ["other"]
+    assert review.lgtm(two(gh), PR_THREAD, "maint", "cancel").ok
+    assert not review.lgtm(two(gh), PR_THREAD, "maint", "cancel").ok  # none left
+
+
+def test_a_review_recorded_before_two_were_needed_still_counts() -> None:
+    gh = ReviewHub()
+    old = '<!-- pilotfish:review-state {"lgtm":{"by":"other","sha":"head1"},"approved":{"by":"maint","sha":""},"hold":null} -->'
+    gh.thread.append({"id": 1, "user": {"login": BOT}, "body": f"{review.REVIEW_MARKER}\n{old}"})
+    assert "from 1 more, besides `other`" in review.try_merge(two(gh), 40)
+    assert review.try_merge(rctx(gh), 40) == "Merged."
+
+
+def test_ai_tools_are_left_out_of_the_merged_commit() -> None:
+    gh = ReviewHub()
+    message = "fix: skip vendored folders\n\nThey are huge.\n\nAssisted-by: Codex (GPT-5)"
+    gh.on("GET", f"{BASE}/pulls/40/commits", [
+        {"author": {"login": "ana"}, "commit": {"message": message, "author": {}}}
+    ])  # fmt: skip
+    review.lgtm(rctx(gh), PR_THREAD, "other", "")
+    review.approve(rctx(gh), PR_THREAD, "maint", "")
+    [merged] = gh.merged()
+    assert merged["commit_message"] == "They are huge."

@@ -54,6 +54,8 @@ class Releases:
 @dataclass
 class Review:
     reviewers: list[str] = field(default_factory=list)  # may /lgtm without write access
+    lgtms: int = 2  # how many different people must /lgtm a contributor's pull request
+    lgtms_for_maintainers: int = 1  # and one by a maintainer, Dependabot or Pilotfish
     lgtm_label: str = "lgtm"
     approved_label: str = "approved"
     hold_label: str = "hold"

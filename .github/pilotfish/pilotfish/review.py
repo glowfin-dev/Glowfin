@@ -3,12 +3,13 @@
 Two different yeses, as in Kubernetes:
 
 - ``/lgtm`` ("looks good to me") is about the code: a reviewer read this exact change and found
-  it right. Maintainers and the configured reviewers give it, never the pull request's author.
+  it right. Maintainers and the configured reviewers give it, never the pull request's author. A
+  contributor's pull request needs it from two people (``lgtms``), a maintainer's own from one.
   New commits clear it, since they haven't been reviewed.
 - ``/approve`` is about the project: a maintainer says the change is wanted. It survives pushes.
 
 Pilotfish squash-merges a pull request once it has both, no ``/hold``, and every check on its
-head commit has passed. ``/merge`` is a maintainer's shortcut for ``/lgtm`` (unless they wrote
+head commit has passed, leaving lines about AI tools out of the commit message (disclosure.py). ``/merge`` is a maintainer's shortcut for ``/lgtm`` (unless they wrote
 the pull request) plus ``/approve``, merging as soon as the checks allow.
 
 The state lives in a hidden line of Pilotfish's own review comment on the pull request (labels
@@ -22,9 +23,10 @@ from __future__ import annotations
 import json
 import re
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
+from . import disclosure
 from .core import Context, label_path, quiet
 from .github import GitHubError
 from .issues import Outcome, fail
@@ -43,17 +45,22 @@ class Mark:
 
 @dataclass
 class State:
-    lgtm: Mark | None = None
+    lgtms: list[Mark] = field(default_factory=list)  # one per person
     approved: Mark | None = None
     hold: Mark | None = None
 
     @classmethod
     def parse(cls, data: dict[str, Any]) -> State:
-        def mark(key: str) -> Mark | None:
-            value = data.get(key)
+        def mark(value: dict[str, Any] | None) -> Mark | None:
             return Mark(str(value["by"]), str(value.get("sha") or "")) if value else None
 
-        return cls(mark("lgtm"), mark("approved"), mark("hold"))
+        # "lgtm" is how one was kept before a pull request could need two.
+        lgtms = [mark(value) for value in [data.get("lgtm"), *(data.get("lgtms") or [])]]
+        return cls([m for m in lgtms if m], mark(data.get("approved")), mark(data.get("hold")))
+
+    def reviewed(self, head: str) -> list[Mark]:
+        """The ``/lgtm`` marks for this commit; those for earlier ones no longer count."""
+        return [mark for mark in self.lgtms if mark.sha == head]
 
 
 def load(ctx: Context, number: int) -> State:
@@ -65,11 +72,21 @@ def load(ctx: Context, number: int) -> State:
     return State()
 
 
-def summary(state: State, head: str) -> str:
+def lgtms_needed(ctx: Context, pr: dict[str, Any]) -> int:
+    """How many people must ``/lgtm`` this pull request. A maintainer's own needs fewer: its
+    author is one of the few who can give it, and can't. So do the project bots' own."""
+    author = str(pr["user"]["login"])
+    ours = author.lower() == ctx.bot_login.lower() or author in disclosure.SKIPPED_BOTS
+    rules = ctx.config.review
+    return rules.lgtms_for_maintainers if ours or ctx.is_maintainer(author) else rules.lgtms
+
+
+def summary(state: State, head: str, needed: int) -> str:
     """What the review still needs, or "" when it's done."""
     missing = []
-    if state.lgtm is None or state.lgtm.sha != head:
-        missing.append("/lgtm")
+    have = len(state.reviewed(head))
+    if have < needed:
+        missing.append("/lgtm" if needed == 1 else f"/lgtm ({have} of {needed})")
     if state.approved is None:
         missing.append("/approve")
     if state.hold is not None:
@@ -82,8 +99,12 @@ def save(ctx: Context, pr: dict[str, Any], state: State, note: str = "") -> None
     number = int(pr["number"])
     head = str(pr["head"]["sha"])
     data = json.dumps(asdict(state), separators=(",", ":"))
+    needed, reviewed = lgtms_needed(ctx, pr), state.reviewed(head)
+    count = f"LGTM ({len(reviewed)} of {needed})" if needed > 1 else "LGTM"
+    people = ", ".join(f"{quiet(mark.by)} at {mark.sha[:7]}" for mark in reviewed)
+    who = "someone other" if needed == 1 else f"{needed} people other"
     rows = [
-        ("LGTM", f"{quiet(state.lgtm.by)} at {state.lgtm.sha[:7]}" if state.lgtm else "not yet"),
+        (count, people or "not yet"),
         ("Approved", quiet(state.approved.by) if state.approved else "not yet"),
         ("Hold", quiet(state.hold.by) if state.hold else "none"),
     ]
@@ -97,7 +118,7 @@ def save(ctx: Context, pr: dict[str, Any], state: State, note: str = "") -> None
             *[f"| {name} | {value} |" for name, value in rows],
             "",
             *([note, ""] if note else []),
-            "I merge this once it has `/lgtm` (from someone other than the author) and "
+            f"I merge this once it has `/lgtm` (from {who} than the author) and "
             "`/approve` (from a maintainer), no `/hold`, and every check has passed. New commits "
             "need a new `/lgtm`.",
         ]
@@ -106,7 +127,7 @@ def save(ctx: Context, pr: dict[str, Any], state: State, note: str = "") -> None
     settings = ctx.config.review
     present = {str(label["name"]) for label in pr.get("labels") or []}
     for name, on, colour in (
-        (settings.lgtm_label, state.lgtm is not None and state.lgtm.sha == head, "lgtm"),
+        (settings.lgtm_label, len(reviewed) >= needed, "lgtm"),
         (settings.approved_label, state.approved is not None, "approved"),
         (settings.hold_label, state.hold is not None, "hold"),
     ):
@@ -118,7 +139,7 @@ def save(ctx: Context, pr: dict[str, Any], state: State, note: str = "") -> None
                 ctx.gh.delete(label_path(ctx.gh.base, number, name))
             except GitHubError:
                 pass
-    set_status(ctx, head, summary(state, head))
+    set_status(ctx, head, summary(state, head, needed))
 
 
 def set_status(ctx: Context, sha: str, waiting: str) -> None:
@@ -188,8 +209,14 @@ def blockers(
         found.append("it's a draft (mark it ready for review)")
     if state.hold is not None:
         found.append(f"{quiet(state.hold.by)} put it on hold (`/unhold` releases it)")
-    if state.lgtm is None or state.lgtm.sha != head:
+    needed, reviewed = lgtms_needed(ctx, pr), state.reviewed(head)
+    if not reviewed and needed == 1:
         found.append("`/lgtm` from a reviewer other than the author")
+    elif not reviewed and needed > 1:
+        found.append(f"`/lgtm` from {needed} reviewers other than the author")
+    elif len(reviewed) < needed:
+        people = ", ".join(quiet(mark.by) for mark in reviewed)
+        found.append(f"`/lgtm` from {needed - len(reviewed)} more, besides {people}")
     if state.approved is None:
         found.append("`/approve` from a maintainer")
     if pr.get("mergeable") is False:
@@ -223,6 +250,8 @@ def try_merge(ctx: Context, number: int, ignore: frozenset[str] = frozenset()) -
     found = blockers(ctx, pr, state, ignore)
     if found:
         return "I'll merge it once these are sorted:\n\n" + "\n".join(f"- {b}" for b in found)
+    commits = ctx.gh.paginate(f"{ctx.gh.base}/pulls/{number}/commits")
+    message = disclosure.merge_message(commits, str(pr["user"]["login"]))
     set_status(ctx, str(pr["head"]["sha"]), "")
     for attempt in range(_MERGE_ATTEMPTS):
         try:
@@ -232,6 +261,7 @@ def try_merge(ctx: Context, number: int, ignore: frozenset[str] = frozenset()) -
                     "merge_method": ctx.config.review.merge_method,
                     "sha": pr["head"]["sha"],  # exactly the commit that was reviewed
                     "commit_title": f"{pr['title']} (#{number})",
+                    **({"commit_message": message} if message else {}),
                 },
             )
             return "Merged."
@@ -280,7 +310,9 @@ def merge_ready(ctx: Context, numbers: list[int], ignore: frozenset[str] = froze
     """After checks finish: merge those of ``numbers`` whose review is done (quietly otherwise)."""
     for number in numbers:
         pr = dict(ctx.gh.get(f"{ctx.gh.base}/pulls/{number}"))
-        if pr.get("state") != "open" or summary(load(ctx, number), str(pr["head"]["sha"])):
+        if pr.get("state") != "open":
+            continue
+        if summary(load(ctx, number), str(pr["head"]["sha"]), lgtms_needed(ctx, pr)):
             continue
         said = try_merge(ctx, number, ignore)
         print(f"#{number}: {said.splitlines()[0]}")
@@ -305,11 +337,11 @@ def on_push(ctx: Context, pr: dict[str, Any]) -> None:
     """New commits on a pull request: an earlier /lgtm no longer covers the code."""
     state = load(ctx, int(pr["number"]))
     head = str(pr["head"]["sha"])
-    if state.lgtm is not None and state.lgtm.sha != head:
-        state.lgtm = None
+    if state.reviewed(head) != state.lgtms:
+        state.lgtms = state.reviewed(head)
         save(ctx, pr, state, note="New commits arrived after the `/lgtm`: it needs a new one.")
     else:
-        set_status(ctx, head, summary(state, head))
+        set_status(ctx, head, summary(state, head, lgtms_needed(ctx, pr)))
 
 
 # --- commands ---------------------------------------------------------------------------------
@@ -335,10 +367,15 @@ def _cancel(args: str) -> bool:
 
 def _after(ctx: Context, pr: dict[str, Any], state: State, said: str) -> Outcome:
     save(ctx, pr, state)
-    if summary(state, str(pr["head"]["sha"])):
+    if summary(state, str(pr["head"]["sha"]), lgtms_needed(ctx, pr)):
         return Outcome(message=said)
     result = try_merge(ctx, int(pr["number"]))
     return Outcome(message=result if result == "Merged." else f"{said} {result}".strip())
+
+
+def _add_lgtm(state: State, actor: str, head: str) -> None:
+    others = [mark for mark in state.reviewed(head) if mark.by.lower() != actor.lower()]
+    state.lgtms = [*others, Mark(actor, head)]
 
 
 def lgtm(ctx: Context, thread: dict[str, Any], actor: str, args: str) -> Outcome:
@@ -347,18 +384,23 @@ def lgtm(ctx: Context, thread: dict[str, Any], actor: str, args: str) -> Outcome
         return pr
     state = load(ctx, int(pr["number"]))
     if _cancel(args):
-        if state.lgtm is None:
+        if not state.lgtms:
             return fail("There's no `/lgtm` to cancel.")
-        if state.lgtm.by.lower() != actor.lower() and not ctx.is_maintainer(actor):
-            return fail(f"Only {quiet(state.lgtm.by)} or a maintainer can cancel that `/lgtm`.")
-        state.lgtm = None
+        others = [mark for mark in state.lgtms if mark.by.lower() != actor.lower()]
+        if len(others) < len(state.lgtms):
+            state.lgtms = others  # their own
+        elif ctx.is_maintainer(actor):
+            state.lgtms = []
+        else:
+            people = ", ".join(quiet(mark.by) for mark in others)
+            return fail(f"Only {people} or a maintainer can cancel that `/lgtm`.")
         save(ctx, pr, state)
         return Outcome(message="`/lgtm` cancelled.")
     if not _may_review(ctx, actor):
         return fail("Only maintainers and the project's reviewers can give `/lgtm`.")
     if actor.lower() == str(pr["user"]["login"]).lower():
         return fail("Authors can't `/lgtm` their own pull request; someone else reviews it.")
-    state.lgtm = Mark(actor, str(pr["head"]["sha"]))
+    _add_lgtm(state, actor, str(pr["head"]["sha"]))
     return _after(ctx, pr, state, "")
 
 
@@ -408,7 +450,7 @@ def merge(ctx: Context, thread: dict[str, Any], actor: str, args: str) -> Outcom
     state = load(ctx, int(pr["number"]))
     state.approved = Mark(actor)
     if actor.lower() != str(pr["user"]["login"]).lower():
-        state.lgtm = Mark(actor, str(pr["head"]["sha"]))
+        _add_lgtm(state, actor, str(pr["head"]["sha"]))
     save(ctx, pr, state)
     result = try_merge(ctx, int(pr["number"]))
     return Outcome(ok=result == "Merged." or result.startswith("I'll merge"), message=result)
