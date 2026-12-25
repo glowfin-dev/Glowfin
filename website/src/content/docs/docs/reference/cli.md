@@ -339,7 +339,7 @@ glowfin config set [OPTIONS] {key} {value}
 
 | Argument or option | What it does | Default |
 |---|---|---|
-| `KEY` | section.key, for example generation.llm_model, or a short name: backend, base_url, budget, editor, endpoint, model. |  |
+| `KEY` | section.key, for example generation.llm_model, or a short name: allowed_endpoints, backend, base_url, budget, editor, endpoint, model. |  |
 | `VALUE` | The new value. |  |
 
 ### `glowfin config unset`
@@ -352,7 +352,7 @@ glowfin config unset [OPTIONS] {key}
 
 | Argument or option | What it does | Default |
 |---|---|---|
-| `KEY` | section.key, for example generation.llm_model, or a short name: backend, base_url, budget, editor, endpoint, model. |  |
+| `KEY` | section.key, for example generation.llm_model, or a short name: allowed_endpoints, backend, base_url, budget, editor, endpoint, model. |  |
 
 ### `glowfin config set-key`
 

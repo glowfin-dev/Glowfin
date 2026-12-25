@@ -138,6 +138,7 @@ _ALIASES = {
     "model": "generation.llm_model",
     "endpoint": "generation.base_url",
     "base_url": "generation.base_url",
+    "allowed_endpoints": "generation.allowed_endpoints",
     "budget": "generation.daily_token_budget",
     "editor": "ui.editor",
 }
@@ -198,7 +199,7 @@ def config_show(
     json_out: bool = typer.Option(False, "--json", help="Print the settings as JSON."),
 ) -> None:
     """Show the settings in effect, what sets the ones you can't change, and the API keys."""
-    from glowfin.config import credentials_path, get_config, user_config_path
+    from glowfin.config import credentials_path, get_config, refused_endpoint, user_config_path
     from glowfin.user_config import key_status, locked_settings
 
     config = get_config()
@@ -240,6 +241,9 @@ def config_show(
         ("Data", "data"),
     ):
         console.print(f"[dim]{label}:[/dim] {escape(display_path(files[key]))}")
+    refused = refused_endpoint(config)
+    if refused is not None:
+        err.print(f"[yellow]{escape(' '.join(refused))}[/yellow]", soft_wrap=True)
 
 
 @config_app.command("set")

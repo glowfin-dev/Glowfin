@@ -58,6 +58,8 @@ llm_backend = "groq"
 # Model identifier passed to the selected backend.
 llm_model = "openai/gpt-oss-120b"
 # base_url = "http://localhost:1234/v1"
+# An address set in a project's .glowfin.toml (other than one on your own computer) is used only
+# by people who allowed it: glowfin config set allowed_endpoints <url>
 # Model used, with a notice, when the daily quota for llm_model runs out ("" to turn off).
 # On Groq it defaults to openai/gpt-oss-20b, which has its own quota.
 # fallback_model = "openai/gpt-oss-20b"

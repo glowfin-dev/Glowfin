@@ -349,6 +349,8 @@ export interface Settings {
   locked: Record<string, string>;
   files: { config: string; credentials: string };
   llm_ready: boolean;
+  /** Why the model's address is refused: the project's files set it, not the user. */
+  llm_refused: string | null;
 }
 
 export interface SettingsChanges {

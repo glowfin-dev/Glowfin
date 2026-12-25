@@ -211,7 +211,9 @@ be read (not found, private, or rate-limited: paste the text instead).
 The LLM setup and the editor, which settings are fixed by an environment variable or the
 project's `.glowfin.toml` (`locked`), and for each backend whether its API key is set and from
 where (`environment`, `saved` or `config`). Keys themselves are never returned. `llm_ready` says
-whether the configured backend can answer.
+whether the configured backend can answer. `llm_refused` is the reason when the project's own
+files set an address you haven't
+[allowed](/docs/reference/configuration/#addresses-set-by-a-project), otherwise `null`.
 
 ### `PUT /api/settings`
 

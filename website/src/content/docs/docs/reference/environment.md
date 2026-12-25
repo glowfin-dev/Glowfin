@@ -7,6 +7,8 @@ sidebar:
 
 Environment variables (and a `.env` file in the current folder) take precedence over every
 configuration file. See [Configuration](/docs/reference/configuration/) for the full order.
+A server address in a `.env` file has to be
+[allowed](/docs/reference/configuration/#addresses-set-by-a-project) first.
 
 | Variable | Default | Purpose |
 |---|---|---|

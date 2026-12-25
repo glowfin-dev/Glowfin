@@ -72,6 +72,10 @@ llm_backend = "anthropic"
 llm_model = "claude-sonnet-5-5"
 ```
 
+A project can set the server's address (`base_url`) too. Each person has to [allow that
+address](/docs/reference/configuration/#addresses-set-by-a-project) once before Glowfin sends
+anything to it.
+
 Every setting is listed under [`[generation]`](/docs/reference/configuration/#generation) and
 in [Environment variables](/docs/reference/environment/).
 
