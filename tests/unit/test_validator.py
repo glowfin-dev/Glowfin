@@ -245,3 +245,32 @@ def test_quote_does_not_hide_uncited_following_claim(repo: Path, quoted: str) ->
     result = CitationValidator(repo).validate(quoted + "次の文は根拠なし。")
     assert not result.ok
     assert result.uncited_sentences == ["次の文は根拠なし。"]
+
+
+@pytest.mark.parametrize("word", ["and", "or", "See also", "also"])
+def test_cited_connectors_are_not_claims(word: str) -> None:
+    first, tail = split_answer(f"The function returns the text. [C1:1], [C1:2] {word} [C1:3].")
+    assert first.is_claim
+    assert not tail.is_claim
+
+
+@pytest.mark.parametrize("quoted", ["„load”", "»load«", "„load“", "«load»"])
+def test_quote_styles_do_not_hide_uncited_claims(quoted: str) -> None:
+    first, second = split_answer(
+        f"Funkcja {quoted} zwraca wynik [C1:2]. Potem serwer usuwa wszystkie pliki."
+    )
+    assert first.citations
+    assert second.is_claim and not second.citations
+
+
+@pytest.mark.parametrize(
+    "text", ["**默认端口是八千。**", "「完了。」", "結果（完了。）", "یہ درست ہے۔", "完了｡"]
+)
+def test_closing_marks_stay_with_cited_sentence(text: str) -> None:
+    first, second = split_answer(f"{text} [C1:2]次の文は根拠なし。")
+    assert first.is_claim and first.citations
+    assert second.is_claim and not second.citations
+
+
+def test_fullwidth_parentheses_protect_internal_punctuation() -> None:
+    assert len(split_answer("結果（例。補足）を返す [C1:2]。")) == 1

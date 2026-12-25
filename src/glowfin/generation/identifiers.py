@@ -7,7 +7,7 @@ import re
 from glowfin.generation.validator import CITATION_RE
 
 _IDENTIFIER_RE = re.compile(
-    r"`([^`]+)`|\b([A-Za-z_]*[a-z][A-Z][A-Za-z0-9_]*|[A-Za-z0-9]*_[A-Za-z0-9_]+)\b"
+    r"`([^`]+)`|\b([A-Za-z_]*[a-z][A-Z][A-Za-z0-9_]*|[A-Za-z0-9]*_[A-Za-z0-9_]+)\b", re.ASCII
 )
 _NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{2,}")
 

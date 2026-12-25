@@ -102,7 +102,7 @@ def resolve_sentence(sentence: str, excerpts: Sequence[ContextExcerpt]) -> Resol
 
     text = _REF_GROUP_RE.sub(rewrite, sentence)
     result.text = re.sub(
-        r"\s+([.,;:!?。！？।॥؟،؛、，；])", r"\1", re.sub(r"[ \t]{2,}", " ", text)
+        r"\s+([.,;:!?。！？।॥؟۔｡،؛、，；])", r"\1", re.sub(r"[ \t]{2,}", " ", text)
     ).strip()
     return result
 

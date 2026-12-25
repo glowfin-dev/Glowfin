@@ -126,7 +126,10 @@ class SentenceStream:
         # The last sentence may still be growing. An unfinished citation can also
         # attach to the preceding sentence, but earlier sentences are ready.
         ready = len(sentences) - 1
-        if sentences and sentences[-1].raw.startswith("[") and "]" not in sentences[-1].raw:
+        if sentences and (
+            sentences[-1].raw in {"*", "**"}
+            or (sentences[-1].raw.startswith("[") and "]" not in sentences[-1].raw)
+        ):
             ready -= 1
         return self._decide([s.raw for s in sentences[self._done : max(ready, 0)]])
 
@@ -230,10 +233,10 @@ class SentenceStream:
             # No citations, nor bracketed file names standing in for them ("[UserGuide.md]").
             note = _BRACKETED.sub("", CITATION_RE.sub("", resolution.text)).replace("**", "")
             note = re.sub(
-                r"\s+([.,;:!?。！？।॥؟،؛、，；])", r"\1", re.sub(r"\s{2,}", " ", note)
+                r"\s+([.,;:!?。！？।॥؟۔｡،؛、，；])", r"\1", re.sub(r"\s{2,}", " ", note)
             ).strip()
             # One spelling, so every client recognises the note.
-            return GAP_PREFIX + note[note.index(":") + 1 :]
+            return GAP_PREFIX + re.split("[:：]", note, maxsplit=1)[1]
         if not any(p.is_claim for p in pieces):
             return None  # a fragment or lead-in ("Here is how:"); nothing to show or check
         stats.sentences += 1

@@ -30,17 +30,17 @@ CITATION_RE = re.compile(r"\[([^\[\]\s:]+):(\d+)(?:-(\d+))?\]")
 _WORD_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _FENCE_RE = re.compile(r"```.*?(?:```|$)", re.S)
 _LIST_MARKER_RE = re.compile(r"^(?:[-*+]|\d+[.)])\s+")
-_LEADING_CITES_RE = re.compile(r"^(?:\s*\[[^\[\]\s:]+:\d+(?:-\d+)?\][\s,;.、，；،؛。！？।॥؟]*)+")
+_LEADING_CITES_RE = re.compile(r"^(?:\s*\[[^\[\]\s:]+:\d+(?:-\d+)?\][\s,;.、，；،؛。！？।॥؟۔｡]*)+")
 # Keep punctuation runs together so a following citation attaches to the whole sentence.
-SENTENCE_ENDS = ".!?。！？।॥؟"
-_BOUNDARY_RE = re.compile(r"[.!?](?=\s)|[。！？।॥؟][!?。！？।॥؟]*")
+SENTENCE_ENDS = ".!?。！？।॥؟۔｡"
+_BOUNDARY_RE = re.compile(r"[.!?](?=\s)|[。！？।॥؟۔｡][!?。！？।॥؟۔｡]*")
 _ABBREVIATIONS = ("e.g.", "i.e.", "etc.", "vs.", "cf.", "approx.")
 # Only uncited text needs a minimum length to distinguish claims from fragments.
 _MIN_CLAIM_WORDS = 3
 # How an answer says which part of the question the code it read doesn't show. Such a sentence
 # claims nothing about the code, so it needs no citation and isn't scored.
 GAP_PREFIX = "Not shown:"
-_GAP_RE = re.compile(r"^\W*not shown\s*:", re.IGNORECASE)
+_GAP_RE = re.compile(r"^\W*not shown\s*[:：]", re.IGNORECASE)
 
 
 def is_gap(text: str) -> bool:
@@ -67,7 +67,11 @@ class AnswerSentence:
         if self.is_gap or self.text.rstrip().endswith((":", "：")):
             return False
         if self.citations:
-            return any(ch.isalnum() for ch in self.text)
+            words = re.findall(r"\w+", self.text.casefold())
+            return any(
+                word not in {"and", "or", "see", "also"} and any(c.isalnum() for c in word)
+                for word in words
+            )
         return _has_claim_words(self.text)
 
 
@@ -95,7 +99,7 @@ def _has_claim_words(text: str) -> bool:
     return False
 
 
-_QUOTES = {'"': '"', "“": "”", "„": "“", "「": "」", "『": "』", "«": "»"}
+_QUOTES = {'"': '"', "“": "”", "„": "“”", "»": "«", "（": "）", "「": "」", "『": "』", "«": "»"}
 
 
 def _inside_quote(prefix: str) -> bool:
@@ -106,11 +110,15 @@ def _inside_quote(prefix: str) -> bool:
         if char == "`":
             in_code = not in_code
         elif not in_code:
-            if closing and char == closing[-1]:
+            if closing and char in closing[-1]:
                 closing.pop()
             elif char in _QUOTES:
                 closing.append(_QUOTES[char])
     return in_code or bool(closing)
+
+
+# A closing delimiter before a citation belongs to the sentence it closes.
+_CITED_CLOSERS = re.compile(r'(?:\*\*|[）」』”»«“"])+(?=\s*\[)')
 
 
 def _split_line(line: str) -> list[str]:
@@ -118,6 +126,9 @@ def _split_line(line: str) -> list[str]:
     start = 0
     for match in _BOUNDARY_RE.finditer(line):
         end = match.end()
+        closer = _CITED_CLOSERS.match(line, end)
+        if closer:
+            end = closer.end()
         candidate = line[start:end]
         if candidate.lower().endswith(_ABBREVIATIONS) or _inside_quote(candidate):
             continue
@@ -162,7 +173,7 @@ def normalize_citations(text: str) -> str:
 def strip_citations(text: str) -> str:
     """Remove citation spans and markdown emphasis, leaving the plain sentence."""
     text = CITATION_RE.sub("", text).replace("`", "").replace("**", "")
-    text = re.sub(r"\s+([.,;:!?。！？।॥؟،؛、，；])", r"\1", text)
+    text = re.sub(r"\s+([.,;:!?。！？।॥؟۔｡،؛、，；])", r"\1", text)
     return re.sub(r"\s{2,}", " ", text).strip()
 
 

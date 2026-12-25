@@ -205,3 +205,29 @@ def test_partial_citation_holds_only_the_sentence_it_can_support(tmp_path: Path)
     assert stream.feed("第一句。[C1:10]第二句。【C1:") == ["第一句。 [cfg.py:10]"]
     assert stream.feed("11】") == []
     assert stream.finish() == ["第二句。 [cfg.py:11]"]
+
+
+def test_stream_detects_identifier_next_to_chinese(tmp_path: Path) -> None:
+    (tmp_path / "cfg.py").write_text("\n" * 13)
+    excerpts = _excerpts()
+    stream = SentenceStream(excerpts, CitationValidator(tmp_path), [e.span for e in excerpts])
+    stream.feed("使用made_up_name返回结果 [C1:10]。")
+    assert not stream.finish()
+    assert "made_up_name" in stream.dropped[0].reason
+
+
+def test_fullwidth_gap_prefix(tmp_path: Path) -> None:
+    stream = SentenceStream(_excerpts(), CitationValidator(tmp_path), [])
+    stream.feed("Not shown：缓存位置。")
+    stream.finish()
+    assert stream.gaps == ["Not shown:缓存位置。"]
+
+
+def test_stream_keeps_citation_after_bold_closer(tmp_path: Path) -> None:
+    (tmp_path / "cfg.py").write_text("\n" * 13)
+    excerpts = _excerpts()
+    stream = SentenceStream(excerpts, CitationValidator(tmp_path), [e.span for e in excerpts])
+    released = []
+    for char in "**默认端口是八千。** [C1:10]":
+        released.extend(stream.feed(char))
+    assert released + stream.finish() == ["**默认端口是八千。** [cfg.py:10]"]
