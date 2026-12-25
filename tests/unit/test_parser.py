@@ -431,6 +431,51 @@ class Foo {
     } <= defs
 
 
+def test_dart_const_and_redirecting_constructors(parser: TreeSitterParser) -> None:
+    source = """class Foo {
+  const Foo({super.key});
+  const Foo.named();
+  factory Foo.make() = _Foo.other;
+}
+class Bar {
+  factory Bar() = _Bar;
+}
+"""
+    parsed = parser.parse_file("foo.dart", source, "dart")
+    assert [(d.name, d.kind) for cls in parsed.definitions for d in cls.children] == [
+        ("Foo", "constructor"),
+        ("named", "constructor"),
+        ("make", "constructor"),
+        ("Bar", "constructor"),
+    ]
+
+
+def test_dart_extension_type_parent(parser: TreeSitterParser) -> None:
+    source = "extension type UserId(int value) { int getValue() => value; }"
+    parsed = parser.parse_file("id.dart", source, "dart")
+    assert set(_defs(parsed)) == {"UserId", "UserId.getValue"}
+    assert parsed.definitions[0].children[0].parent == "UserId"
+
+
+def test_dart_line_comments_between_metadata(parser: TreeSitterParser) -> None:
+    source = """class Foo {
+  /// Builds a widget.
+  // ignore: unnecessary_overrides
+  @override
+  // ignore: other
+  void build() {}
+  @override
+  // ignore: other
+  void unrelated() {}
+}
+"""
+    parsed = parser.parse_file("foo.dart", source, "dart")
+    build, unrelated = parsed.definitions[0].children
+    assert build.start_line == 2
+    assert build.docstring == "Builds a widget."
+    assert unrelated.start_line == 7
+
+
 def test_dart_chained_call_receiver(parser: TreeSitterParser) -> None:
     source = """\
 void bar() {

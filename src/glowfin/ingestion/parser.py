@@ -183,9 +183,12 @@ _DEFINITION_TYPES: dict[str, dict[str, str]] = {
         "mixin_declaration": "class",
         "enum_declaration": "enum",
         "extension_declaration": "class",
+        "extension_type_declaration": "class",
         "method_signature": "method",
         "function_signature": "function",
         "constructor_signature": "constructor",
+        "constant_constructor_signature": "constructor",
+        "redirecting_factory_constructor_signature": "constructor",
     },
 }
 
@@ -425,15 +428,21 @@ class _Extractor:
                 if self.grammar == "dart":
                     j = i - 1
                     doc_lines: list[str] = []
-                    while j >= 0 and children[j].type in {"documentation_comment", "annotation"}:
-                        if children[j].type == "documentation_comment":
-                            doc_lines.append(self._text(children[j]).lstrip("/").strip())
+                    while j >= 0:
+                        sibling = children[j]
+                        if sibling.type == "comment" and self._text(sibling).startswith("//"):
+                            j -= 1
+                            continue
+                        if sibling.type not in {"documentation_comment", "annotation"}:
+                            break
+                        if sibling.type == "documentation_comment":
+                            doc_lines.append(self._text(sibling).lstrip("/").strip())
                         definition.start_line = min(
-                            definition.start_line, children[j].start_point[0] + 1
+                            definition.start_line, sibling.start_point[0] + 1
                         )
                         j -= 1
-                    if doc_lines and not definition.docstring:
-                        definition.docstring = " ".join(reversed(doc_lines))
+                    if doc_lines:
+                        definition.docstring = " ".join(reversed(doc_lines))[:_DOC_CHARS]
                 if (
                     self.grammar == "dart"
                     and child.type in {"function_signature", "method_signature"}
@@ -613,7 +622,9 @@ class _Extractor:
                     return self._name(child)
         if self.grammar == "dart" and node.type in {
             "constructor_signature",
+            "constant_constructor_signature",
             "factory_constructor_signature",
+            "redirecting_factory_constructor_signature",
         }:
             idents = [self._text(c) for c in node.named_children if c.type == "identifier"]
             return idents[-1] if idents else None
