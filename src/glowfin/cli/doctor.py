@@ -127,11 +127,15 @@ def _model_list_request(config: Config) -> tuple[str, dict[str, str]]:
 
 def _check_llm(config: Config, online: bool) -> Check:
     from glowfin.api.settings import llm_ready
+    from glowfin.config import refused_endpoint
     from glowfin.user_config import KEY_VARS
 
     gen = config.generation
     backend, model = gen.llm_backend, gen.llm_model
     label = f"Language model ({backend} · {model})"
+    refused = refused_endpoint(config)
+    if refused is not None:
+        return Check(label, "fail", *refused)
     if not llm_ready(config):
         if backend == "openai-compatible":
             return Check(label, "fail", "No endpoint is set.", "glowfin config set endpoint <url>")

@@ -101,6 +101,8 @@ runs:
         if [ -n "$VERSION" ]; then spec="glowfin==$VERSION"; else spec="$ACTION_PATH/.."; fi
         uv tool install --quiet "$spec"
         uv tool dir --bin >> "$GITHUB_PATH"
+        # Always run it with -P: without it, Python imports the checked-out repository's own files
+        # (a json.py in its root, for example) instead of its standard library.
         echo "GLOWFIN_PYTHON=$(uv tool dir)/glowfin/bin/python" >> "$GITHUB_ENV"
 
     - name: Decide what the command needs
@@ -118,7 +120,7 @@ runs:
         args=(--where "$WHERE" --ask "$ASK" --check "$CHECK")
         if [ "$AUTO" = "true" ]; then args+=(--auto-locate); fi
         if [ "$ON_ASSIGN" = "true" ]; then args+=(--locate-on-assign); fi
-        echo "index=$("$GLOWFIN_PYTHON" -m glowfin.bot --needs-index "${args[@]}")" >> "$GITHUB_OUTPUT"
+        echo "index=$("$GLOWFIN_PYTHON" -P -m glowfin.bot --needs-index "${args[@]}")" >> "$GITHUB_OUTPUT"
 
     - name: Restore the index and models
       if: steps.needs.outputs.index == 'true'
@@ -162,10 +164,10 @@ runs:
         # The key goes in the variable the chosen backend reads (GROQ_API_KEY for groq, ...).
         if [ -n "${GLOWFIN_LLM_API_KEY:-}" ]; then
           code='from glowfin.config import get_config; from glowfin.user_config import KEY_VARS'
-          var=$("$GLOWFIN_PYTHON" -c "$code; print(KEY_VARS.get(get_config().generation.llm_backend, ''))")
+          var=$("$GLOWFIN_PYTHON" -P -c "$code; print(KEY_VARS.get(get_config().generation.llm_backend, ''))")
           if [ -n "$var" ]; then export "$var=$GLOWFIN_LLM_API_KEY"; fi
         fi
         args=(--path "$INPUT_PATH" --where "$WHERE" --ask "$ASK" --check "$CHECK")
         if [ "$AUTO" = "true" ]; then args+=(--auto-locate); fi
         if [ "$ON_ASSIGN" = "true" ]; then args+=(--locate-on-assign); fi
-        "$GLOWFIN_PYTHON" -m glowfin.bot "${args[@]}"
+        "$GLOWFIN_PYTHON" -P -m glowfin.bot "${args[@]}"

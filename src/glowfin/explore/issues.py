@@ -37,6 +37,7 @@ from glowfin.retrieval.router import identifiers_in, is_test_path, plan_query
 from glowfin.storage.chunks import ChunkStore
 from glowfin.storage.symbols import BUILTIN_MEMBERS, DefRow, SymbolTable, first_overloads
 from glowfin.utils.logger import get_logger
+from glowfin.utils.markdown import code, inert
 
 if TYPE_CHECKING:
     from glowfin.api.engine import AppState
@@ -71,6 +72,9 @@ _ISSUE_URL_RE = re.compile(
     r"^https?://(?P<host>[^/\s]+)/(?P<owner>[\w.-]+)/(?P<repo>[\w.-]+)/(?:issues|pull)/"
     r"(?P<number>\d+)(?:[/#?]\S*)?$"
 )
+_GITHUB = "github.com"
+# Tokens as the GitHub CLI reads them: two for github.com, two for an Enterprise server.
+_TOKEN_VARS = ("GITHUB_TOKEN", "GH_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")
 _FENCE_RE = re.compile(r"^(```|~~~)[^\n]*\n(.*?)(?:^\1[ \t]*$|\Z)", re.M | re.S)
 _HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.S)
 _CALL_RE = re.compile(r"(?<![\w.$])([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*\(")
@@ -161,7 +165,9 @@ def fetch_issue(url: str, *, comments: int = 10, timeout: float = 20) -> Issue:
     """The GitHub issue or pull request at ``url``, with up to ``comments`` comments.
 
     Uses the GitHub CLI when it is installed (it has your sign-in, for private repositories and
-    GitHub Enterprise), else the API with ``GITHUB_TOKEN`` or ``GH_TOKEN`` when set.
+    GitHub Enterprise), else the API with ``GITHUB_TOKEN`` or ``GH_TOKEN`` when set. Tokens from
+    the environment only ever go to github.com and to the server ``GH_HOST`` names: a link can
+    come from anywhere.
     """
     match = _ISSUE_URL_RE.match(url.strip())
     if match is None:
@@ -187,14 +193,26 @@ def fetch_issue(url: str, *, comments: int = 10, timeout: float = 20) -> Issue:
     )
 
 
+def _enterprise_host() -> str:
+    """The GitHub Enterprise server the user named, as the GitHub CLI reads it."""
+    return os.environ.get("GH_HOST", "").strip().lower()
+
+
 def _github(host: str, path: str, timeout: float) -> Any:
+    host = host.lower()
+    trusted = host in (_GITHUB, _enterprise_host())
     if shutil.which("gh"):
-        args = (
-            ["gh", "api", path] if host == "github.com" else ["gh", "api", "--hostname", host, path]
-        )
+        # gh sends a token from the environment to whatever server it is told to use. For one the
+        # user didn't name, leave it only the sign-ins it has stored, each for its own server.
+        env = {k: v for k, v in os.environ.items() if trusted or k not in _TOKEN_VARS}
         try:
             done = subprocess.run(
-                args, capture_output=True, encoding="utf-8", errors="replace", timeout=timeout
+                ["gh", "api", "--hostname", host, path],
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout,
+                env=env,
             )
         except (OSError, subprocess.SubprocessError) as exc:
             raise IssueFetchError(f"Couldn't run the GitHub CLI: {exc}") from None
@@ -207,9 +225,15 @@ def _github(host: str, path: str, timeout: float) -> Any:
         )
     import httpx
 
-    api = "https://api.github.com" if host == "github.com" else f"https://{host}/api/v3"
+    if not trusted:
+        raise IssueFetchError(
+            f"Glowfin doesn't know {host}. If it is your GitHub Enterprise server, sign in with "
+            f"`gh auth login --hostname {host}` or set GH_HOST; or paste the issue's text instead."
+        )
+    api = "https://api.github.com" if host == _GITHUB else f"https://{host}/api/v3"
     headers = {"Accept": "application/vnd.github+json", "User-Agent": "glowfin"}
-    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    names = _TOKEN_VARS[:2] if host == _GITHUB else _TOKEN_VARS[2:]
+    token = next((os.environ[name] for name in names if os.environ.get(name)), None)
     if token:
         headers["Authorization"] = f"Bearer {token}"
     try:
@@ -221,7 +245,7 @@ def _github(host: str, path: str, timeout: float) -> Any:
     if response.status_code == 200:
         return response.json()
     if response.status_code in (401, 404):
-        hint = "" if token else " If the repository is private, set GITHUB_TOKEN."
+        hint = "" if token else f" If the repository is private, set {names[0]}."
         raise IssueFetchError(f"GitHub has no issue at that link that Glowfin can see.{hint}")
     if response.status_code in (403, 429):
         raise IssueFetchError(
@@ -902,22 +926,26 @@ def issue_markdown(payload: dict[str, Any]) -> str:
         out.append(f"Nothing in {payload['repo']} matches this issue.")
         return "\n".join(out) + "\n"
     start = payload["start"]
-    out += [f"Start with `{start['symbol']}` in `{start['file']}:{start['start']}`.", ""]
+    first = f"{start['file']}:{start['start']}"
+    out += [f"Start with {code(start['symbol'])} in {code(first)}.", ""]
     out += ["## Reading path", ""]
     for i, p in enumerate(payload["places"], 1):
         where = f"{p['file']}:{p['start']}-{p['end']}"
-        where = f"[{where}]({p['permalink']})" if p["permalink"] else f"`{where}`"
-        out.append(f"{i}. **`{p['symbol']}`** ({p['kind']}), {where}: {'; '.join(p['why'])}.")
+        where = f"[{where}]({p['permalink']})" if p["permalink"] else code(where)
+        out.append(
+            f"{i}. **{code(p['symbol'])}** ({p['kind']}), {where}: {inert('; '.join(p['why']))}."
+        )
     if payload["tests"] or payload["test_files"]:
         out += ["", "## Tests", ""]
         for t in payload["tests"]:
             where = f"{t['file']}:{t['line']}"
-            where = f"[{where}]({t['permalink']})" if t["permalink"] else f"`{where}`"
-            covers = ", ".join(f"`{c}`" for c in t["covers"])
-            out.append(f"- `{t['name']}`, {where}: calls {covers}")
+            where = f"[{where}]({t['permalink']})" if t["permalink"] else code(where)
+            covers = ", ".join(code(c) for c in t["covers"])
+            out.append(f"- {code(t['name'])}, {where}: calls {covers}")
         for f in payload["test_files"]:
-            out.append(f"- `{f}`: tests the same file")
+            out.append(f"- {code(f)}: tests the same file")
     if payload["missing"]:
         out += ["", "Named in the issue but not in this checkout: "]
-        out[-1] += ", ".join(f"`{m}`" for m in payload["missing"]) + "."
+        # Written by whoever opened the issue: a "file name" there can hold anything.
+        out[-1] += ", ".join(code(m) for m in payload["missing"]) + "."
     return "\n".join(out) + "\n"

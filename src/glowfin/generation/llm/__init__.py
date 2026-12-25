@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from glowfin.config import Config, get_config
+from glowfin.config import Config, get_config, refused_endpoint
 from glowfin.generation.llm.base import BaseLLMClient, Message
 
 if TYPE_CHECKING:
@@ -39,6 +39,7 @@ def __getattr__(name: str) -> Any:
 __all__ = [
     "AnthropicClient",
     "BaseLLMClient",
+    "EndpointNotAllowedError",
     "GroqClient",
     "Message",
     "OllamaClient",
@@ -58,12 +59,20 @@ def _require(secret: SecretStr | None, env_var: str) -> str:
 _GROQ_FALLBACK = "openai/gpt-oss-20b"
 
 
+class EndpointNotAllowedError(ValueError):
+    """A project's file sets an address the user hasn't allowed. The message is user-facing."""
+
+
 def create_llm_client(config: Config | None = None) -> BaseLLMClient:
     """Build the LLM client for the configured ``generation.llm_backend``.
 
-    Raises :class:`ValueError` if the chosen backend needs an API key that is not configured.
+    Raises :class:`ValueError` if the chosen backend needs an API key that is not configured, and
+    :class:`EndpointNotAllowedError` if a project's file chose an address the user hasn't allowed.
     """
     config = config or get_config()
+    refused = refused_endpoint(config)
+    if refused is not None:
+        raise EndpointNotAllowedError(" ".join(refused))
     gen = config.generation
     backend = gen.llm_backend
     client: BaseLLMClient

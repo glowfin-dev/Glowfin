@@ -277,6 +277,22 @@ def _unignored_files(root: Path, top: Path) -> str:
         return str(Git()(C=str(root)).ls_files("--others", "--exclude-standard", "-z", env=env))
 
 
+def is_hidden(root: Path, rel: str) -> bool:
+    """Whether the repository keeps the file ``rel`` out: git ignores it, or ``.glowfinignore``
+    names it. That is where local secrets usually are.
+
+    Vendored and generated files, which the walker skips by default, aren't hidden: they are part
+    of the repository, just not worth indexing.
+    """
+    listed = git_files(root)
+    if listed is not None and rel not in (files := set(listed)):
+        # Git lists a submodule or a nested checkout as one entry; it has ignore files of its own.
+        nested = next((p for p in _parents(rel) if p in files or f"{p}/" in files), None)
+        if nested is None or is_hidden(root / nested, rel[len(nested) + 1 :]):
+            return True
+    return IgnoreFilter.for_repo(root, use_defaults=False).is_ignored(rel)
+
+
 def iter_repo_files(root: Path, ignore: IgnoreFilter) -> Iterator[Path]:
     """Yield the repository's candidate files, skipping ignored paths and symlinks.
 

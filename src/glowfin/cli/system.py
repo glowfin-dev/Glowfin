@@ -29,12 +29,18 @@ def serve(
     import uvicorn
 
     from glowfin.api.security import is_loopback
-    from glowfin.config import get_config
+    from glowfin.config import get_config, ignored_access, refused_token
     from glowfin.server import create_app
     from glowfin.utils.logger import configure_logging
 
     config = get_config()
     configure_logging(config.log_level, force=True)
+    refused = refused_token(config)
+    if refused is not None:
+        err.print(f"[red]{escape(refused)}[/red]", soft_wrap=True)
+        raise typer.Exit(2)
+    for notice in ignored_access(config):
+        err.print(f"[yellow]{escape(notice)}[/yellow]", soft_wrap=True)
     if not is_loopback(host) and config.api_token is None:
         err.print(
             f"[yellow]Glowfin is listening on {escape(host)} without an API token, so anyone who "
@@ -138,6 +144,7 @@ _ALIASES = {
     "model": "generation.llm_model",
     "endpoint": "generation.base_url",
     "base_url": "generation.base_url",
+    "allowed_endpoints": "generation.allowed_endpoints",
     "budget": "generation.daily_token_budget",
     "editor": "ui.editor",
 }
@@ -198,7 +205,7 @@ def config_show(
     json_out: bool = typer.Option(False, "--json", help="Print the settings as JSON."),
 ) -> None:
     """Show the settings in effect, what sets the ones you can't change, and the API keys."""
-    from glowfin.config import credentials_path, get_config, user_config_path
+    from glowfin.config import credentials_path, get_config, refused_endpoint, user_config_path
     from glowfin.user_config import key_status, locked_settings
 
     config = get_config()
@@ -240,6 +247,9 @@ def config_show(
         ("Data", "data"),
     ):
         console.print(f"[dim]{label}:[/dim] {escape(display_path(files[key]))}")
+    refused = refused_endpoint(config)
+    if refused is not None:
+        err.print(f"[yellow]{escape(' '.join(refused))}[/yellow]", soft_wrap=True)
 
 
 @config_app.command("set")

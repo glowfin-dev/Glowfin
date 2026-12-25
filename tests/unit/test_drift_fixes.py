@@ -160,3 +160,30 @@ def test_only_certain_findings_are_applied(project: Path) -> None:
 )
 def test_values_are_replaced_only_by_the_same_form(documented: str, code: str, same: bool) -> None:
     assert (_form(documented) == _form(code) and _form(code) is not None) is same
+
+
+@pytest.mark.parametrize("target", ["../notes.md", ".env"])
+def test_a_doc_that_links_to_a_private_file_is_not_read_or_changed(
+    project: Path, target: str
+) -> None:
+    private = (project / target).resolve()
+    private.write_text("My key is hunter2: call `old_helper()` first.\n")
+    (project / ".gitignore").write_text(".env\n")
+    try:
+        (project / "docs.md").symlink_to(target)
+    except OSError:  # Windows, without the right to make links
+        pytest.skip("symbolic links aren't allowed here")
+    _git(project, "add", ".gitignore", "docs.md")
+    findings = _run(project)
+    assert {f.doc_file for f in findings} == {"README.md"}
+    planted = DriftFinding(
+        claim="Call `old_helper()` first.",
+        status="stale",
+        score=1.0,
+        doc_file="docs.md",
+        doc_line=1,
+    )
+    planted.fix = [{"line": 1, "before": private.read_text().rstrip(), "after": "changed"}]
+    if target.startswith(".."):
+        assert apply_fixes(project, [planted]) == {}
+        assert "hunter2" in private.read_text()

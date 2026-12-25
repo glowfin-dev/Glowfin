@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from glowfin.ingestion.chunker import SemanticChunker
+from glowfin.ingestion.documents import parse_document
 from glowfin.ingestion.parser import TreeSitterParser
 from glowfin.retrieval.repomap import build_repo_map, pagerank
 from glowfin.storage.pipeline import file_symbols
@@ -635,7 +636,7 @@ def test_ocaml_method_calls_only_reach_methods_of_a_known_class(tmp_path: Path) 
 
 def test_dart_import_resolution() -> None:
     defs = [
-        DefRow("pubspec.yaml", "name", "", "key", 1, 1, None),
+        DefRow("pubspec.yaml", "name", "", "key", 1, 1, None, "name: my_app"),
         DefRow("lib/src/foo.dart", "Foo", "", "class", 1, 5, "c1"),
         DefRow("lib/src/bar.dart", "barFn", "", "function", 1, 3, "c2"),
         DefRow("lib/src/main.dart", "main", "", "function", 1, 10, "c3"),
@@ -660,9 +661,36 @@ def test_dart_import_resolution() -> None:
     assert "bar" not in table.imports["lib/src/main.dart"]
 
 
+def test_dart_call_prefers_class_over_unnamed_constructor() -> None:
+    cls = DefRow("foo.dart", "Foo", "", "class", 1, 5, None)
+    ctor = DefRow("foo.dart", "Foo", "Foo", "constructor", 2, 2, None)
+    table = SymbolTable([cls, ctor], [], [("main.dart", "foo.dart", "foo.dart", "")])
+    assert table.resolve(RefRow("main.dart", None, "Foo", "", 3)) == cls
+
+
+def test_dart_builtin_members_are_language_specific() -> None:
+    for name in (
+        "cancel",
+        "listen",
+        "dispose",
+        "addListener",
+        "removeListener",
+        "firstWhere",
+        "complete",
+        "whereType",
+    ):
+        dart = DefRow("other.dart", name, "Other", "method", 1, 2, None)
+        python = DefRow("other.py", name, "Other", "method", 1, 2, None)
+        table = SymbolTable([dart, python], [], [])
+        assert table.resolve(RefRow("main.dart", None, name, "_sub", 3)) is None
+        assert table.resolve(RefRow("main.py", None, name, "_sub", 3)) == python
+
+
 def test_dart_package_import_matches_package_name() -> None:
     table = SymbolTable(
         defs=[
+            DefRow("packages/alpha/pubspec.yaml", "name", "", "key", 1, 1, None, "name: alpha"),
+            DefRow("packages/beta/pubspec.yaml", "name", "", "key", 1, 1, None, "name: beta"),
             DefRow("packages/alpha/lib/src/utils.dart", "helper", "", "function", 1, 3, "c1"),
             DefRow("packages/beta/lib/src/utils.dart", "helper", "", "function", 1, 3, "c2"),
             DefRow("packages/alpha/lib/main.dart", "main", "", "function", 1, 4, "c3"),
@@ -686,3 +714,81 @@ def test_dart_package_import_matches_package_name() -> None:
         "packages/beta/lib/src/utils.dart"
     ]
     assert table.module_files("package:gamma/src/utils.dart", "packages/alpha/lib/main.dart") == []
+
+
+def test_dart_barrel_and_pubspec_resolution(tmp_path: Path) -> None:
+    parser = TreeSitterParser()
+    store = SymbolStore("dart", tmp_path)
+    files = {
+        "pubspec.yaml": "name: app\n",
+        "packages/folder/pubspec.yaml": "name: 'widgets' # public name\n",
+        "lib/main.dart": """import 'package:app/api.dart';
+import 'package:http/http.dart' as http;
+void main() { render(); http.fetch(); }
+""",
+        "lib/api.dart": "export 'package:widgets/widgets.dart';",
+        "packages/folder/lib/widgets.dart": """export 'src/widget.dart';
+export 'package:app/api.dart';
+import 'internal.dart';
+""",
+        "packages/folder/lib/src/widget.dart": "void render() {}",
+        "packages/folder/lib/internal.dart": "void render() {}",
+        "lib/http.dart": "void fetch() {}",
+    }
+    store.replace_files(
+        [
+            file_symbols(
+                parse_document(path, content, "yaml")
+                if path.endswith(".yaml")
+                else parser.parse_file(path, content, "dart"),
+                [],
+            )
+            for path, content in files.items()
+        ]
+    )
+    table = store.load()
+    main = "lib/main.dart"
+    assert table.imported_files("package:app/api.dart", "", main) == {
+        "lib/api.dart",
+        "packages/folder/lib/widgets.dart",
+        "packages/folder/lib/src/widget.dart",
+    }
+    assert table.imported_files("package:folder/widgets.dart", "", main) is None
+    assert table.imported_files("package:http/http.dart", "", main) is None
+    assert (
+        _resolved(table, RefRow(main, None, "render", "", 3))
+        == "packages/folder/lib/src/widget.dart:render"
+    )
+    assert table.resolve(RefRow(main, None, "fetch", "http", 3)) is None
+
+
+def test_dart_invalid_manifest_does_not_claim_local_files() -> None:
+    for content in ("name: [broken", "environment:\n  name: http", "name: null"):
+        manifest = parse_document("pubspec.yaml", content, "yaml")
+        defs = file_symbols(manifest, []).defs
+        defs.append(DefRow("lib/http.dart", "fetch", "", "function", 1, 1, None))
+        table = SymbolTable(defs, [], [])
+        assert table.imported_files("package:http/http.dart", "", "lib/main.dart") is None
+
+
+def test_dart_parts_are_visible_to_library_and_importers(tmp_path: Path) -> None:
+    parser = TreeSitterParser()
+    store = SymbolStore("parts", tmp_path)
+    files = {
+        "lib/todo.dart": "part 'state.dart'; void update() { emit(State()); }",
+        "lib/state.dart": "part of 'todo.dart'; class State {}",
+        "lib/api.dart": "export 'todo.dart';",
+        "main.dart": "import 'lib/api.dart'; void main() { State(); }",
+        "other.dart": "class State {} void emit() {}",
+    }
+    store.replace_files(
+        [
+            file_symbols(parser.parse_file(path, source, "dart"), [])
+            for path, source in files.items()
+        ]
+    )
+    table = store.load()
+    for caller in ("lib/todo.dart", "main.dart"):
+        assert _resolved(table, RefRow(caller, None, "State", "", 1)) == "lib/state.dart:State"
+    assert table.resolve(RefRow("lib/todo.dart", None, "emit", "", 1)) is None
+    assert table.imported_files("lib/state.dart", "", "main.dart") == {"lib/state.dart"}
