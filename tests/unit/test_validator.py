@@ -217,7 +217,7 @@ def test_fragments_remain_nonclaims(text: str) -> None:
     assert not split_answer(text)[0].is_claim
 
 
-@pytest.mark.parametrize("end", ["。", "！", "？", "！？", "।", "؟"])
+@pytest.mark.parametrize("end", ["。", "！", "？", "！？", "。!？", "！?！", "।", "॥", "؟"])
 def test_sentence_boundaries_without_spaces(end: str) -> None:
     first, second = split_answer(f"第一句{end}[router.py:1]第二句 [router.py:2]。")
     assert first.text == f"第一句{end}"
@@ -228,3 +228,20 @@ def test_sentence_boundaries_without_spaces(end: str) -> None:
 
 def test_cjk_punctuation_in_quotes_and_code() -> None:
     assert len(split_answer("「本当？」と `a。b` を返す [router.py:1]。")) == 1
+
+
+@pytest.mark.parametrize("separator", ["،", "؛"])
+def test_arabic_separator_after_citation(separator: str) -> None:
+    first, second = split_answer(f"هل هذا صحيح؟[router.py:1]{separator} نعم [router.py:2].")
+    assert first.text == f"هل هذا صحيح؟{separator}"
+    assert second.text == "نعم."
+
+
+@pytest.mark.parametrize(
+    "quoted",
+    ["文字 `「` を返す [router.py:1]。", "Функция „handle“ возвращает значение [router.py:1]. "],
+)
+def test_quote_does_not_hide_uncited_following_claim(repo: Path, quoted: str) -> None:
+    result = CitationValidator(repo).validate(quoted + "次の文は根拠なし。")
+    assert not result.ok
+    assert result.uncited_sentences == ["次の文は根拠なし。"]

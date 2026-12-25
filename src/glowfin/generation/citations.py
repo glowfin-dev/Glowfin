@@ -101,7 +101,9 @@ def resolve_sentence(sentence: str, excerpts: Sequence[ContextExcerpt]) -> Resol
         return " ".join(dict.fromkeys(spans))
 
     text = _REF_GROUP_RE.sub(rewrite, sentence)
-    result.text = re.sub(r"\s+([.,;:!?。！？।॥؟])", r"\1", re.sub(r"[ \t]{2,}", " ", text)).strip()
+    result.text = re.sub(
+        r"\s+([.,;:!?。！？।॥؟،؛、，；])", r"\1", re.sub(r"[ \t]{2,}", " ", text)
+    ).strip()
     return result
 
 

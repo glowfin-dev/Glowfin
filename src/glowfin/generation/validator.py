@@ -30,10 +30,10 @@ CITATION_RE = re.compile(r"\[([^\[\]\s:]+):(\d+)(?:-(\d+))?\]")
 _WORD_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _FENCE_RE = re.compile(r"```.*?(?:```|$)", re.S)
 _LIST_MARKER_RE = re.compile(r"^(?:[-*+]|\d+[.)])\s+")
-_LEADING_CITES_RE = re.compile(r"^(?:\s*\[[^\[\]\s:]+:\d+(?:-\d+)?\][\s,;.、，；。！？।॥؟]*)+")
+_LEADING_CITES_RE = re.compile(r"^(?:\s*\[[^\[\]\s:]+:\d+(?:-\d+)?\][\s,;.、，；،؛。！？।॥؟]*)+")
 # Keep punctuation runs together so a following citation attaches to the whole sentence.
 SENTENCE_ENDS = ".!?。！？।॥؟"
-_BOUNDARY_RE = re.compile(r"[.!?](?=\s)|[。！？।॥؟]+[!?]*")
+_BOUNDARY_RE = re.compile(r"[.!?](?=\s)|[。！？।॥؟][!?。！？।॥؟]*")
 _ABBREVIATIONS = ("e.g.", "i.e.", "etc.", "vs.", "cf.", "approx.")
 # Only uncited text needs a minimum length to distinguish claims from fragments.
 _MIN_CLAIM_WORDS = 3
@@ -95,16 +95,22 @@ def _has_claim_words(text: str) -> bool:
     return False
 
 
+_QUOTES = {'"': '"', "“": "”", "„": "“", "「": "」", "『": "』", "«": "»"}
+
+
 def _inside_quote(prefix: str) -> bool:
-    """Whether ``prefix`` ends inside a quotation or inline code span."""
-    return (
-        prefix.count("\u201c") > prefix.count("\u201d")
-        or prefix.count("「") > prefix.count("」")
-        or prefix.count("『") > prefix.count("』")
-        or prefix.count("«") > prefix.count("»")
-        or prefix.count('"') % 2 == 1
-        or prefix.count("`") % 2 == 1
-    )
+    """Ignore quote marks inside code and recognise “ as either opener or closer."""
+    closing: list[str] = []
+    in_code = False
+    for char in prefix:
+        if char == "`":
+            in_code = not in_code
+        elif not in_code:
+            if closing and char == closing[-1]:
+                closing.pop()
+            elif char in _QUOTES:
+                closing.append(_QUOTES[char])
+    return in_code or bool(closing)
 
 
 def _split_line(line: str) -> list[str]:
@@ -113,7 +119,7 @@ def _split_line(line: str) -> list[str]:
     for match in _BOUNDARY_RE.finditer(line):
         end = match.end()
         candidate = line[start:end]
-        if candidate.lower().endswith(_ABBREVIATIONS) or _inside_quote(line[:end]):
+        if candidate.lower().endswith(_ABBREVIATIONS) or _inside_quote(candidate):
             continue
         pieces.append(candidate.strip())
         start = end
@@ -156,7 +162,7 @@ def normalize_citations(text: str) -> str:
 def strip_citations(text: str) -> str:
     """Remove citation spans and markdown emphasis, leaving the plain sentence."""
     text = CITATION_RE.sub("", text).replace("`", "").replace("**", "")
-    text = re.sub(r"\s+([.,;:!?。！？।॥؟])", r"\1", text)
+    text = re.sub(r"\s+([.,;:!?。！？।॥؟،؛、，；])", r"\1", text)
     return re.sub(r"\s{2,}", " ", text).strip()
 
 

@@ -196,3 +196,12 @@ def test_stream_waits_for_citation_after_unicode_punctuation(tmp_path: Path) -> 
     assert stream.feed("返回结果。[C1:") == []
     assert stream.feed("10]下一句") == ["返回结果。 [cfg.py:10]"]
     assert repair_uncited("`load` 返回结果。", excerpts[:1]) == "`load` 返回结果 [cfg.py:10]。"
+
+
+def test_partial_citation_holds_only_the_sentence_it_can_support(tmp_path: Path) -> None:
+    (tmp_path / "cfg.py").write_text("\n" * 9 + "\n".join(SOURCE) + "\n")
+    excerpts = _excerpts()
+    stream = SentenceStream(excerpts, CitationValidator(tmp_path), [e.span for e in excerpts])
+    assert stream.feed("第一句。[C1:10]第二句。【C1:") == ["第一句。 [cfg.py:10]"]
+    assert stream.feed("11】") == []
+    assert stream.finish() == ["第二句。 [cfg.py:11]"]
