@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from . import pace
 from .core import Context, label_path, logins, quiet, quote_name
 from .github import GitHubError
 
@@ -61,6 +62,14 @@ def _claim_problem(ctx: Context, thread: dict[str, Any], target: str) -> str:
                 f"You already hold a `{first_timer[0]}` issue. Finish that one first, so "
                 "others can start too."
             )
+    room = pace.room_for_claim(ctx, target)
+    if room > ctx.now:
+        return (
+            "You've taken a few issues already, so let's give others a turn. You can claim this "
+            f"one {pace.wait_text(ctx.now, room)} if it's still free.\n\nMeanwhile, take your time "
+            "with the code for the issues you have, so you can explain your fix in your own "
+            f"words. {pace.guide(ctx)}."
+        )
     return ""
 
 
@@ -110,7 +119,8 @@ def assign(ctx: Context, thread: dict[str, Any], actor: str, args: str) -> Outco
     who = ", ".join(f"@{t}" for t in contributors)
     return Outcome(
         message=(
-            f"{who}, this issue is yours. When you open a pull request, write "
+            f"{who}, this issue is yours. Before you start, please write here in your own words "
+            "what the problem is and how you'd solve it. When you open a pull request, write "
             f"`Fixes #{number}` in its description. If there's no update for "
             f"{rules.remind_after_days} days I'll check in, and after "
             f"{rules.unassign_after_days} days the issue goes back to the pool. Can't continue? "
@@ -195,9 +205,31 @@ def close(ctx: Context, thread: dict[str, Any], actor: str, args: str) -> Outcom
     return Outcome()
 
 
+def _reopen_held(ctx: Context, thread: dict[str, Any], actor: str) -> Outcome:
+    """A pull request closed for being over a limit (pace.py): is there room for it now?"""
+    number = int(thread["number"])
+    if not ctx.can_triage(actor):
+        room = pace.room_for_pull(ctx, _author(thread), number, ctx.now)
+        if room > ctx.now:
+            return fail(f"Not just yet: comment `/reopen` again {pace.wait_text(ctx.now, room)}.")
+    try:
+        ctx.gh.patch(f"{ctx.gh.base}/issues/{number}", {"state": "open"})
+    except GitHubError as exc:
+        if exc.status != 422:
+            raise
+        return fail(
+            "GitHub can't reopen this pull request, most likely because its branch was "
+            "force-pushed or deleted. Please open a new one from the same branch."
+        )
+    pace.let_in(ctx, number)
+    return Outcome()
+
+
 def reopen(ctx: Context, thread: dict[str, Any], actor: str, args: str) -> Outcome:
     if actor.lower() != _author(thread).lower() and not ctx.can_triage(actor):
         return fail("Only the author or a maintainer can reopen this.")
+    if pace.held(ctx, thread):
+        return _reopen_held(ctx, thread, actor)
     ctx.gh.patch(f"{ctx.gh.base}/issues/{thread['number']}", {"state": "open"})
     if "duplicate" in _labels(thread):  # it isn't one any more
         try:

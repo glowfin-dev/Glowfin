@@ -16,6 +16,13 @@ unclaimable_labels = ["needs-decision"]    # the approach isn't agreed yet
 remind_after_days = 7                      # no update for this long: a friendly reminder
 unassign_after_days = 10                   # and then the issue goes back to the pool
 
+[pace]                    # how fast one contributor may go (0: no limit); maintainers may always
+burst_pulls = 2           # pull requests opened in any burst_hours: one more is closed, and its
+burst_hours = 4           # author can /reopen it once there's room
+pulls_per_day = 3         # and in any 24 hours
+claims_per_day = 3        # issues claimed in any 24 hours
+label = "rate-limited"
+
 [pulls]
 require_issue = true             # contributors' pull requests say which issue they fix
 no_issue_label = "no-issue"

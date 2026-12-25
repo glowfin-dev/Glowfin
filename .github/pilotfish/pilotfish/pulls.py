@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Any
 
-from . import disclosure
+from . import disclosure, pace
 from . import review as reviews
 from .core import Context, is_bot, label_path, quiet
 from .github import GitHubError
@@ -256,6 +256,9 @@ def run_check(ctx: Context, event: dict[str, Any]) -> int:
     if is_bot(pr.get("user")) or author in disclosure.SKIPPED_BOTS:
         print(f"Skipping a pull request by {author}.")
         return 0
+    if pace.hold_back(ctx, event):
+        print(f"{author} is over the limit for new pull requests ([pace] in the settings).")
+        return 1
     report = review(ctx, pr)
     _apply_labels(ctx, pr, report)
     reviews.on_push(ctx, pr)  # a new head commit: clear a stale /lgtm, set the review status

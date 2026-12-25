@@ -38,6 +38,17 @@ class Pulls:
 
 
 @dataclass
+class Pace:
+    """How fast one contributor may go; 0 turns a limit off."""
+
+    burst_pulls: int = 2  # pull requests in any burst_hours
+    burst_hours: float = 4
+    pulls_per_day: int = 3  # and in any 24 hours
+    claims_per_day: int = 3  # issues claimed in any 24 hours
+    label: str = "rate-limited"  # on a pull request closed for being over a limit
+
+
+@dataclass
 class Issues:
     needs_info_label: str = "needs-info"
     close_needs_info_after_days: int = 14
@@ -76,6 +87,7 @@ class Config:
     open_labels: list[str] = field(default_factory=list)  # anyone may add or remove these
     assign: Assign = field(default_factory=Assign)
     pulls: Pulls = field(default_factory=Pulls)
+    pace: Pace = field(default_factory=Pace)
     issues: Issues = field(default_factory=Issues)
     releases: Releases = field(default_factory=Releases)
     review: Review = field(default_factory=Review)

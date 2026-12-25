@@ -47,6 +47,10 @@ line of their own in an issue or pull request comment.
    pull request of yours that links the issue, counts as an update. Ask questions on the issue at
    any time. If you can't continue, comment `/unassign`.
 3. **Open a pull request** whose description says `Fixes #<issue>`.
+4. **Take your time.** We'd rather get one pull request you really understand than five quick
+   ones. AI tools are welcome, but AI slop isn't: read every line, and be ready to explain it in
+   your own words. That's why you can open 2 pull requests in 4 hours and 3 in a day, and claim 3
+   issues in a day. Pilotfish closes a pull request over the limit, and you can `/reopen` it later.
 
 Comment `/help` for every command. The main ones:
 

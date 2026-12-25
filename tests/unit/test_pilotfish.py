@@ -15,7 +15,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / ".github" / "pilotfish"))
 
-from pilotfish import daily, issues, pulls, releases, review  # noqa: E402
+from pilotfish import daily, issues, pace, pulls, releases, review  # noqa: E402
 from pilotfish.__main__ import on_comment  # noqa: E402
 from pilotfish.config import Config, load  # noqa: E402
 from pilotfish.core import Context, parse_commands  # noqa: E402
@@ -170,7 +170,7 @@ def test_a_contributor_claims_a_free_issue() -> None:
     gh.on("POST", f"{BASE}/issues/7/assignees", {"assignees": [{"login": "ana"}]})
     outcome = issues.assign(make_ctx(gh), issue(), "ana", "")
     assert outcome.ok and "@ana, this issue is yours" in outcome.message
-    assert "Fixes #7" in outcome.message
+    assert "in your own words" in outcome.message and "Fixes #7" in outcome.message
     assert gh.sent("POST", f"{BASE}/issues/7/assignees") == [{"assignees": ["ana"]}]
 
 
@@ -463,6 +463,191 @@ def test_bot_pull_requests_are_not_checked() -> None:
     bot_pr = pull(user={"login": BOT, "type": "Bot"})
     assert pulls.run_check(make_ctx(gh), {"action": "opened", "pull_request": bot_pr}) == 0
     assert gh.calls == []
+
+
+# --- how fast one person may go --------------------------------------------------------------------
+
+
+def ago(hours: float) -> str:
+    return (NOW - timedelta(hours=hours)).isoformat()
+
+
+class PaceHub(FakeGitHub):
+    """Ana's pull requests by number: hours since each was opened; #40 is the newest."""
+
+    def __init__(self, **opened: float) -> None:
+        super().__init__()
+        self.threads = {
+            int(n.lstrip("n")): {
+                "number": int(n.lstrip("n")),
+                "state": "open",
+                "user": {"login": "ana", "type": "User"},
+                "labels": [],
+                "created_at": ago(hours),
+                "pull_request": {},
+            }
+            for n, hours in opened.items()
+        }
+        self.on("GET", f"{BASE}/issues", lambda body, params: list(self.threads.values()))
+
+    def let_in(self, number: int, hours: float) -> None:
+        event = {"event": "unlabeled", "label": {"name": "rate-limited"}, "created_at": ago(hours)}
+        self.on("GET", f"{BASE}/issues/{number}/events", [event])
+
+    def event(self, action: str = "opened", **extra: Any) -> dict[str, Any]:
+        thread = {**self.threads[40], **extra}
+        return {"action": action, "pull_request": thread, "sender": {"login": "ana"}}
+
+    @property
+    def closed(self) -> bool:
+        return self.sent("PATCH", f"{BASE}/issues/40") == [{"state": "closed"}]
+
+
+HELD = [{"name": "rate-limited"}]
+
+
+def test_a_third_pull_request_within_four_hours_is_closed_for_now() -> None:
+    gh = PaceHub(n38=3, n39=1.5, n40=0)
+    assert pulls.run_check(make_ctx(gh), gh.event()) == 1
+    [comment] = [b["body"] for b in gh.sent("POST", f"{BASE}/issues/40/comments")]
+    assert "explain your change in your own words" in comment and "CONTRIBUTING.md" in comment
+    assert "`/reopen` in about 1 hour (after 13:00 UTC on 13 December)" in comment
+    assert gh.sent("POST", f"{BASE}/issues/40/labels") == [{"labels": ["rate-limited"]}]
+    assert gh.closed
+
+
+def test_a_fourth_pull_request_in_a_day_is_closed_however_spread_out() -> None:
+    gh = PaceHub(n37=20, n38=12, n39=5, n40=0)
+    assert pace.hold_back(make_ctx(gh), gh.event()) and gh.closed
+    [comment] = [b["body"] for b in gh.sent("POST", f"{BASE}/issues/40/comments")]
+    assert "in about 4 hours (after 16:00 UTC" in comment
+
+
+@pytest.mark.parametrize(
+    "opened",
+    [{"n39": 1}, {"n38": 4, "n39": 1}, {"n37": 24, "n38": 12, "n39": 5}],
+    ids=["two in a row", "four hours have passed", "a day has passed"],
+)
+def test_pull_requests_within_the_limits_are_left_alone(opened: dict[str, float]) -> None:
+    gh = PaceHub(**opened, n40=0)
+    assert not pace.hold_back(make_ctx(gh), gh.event())
+    assert all(method == "GET" for method, *_ in gh.calls)
+
+
+def test_what_counts_towards_the_limit() -> None:
+    gh = PaceHub(n38=3, n39=1, n40=0, n41=0)
+    gh.threads[38]["state"] = "closed"  # merged or closed: still opened by them
+    assert pace.hold_back(make_ctx(gh), gh.event())
+    del gh.threads[38]["pull_request"]  # an issue they opened
+    assert not pace.hold_back(make_ctx(gh), gh.event())
+    gh.threads[38].update(pull_request={}, labels=HELD)  # held back itself
+    assert not pace.hold_back(make_ctx(gh), gh.event())
+    gh.threads[38].update(labels=[], created_at=ago(30))  # held back, and let in an hour ago
+    gh.let_in(38, hours=1)
+    assert pace.hold_back(make_ctx(gh), gh.event())
+
+
+def test_opened_in_the_same_second_the_first_ones_stay() -> None:
+    gh = PaceHub(n39=0, n40=0, n41=0, n42=0)
+    assert not pace.hold_back(make_ctx(gh), gh.event())
+    gh.threads[38] = {**gh.threads[39], "number": 38}
+    assert pace.hold_back(make_ctx(gh), gh.event())
+
+
+def test_maintainers_and_switched_off_limits_hold_nothing_back() -> None:
+    gh = PaceHub(n38=1, n39=1, n40=0)
+    config = Config()
+    config.pace.burst_pulls = config.pace.pulls_per_day = 0
+    assert not pace.hold_back(make_ctx(gh, config=config), gh.event())
+    config.pace.pulls_per_day = 3
+    assert not pace.hold_back(make_ctx(gh, config=config), gh.event())
+    roles(gh, ana="write")
+    assert not pace.hold_back(make_ctx(gh), gh.event())
+
+
+def test_a_check_cancelled_halfway_is_finished_by_the_next_one() -> None:
+    gh = PaceHub(n38=1, n39=1, n40=0.1)
+    assert pace.hold_back(make_ctx(gh), gh.event("edited")) and gh.closed  # before the label
+    gh = PaceHub(n38=1, n39=1, n40=0.1)
+    assert pace.hold_back(make_ctx(gh), gh.event("labeled", labels=HELD)) and gh.closed
+    gh = PaceHub(n38=1, n39=1, n40=0.1)
+    assert pace.hold_back(make_ctx(gh), gh.event("edited", labels=HELD, state="closed"))
+    assert not gh.sent("PATCH", f"{BASE}/issues/40")
+
+
+def test_reopen_waits_until_there_is_room() -> None:
+    gh = PaceHub(n38=3, n39=1.5, n40=1)
+    thread = {**gh.threads[40], "state": "closed", "labels": HELD}
+    outcome = issues.reopen(make_ctx(gh), thread, "ana", "")
+    assert not outcome.ok and "Not just yet" in outcome.message
+    assert "in about 1 hour (after 13:00 UTC" in outcome.message
+    assert not gh.sent("PATCH", f"{BASE}/issues/40")
+
+    gh.threads[38]["created_at"] = ago(4)
+    assert issues.reopen(make_ctx(gh), thread, "ana", "").ok
+    assert [c[:2] for c in gh.calls[-2:]] == [
+        ("PATCH", f"{BASE}/issues/40"),
+        ("DELETE", f"{BASE}/issues/40/labels/rate-limited"),
+    ]
+
+
+def test_a_maintainer_lets_a_pull_request_in_early() -> None:
+    gh = PaceHub(n38=1, n39=1, n40=0.5)
+    roles(gh, mia="maintain")
+    thread = {**gh.threads[40], "state": "closed", "labels": HELD}
+    assert issues.reopen(make_ctx(gh), thread, "mia", "").ok
+    gh.let_in(40, hours=0)
+    assert not pace.hold_back(make_ctx(gh), gh.event("synchronize"))  # and it stays in
+
+
+def test_the_reopen_button_works_for_maintainers_only() -> None:
+    gh = PaceHub(n38=1, n39=1, n40=0.5)
+    roles(gh, mia="maintain")
+    event = gh.event("reopened", labels=HELD)
+    assert not pace.hold_back(make_ctx(gh), {**event, "sender": {"login": "mia"}})
+    assert gh.sent("DELETE", f"{BASE}/issues/40/labels/rate-limited") == [None]
+    assert not gh.closed
+    assert pace.hold_back(make_ctx(gh), event) and gh.closed  # its author pressed it
+
+
+def test_a_held_pull_request_github_cannot_reopen_is_explained() -> None:
+    gh = PaceHub(n40=5)
+    gh.on("PATCH", f"{BASE}/issues/40", GitHubError(422, "state cannot be changed"))
+    thread = {**gh.threads[40], "state": "closed", "labels": HELD}
+    outcome = issues.reopen(make_ctx(gh), thread, "ana", "")
+    assert not outcome.ok and "force-pushed or deleted" in outcome.message
+    assert not gh.sent("DELETE", f"{BASE}/issues/40/labels/rate-limited")
+
+
+def test_claims_are_limited_per_day_finished_ones_included() -> None:
+    gh = FakeGitHub()
+    gh.on("GET", "/search/issues", search({}))
+    gh.on("POST", f"{BASE}/issues/7/assignees", {"assignees": [{"login": "ana"}]})
+    gh.on("GET", f"{BASE}/issues", [issue(n, state="closed") for n in (1, 2, 3)])
+    for number, hours in ((1, 20), (2, 3), (3, 2)):
+        taken = {"event": "assigned", "assignee": {"login": "Ana"}, "created_at": ago(hours)}
+        gh.on("GET", f"{BASE}/issues/{number}/events", [taken])
+    outcome = issues.assign(make_ctx(gh), issue(), "ana", "")
+    assert not outcome.ok and "let's give others a turn" in outcome.message
+    assert "in about 4 hours (after 16:00 UTC" in outcome.message
+    assert not gh.sent("POST", f"{BASE}/issues/7/assignees")
+
+    roles(gh, mia="maintain")  # a maintainer can still give them one
+    gh.on("GET", f"{BASE}/issues", [])
+    assert issues.assign(make_ctx(gh), issue(), "ana", "").ok
+
+
+@pytest.mark.parametrize(
+    ("wait", "text"),
+    [
+        (timedelta(seconds=20), "in 1 minute (after 12:01 UTC on 13 December)"),
+        (timedelta(minutes=45), "in 45 minutes (after 12:45 UTC on 13 December)"),
+        (timedelta(hours=2, seconds=1), "in about 2 hours (after 14:01 UTC on 13 December)"),
+        (timedelta(hours=17), "in about 17 hours (after 05:00 UTC on 14 December)"),
+    ],
+)
+def test_waits_are_written_for_people(wait: timedelta, text: str) -> None:
+    assert pace.wait_text(NOW, NOW + wait) == text
 
 
 def test_retest_reruns_the_latest_failed_run_of_each_workflow() -> None:

@@ -49,7 +49,8 @@ Comment `/assign` on an issue to work on it. Pilotfish assigns it to you unless:
 - you hold two open issues already;
 - it's labelled `good first issue` and you hold another `good first issue` already (one at a
   time, so others can start too);
-- it's labelled `needs-decision`: the approach isn't agreed yet, so discuss it on the issue first.
+- it's labelled `needs-decision`: the approach isn't agreed yet, so discuss it on the issue first;
+- you've taken three issues in the last 24 hours, finished ones included.
 
 When an issue is assigned to a contributor, Glowfin's own bot replies with where the issue lives
 in the code and which tests cover it, as a place to start.
@@ -79,6 +80,20 @@ It labels the pull request by area (`area/drift`, `area/website`, ...) and size,
 changed lines outside lock files and generated pages: `size/XS` under 10, `size/S` under 50,
 `size/M` under 200, `size/L` under 500 and `size/XL` above. A first pull request to Glowfin gets
 a welcome with what to expect.
+
+## How many pull requests at once
+
+One person can open **2 pull requests in any 4 hours, and 3 in any 24 hours**, so that people
+have time to understand what they send, each one gets a proper review, and there's room for
+everyone. Drafts count, and so do pull requests that are
+merged or closed by now.
+
+Pilotfish closes a pull request over the limit, labels it `rate-limited` and says when there's
+room again. Comment `/reopen` after that, and it opens it again. You can push to the branch in the
+meantime, but don't force-push or delete it: GitHub can't reopen a pull request after that.
+
+Maintainers have no limit, and can comment `/reopen` to let someone's pull request in early. The
+numbers are under `[pace]` in `.github/pilotfish.toml`.
 
 ## Tests
 
