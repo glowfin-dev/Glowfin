@@ -170,3 +170,29 @@ def test_notes_are_not_claims() -> None:
 
     [note] = split_answer("Not shown: how the cache is invalidated when a file changes.")
     assert note.is_gap and not note.is_claim
+
+
+def test_stream_keeps_short_and_multilingual_cited_answers(tmp_path: Path) -> None:
+    lines = ("def handle_route():", "    return resolve()")
+    (tmp_path / "router.py").write_text("\n".join(lines), encoding="utf-8")
+    excerpt = ContextExcerpt("router.py", 1, 2, "handle_route", "function", "python", lines)
+    for answer in (
+        "Функция `handle_route` возвращает результат вызова `resolve` [C1:1-2].",
+        "返回结果 [C1:2]。",
+        "返します [C1:2]。",
+        "परिणाम लौटाता है [C1:2]।",
+        "تعيد النتيجة [C1:2].",
+        "Port 8000 [C1:2].",
+        "30 seconds [C1:2].",
+    ):
+        stream = SentenceStream([excerpt], CitationValidator(tmp_path), [excerpt.span])
+        assert stream.feed(answer) + stream.finish() == [answer.replace("C1:", "router.py:")]
+
+
+def test_stream_waits_for_citation_after_unicode_punctuation(tmp_path: Path) -> None:
+    (tmp_path / "cfg.py").write_text("\n" * 9 + "\n".join(SOURCE) + "\n")
+    excerpts = _excerpts()
+    stream = SentenceStream(excerpts, CitationValidator(tmp_path), [e.span for e in excerpts])
+    assert stream.feed("返回结果。[C1:") == []
+    assert stream.feed("10]下一句") == ["返回结果。 [cfg.py:10]"]
+    assert repair_uncited("`load` 返回结果。", excerpts[:1]) == "`load` 返回结果 [cfg.py:10]。"

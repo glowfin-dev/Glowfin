@@ -200,3 +200,31 @@ def test_only_trailing_uncited_sentences_are_droppable(repo: Path) -> None:
     assert CitationValidator(repo).validate(trailing).droppable
     result = CitationValidator(repo).validate(leading)
     assert result.only_uncited and not result.droppable
+
+
+@pytest.mark.parametrize(
+    "text", ["Это простой ответ", "返回结果", "値を返す", "यह सही है", "هذه جملة مفيدة"]
+)
+def test_uncited_multilingual_claims(text: str) -> None:
+    assert split_answer(text)[0].is_claim
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["फ़ंक्शन", "مُحَمَّد", "要約：[router.py:1]", "。[router.py:1]", "Not shown: cache [router.py:1]"],
+)
+def test_fragments_remain_nonclaims(text: str) -> None:
+    assert not split_answer(text)[0].is_claim
+
+
+@pytest.mark.parametrize("end", ["。", "！", "？", "！？", "।", "؟"])
+def test_sentence_boundaries_without_spaces(end: str) -> None:
+    first, second = split_answer(f"第一句{end}[router.py:1]第二句 [router.py:2]。")
+    assert first.text == f"第一句{end}"
+    assert first.citations == (Citation("router.py", 1, 1),)
+    assert second.text == "第二句。"
+    assert second.citations == (Citation("router.py", 2, 2),)
+
+
+def test_cjk_punctuation_in_quotes_and_code() -> None:
+    assert len(split_answer("「本当？」と `a。b` を返す [router.py:1]。")) == 1

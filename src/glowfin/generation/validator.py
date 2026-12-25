@@ -9,7 +9,7 @@ must carry at least one citation. Any failure invalidates the answer, and the ge
 regenerates it with the reasons as feedback.
 
 :func:`split_answer` is the single sentence splitter used here and by the grounding scorer. It
-only ends a sentence at terminal punctuation followed by whitespace (or at a line break), so the
+requires whitespace after ASCII sentence punctuation, but not after Unicode endings, so the
 dots in ``validator.py``, ``os.path`` or ``0.5`` never split a sentence, and it attaches a
 citation that follows the full stop to the sentence before it.
 """
@@ -17,6 +17,7 @@ citation that follows the full stop to the sentence before it.
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -29,11 +30,12 @@ CITATION_RE = re.compile(r"\[([^\[\]\s:]+):(\d+)(?:-(\d+))?\]")
 _WORD_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _FENCE_RE = re.compile(r"```.*?(?:```|$)", re.S)
 _LIST_MARKER_RE = re.compile(r"^(?:[-*+]|\d+[.)])\s+")
-_LEADING_CITES_RE = re.compile(r"^(?:\s*\[[^\[\]\s:]+:\d+(?:-\d+)?\][\s,;.]*)+")
-# Terminal punctuation that ends a sentence only when whitespace follows it.
-_BOUNDARY_RE = re.compile(r"[.!?](?=\s)")
+_LEADING_CITES_RE = re.compile(r"^(?:\s*\[[^\[\]\s:]+:\d+(?:-\d+)?\][\s,;.、，；。！？।॥؟]*)+")
+# Keep punctuation runs together so a following citation attaches to the whole sentence.
+SENTENCE_ENDS = ".!?。！？।॥؟"
+_BOUNDARY_RE = re.compile(r"[.!?](?=\s)|[。！？।॥؟]+[!?]*")
 _ABBREVIATIONS = ("e.g.", "i.e.", "etc.", "vs.", "cf.", "approx.")
-# Fewer words than this (after removing citations) is a label or fragment, not a claim.
+# Only uncited text needs a minimum length to distinguish claims from fragments.
 _MIN_CLAIM_WORDS = 3
 # How an answer says which part of the question the code it read doesn't show. Such a sentence
 # claims nothing about the code, so it needs no citation and isn't scored.
@@ -62,18 +64,44 @@ class AnswerSentence:
     @property
     def is_claim(self) -> bool:
         """Whether this sentence asserts something (and therefore needs a citation)."""
-        words = _WORD_RE.findall(self.text)
-        return (
-            len(words) >= _MIN_CLAIM_WORDS
-            and not self.text.rstrip().endswith(":")
-            and not self.is_gap
-        )
+        if self.is_gap or self.text.rstrip().endswith((":", "：")):
+            return False
+        if self.citations:
+            return any(ch.isalnum() for ch in self.text)
+        return _has_claim_words(self.text)
+
+
+def _has_claim_words(text: str) -> bool:
+    """Count Han and kana letters individually and keep combining marks with their word."""
+    count = 0
+    in_word = False
+    for ch in text:
+        if ch.isalpha() or ch == "_":
+            separate = unicodedata.name(ch, "").startswith(
+                (
+                    "CJK UNIFIED IDEOGRAPH",
+                    "CJK COMPATIBILITY IDEOGRAPH",
+                    "HIRAGANA LETTER",
+                    "KATAKANA LETTER",
+                )
+            )
+            if separate or not in_word:
+                count += 1
+                if count >= _MIN_CLAIM_WORDS:
+                    return True
+            in_word = not separate
+        elif not ch.isdigit() and not unicodedata.category(ch).startswith("M"):
+            in_word = False
+    return False
 
 
 def _inside_quote(prefix: str) -> bool:
     """Whether ``prefix`` ends inside a quotation or inline code span."""
     return (
         prefix.count("\u201c") > prefix.count("\u201d")
+        or prefix.count("「") > prefix.count("」")
+        or prefix.count("『") > prefix.count("』")
+        or prefix.count("«") > prefix.count("»")
         or prefix.count('"') % 2 == 1
         or prefix.count("`") % 2 == 1
     )
@@ -128,7 +156,7 @@ def normalize_citations(text: str) -> str:
 def strip_citations(text: str) -> str:
     """Remove citation spans and markdown emphasis, leaving the plain sentence."""
     text = CITATION_RE.sub("", text).replace("`", "").replace("**", "")
-    text = re.sub(r"\s+([.,;:!?])", r"\1", text)
+    text = re.sub(r"\s+([.,;:!?。！？।॥؟])", r"\1", text)
     return re.sub(r"\s{2,}", " ", text).strip()
 
 
