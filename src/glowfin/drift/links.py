@@ -44,6 +44,7 @@ from glowfin.drift.statements import (
     ignores_whole_file,
     marker_stands_alone,
 )
+from glowfin.utils.files import repo_file
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -269,7 +270,7 @@ def site_sources(tree: Tree, root: Path) -> set[str]:
             if name in {"mkdocs.yml", "mkdocs.yaml", "book.toml"}:
                 try:
                     found = _SITE_SOURCE_RE.search(
-                        (root / path).read_text(encoding="utf-8", errors="replace")
+                        repo_file(root, path).read_text(encoding="utf-8", errors="replace")
                     )
                 except OSError:
                     found = None
@@ -475,7 +476,7 @@ def _broken_anchors(
             text = texts.get(link.path)
             if text is None:
                 try:
-                    text = (root / link.path).read_text(encoding="utf-8", errors="replace")
+                    text = repo_file(root, link.path).read_text(encoding="utf-8", errors="replace")
                 except OSError:
                     continue
             texts[link.path] = text
@@ -564,7 +565,7 @@ def _last_had(
 
 def _read_now(history: History, path: str) -> str:
     try:
-        return (history.root / path).read_text(encoding="utf-8", errors="replace")
+        return repo_file(history.root, path).read_text(encoding="utf-8", errors="replace")
     except OSError:
         return ""
 

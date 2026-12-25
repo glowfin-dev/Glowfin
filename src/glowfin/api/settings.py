@@ -16,7 +16,13 @@ from sse_starlette.sse import EventSourceResponse
 
 from glowfin.api.deps import get_state
 from glowfin.api.engine import AppState, sse
-from glowfin.config import Editor, LLMBackend, credentials_path, user_config_path
+from glowfin.config import (
+    Editor,
+    LLMBackend,
+    credentials_path,
+    refused_endpoint,
+    user_config_path,
+)
 from glowfin.utils.logger import get_logger
 
 if TYPE_CHECKING:
@@ -45,6 +51,9 @@ def _settings(config: Config) -> dict[str, Any]:
         "keys": key_status(config),
         "locked": locked_settings(),
         "files": {"config": str(user_config_path()), "credentials": str(credentials_path())},
+        "llm_ready": llm_ready(config),
+        # Set when the project's own files name a server the user hasn't allowed.
+        "llm_refused": " ".join(refused_endpoint(config) or ()) or None,
     }
 
 
@@ -53,6 +62,8 @@ def llm_ready(config: Config) -> bool:
     from glowfin.user_config import key_status
 
     gen = config.generation
+    if refused_endpoint(config) is not None:
+        return False
     if gen.llm_backend == "ollama":
         return True
     if gen.llm_backend == "openai-compatible":
@@ -62,7 +73,7 @@ def llm_ready(config: Config) -> bool:
 
 @router.get("/settings")
 async def get_settings(state: AppState = Depends(get_state)) -> dict[str, Any]:
-    return {**_settings(state.config), "llm_ready": llm_ready(state.config)}
+    return _settings(state.config)
 
 
 class GenerationChanges(BaseModel):
@@ -114,7 +125,7 @@ async def put_settings(
     # Only settings read at request time change here: the LLM, the budget and the editor.
     state.config = config
     logger.info("Settings updated: %s", ", ".join(sorted(sections)) or "API key")
-    return {**_settings(config), "llm_ready": llm_ready(config)}
+    return _settings(config)
 
 
 @router.get("/usage")

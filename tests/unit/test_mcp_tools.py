@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import subprocess
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -216,6 +217,60 @@ async def test_read_code_refuses_what_it_should_not_read(
     engine, _ = code_repo
     with pytest.raises(ToolError, match=message):
         await Tools(engine).read_code(args, no_progress())
+
+
+@pytest.mark.parametrize("tool", ["read_code", "ask"])
+async def test_ignored_files_are_refused(tmp_path: Path, tool: str) -> None:
+    record = repo(tmp_path, "proj")
+    root = Path(record.source)
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    (root / ".gitignore").write_text(".env\nlocal/\n")
+    (root / ".glowfinignore").write_text("private.md\n")
+    (root / "local").mkdir()
+    for hidden in (".env", "local/keys.py", "private.md"):
+        (root / hidden).write_text("KEY=value\n")
+    refused = [".env", "local/keys.py", "private.md", str(root / ".env")]
+    try:
+        (root / "link.py").symlink_to(root / ".env")
+        refused.append("link.py")
+    except OSError:  # Windows, without the right to make links
+        pass
+    engine = engine_for(FakeState(FakeMetadata([record])), root)
+    for hidden in refused:
+        with pytest.raises(ToolError, match="is ignored") as error:
+            args = {"path": hidden, "question": "What is the key?"}
+            await getattr(Tools(engine), tool)(args, no_progress())
+        assert "value" not in str(error.value)
+
+
+async def test_files_git_shows_are_read_even_when_not_indexed(tmp_path: Path) -> None:
+    record = repo(tmp_path, "proj")
+    root = Path(record.source)
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    (root / ".gitignore").write_text("*.log\n")
+    for shown in ("new.py", "kept.log", "vendor/dep.go"):
+        (root / shown).parent.mkdir(exist_ok=True)
+        (root / shown).write_text("shown\n")
+    subprocess.run(["git", "-C", str(root), "add", "-f", "kept.log"], check=True)
+    engine = engine_for(FakeState(FakeMetadata([record])), root)
+    for shown in ("new.py", "kept.log", "vendor/dep.go"):
+        result = await Tools(engine).read_code({"path": shown}, no_progress())
+        assert "shown" in result.text
+
+
+async def test_a_nested_checkout_keeps_its_own_ignore_rules(tmp_path: Path) -> None:
+    record = repo(tmp_path, "proj")
+    root = Path(record.source)
+    for folder in (root, root / "sub"):
+        subprocess.run(["git", "init", "-q", str(folder)], check=True)
+    (root / "sub" / ".gitignore").write_text(".env\n")
+    (root / "sub" / ".env").write_text("KEY=value\n")
+    (root / "sub" / "mod.py").write_text("shown\n")
+    engine = engine_for(FakeState(FakeMetadata([record])), root)
+    result = await Tools(engine).read_code({"path": "sub/mod.py"}, no_progress())
+    assert "shown" in result.text
+    with pytest.raises(ToolError, match="is ignored"):
+        await Tools(engine).read_code({"path": "sub/.env"}, no_progress())
 
 
 def test_changed_since_indexed_compares_with_the_indexed_text(tmp_path: Path) -> None:

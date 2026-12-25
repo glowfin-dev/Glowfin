@@ -14,6 +14,10 @@ Glowfin is configured from these sources, highest precedence first:
    set in the project file wins over the same key in yours.
 4. Built-in defaults.
 
+The `.env` file and `.glowfin.toml` in the folder you run Glowfin from may come from someone
+else's repository, so they can't choose [where your key and code are
+sent](#addresses-set-by-a-project) or [who may use `glowfin serve`](#server).
+
 The web app's **Settings** and `glowfin config` write to `~/.glowfin/config.toml` and
 `credentials.env`, keeping any comments and keys you wrote by hand. A setting fixed by an
 environment variable or the project file is shown there as read-only. `GLOWFIN_CONFIG_DIR`
@@ -69,6 +73,7 @@ Environment variables are listed in [Environment variables](/docs/reference/envi
 | `llm_backend` | `groq` | `groq` / `anthropic` / `openai` / `openai-compatible` / `ollama`. `openai-compatible` is any server that speaks the OpenAI chat API: OpenRouter, Gemini's OpenAI endpoint, LM Studio, vLLM, llama.cpp. |
 | `llm_model` | `openai/gpt-oss-120b` | Model id for the selected backend. |
 | `base_url` | none | Endpoint for `openai-compatible` (for example `http://localhost:1234/v1`); also overrides the Groq or OpenAI endpoint when set. |
+| `allowed_endpoints` | `[]` | Addresses a project's own files may set. Read from your own `~/.glowfin/config.toml` only. See [Addresses set by a project](#addresses-set-by-a-project). |
 | `fallback_model` | `openai/gpt-oss-20b` on Groq | Model to switch to, with a notice, when the provider reports the daily quota for `llm_model` is used up. `""` turns it off. |
 | `reasoning_effort` | provider default | `low` / `medium` / `high` for models that reason (gpt-oss, o-series). Reasoning tokens count against rate limits. |
 | `max_answer_tokens` | `2048` | Maximum tokens per generated answer, reasoning included. |
@@ -76,6 +81,24 @@ Environment variables are listed in [Environment variables](/docs/reference/envi
 | `grounding_threshold` | `0.5` | Answers scoring below this are flagged as low grounding. |
 | `redact_secrets` | `true` | Mask API keys, tokens and private keys in code before it is sent to a hosted LLM (never applied to Ollama). |
 | `daily_token_budget` | `0` | Stop calling the LLM once this many tokens were used today (`0`: no limit). Cached prompt tokens don't count. See `glowfin usage`. |
+
+#### Addresses set by a project
+
+A project's `.glowfin.toml` can set `base_url`, for a team that shares a model server, and a
+`.env` file can set `GLOWFIN_LLM_BASE_URL` or `OLLAMA_BASE_URL`. In a repository you cloned,
+those files are someone else's, and that address would receive your API key and the code. So
+Glowfin sends nothing to an address from these files until you allow it, once per computer:
+
+```sh
+glowfin config set allowed_endpoints https://llm.example.com/v1
+```
+
+Separate several addresses with commas. The command replaces the list, so include the ones you
+allowed before. You don't need to allow:
+
+- servers on your own computer (`localhost`, `127.0.0.1`);
+- the address in your own `~/.glowfin/config.toml`;
+- one set by a real environment variable, which is how to set it in CI and containers.
 
 ### `[drift]`
 
@@ -127,6 +150,9 @@ The `[glossary]` table wins over the pages, and the pages over the code.
 |---|---|---|
 | `allowed_hosts` | `[]` | Extra `Host` names accepted by `glowfin serve` (localhost is always accepted). |
 | `allowed_origins` | `[]` | Browser origins allowed to call the API from a separately hosted frontend. |
+
+These are read from your own `~/.glowfin/config.toml` only, never from a project's
+`.glowfin.toml`: a repository you cloned can't decide who may use your server.
 
 By default the server only answers requests from this machine's own web app: other web pages
 can't call it, and DNS-rebinding tricks are refused.

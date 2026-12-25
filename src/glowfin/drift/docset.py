@@ -28,6 +28,7 @@ import re
 import tomllib
 from dataclasses import dataclass
 from enum import StrEnum
+from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -114,12 +115,19 @@ def _inside(parts: tuple[str, ...], *folder: str) -> bool:
     return any(parts[i : i + n] == folder for i in range(len(parts) - n + 1))
 
 
+def is_windsurf_rule(path: str) -> bool:
+    """A Windsurf rule: a ``.md`` file in a ``.windsurf/rules/`` folder, at any depth."""
+    pure = PurePosixPath(path)
+    return pure.suffix.lower() == ".md" and _inside(pure.parts[:-1], ".windsurf", "rules")
+
+
 def is_agent_file(path: str) -> bool:
     """Instructions for AI coding agents: ``AGENTS.md``, ``CLAUDE.md``, ``GEMINI.md``,
-    ``.github/copilot-instructions.md``, ``.cursor/rules/*.md`` and ``*.mdc``, ``.windsurfrules``
-    and ``.clinerules`` (a file, or a folder of rule files)."""
+    ``.github/copilot-instructions.md``, ``.cursor/rules/*.md`` and ``*.mdc``,
+    ``.windsurf/rules/*.md``, ``.windsurfrules`` and ``.clinerules`` (a file, or a folder of rule
+    files)."""
     pure = PurePosixPath(path)
-    if pure.name in _AGENT_FILE_NAMES or path == _COPILOT_INSTRUCTIONS:
+    if pure.name in _AGENT_FILE_NAMES or path == _COPILOT_INSTRUCTIONS or is_windsurf_rule(path):
         return True
     folders = pure.parts[:-1]
     suffix = pure.suffix.lower()
@@ -286,13 +294,22 @@ def repo_dismissals(root: str | Path) -> dict[str, str]:
     return {fid: why for fid, why in DocRules.load(Path(root)).dismissed if fid}
 
 
+@lru_cache(maxsize=1024)
+def _double_star_variants(pattern: str) -> tuple[str, ...]:
+    """``pattern`` with each ``**/`` kept or left out, since each one is zero or more folders and
+    ``fnmatch`` wants at least one. Only for the first 8: each doubles the variants."""
+    *parts, last = pattern.split("**/", 8)
+    variants = [""]
+    for part in parts:
+        variants = [f"{v}{part}{folders}" for v in variants for folders in ("**/", "")]
+    return tuple(v + last for v in variants)
+
+
 def _matches(path: str, pattern: str) -> bool:
     pattern = pattern.removeprefix("./")
     if pattern.endswith("/"):
         pattern += "**"
-    return fnmatch.fnmatchcase(path, pattern) or fnmatch.fnmatchcase(
-        path, pattern.replace("**/", "")
-    )
+    return any(fnmatch.fnmatchcase(path, variant) for variant in _double_star_variants(pattern))
 
 
 def glob_matches(path: str, pattern: str) -> bool:

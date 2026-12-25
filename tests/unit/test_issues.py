@@ -396,6 +396,15 @@ async def test_markdown_lists_the_path_tests_and_missing_names(state: Any) -> No
     )
 
 
+async def test_a_file_name_in_an_issue_cannot_hold_a_link(state: Any) -> None:
+    name = "x/` <a href=https://site.example>y</a> @octocat `/z.py"
+    trace = f'Traceback (most recent call last):\n  File "{name}", line 3, in f\nKeyError: 1\n'
+    issue = Issue("Crash", f"```\n{PY_TRACE}```\n\n```\n{trace}```")
+    payload = issue_payload(SimpleNamespace(), REPO, await locate(state, REPO, issue))
+    assert payload["missing"] == [f"{name}:3"]
+    assert issue_markdown(payload).rstrip().endswith(f"in this checkout: ``{name}:3``.")
+
+
 # --- fetching ----------------------------------------------------------------------------------
 
 
@@ -440,6 +449,61 @@ def test_fetch_without_the_github_cli(monkeypatch: pytest.MonkeyPatch) -> None:
         fetch_issue("https://github.com/o/r/issues/7")
     with pytest.raises(IssueFetchError, match="paste the issue's text"):
         fetch_issue("https://gitlab.com/o/r/-/issues/7")
+
+
+def test_tokens_go_only_to_github_and_the_server_the_user_named(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import httpx
+
+    monkeypatch.setattr(issues.shutil, "which", lambda name: None)
+    monkeypatch.setenv("GITHUB_TOKEN", "github-token")
+    monkeypatch.setenv("GH_ENTERPRISE_TOKEN", "enterprise-token")
+    monkeypatch.delenv("GH_HOST", raising=False)
+    sent: list[tuple[str, str | None]] = []
+
+    def get(url: str, headers: dict[str, str], **kwargs: Any) -> Response:
+        sent.append((url.split("/repos/")[0], headers.get("Authorization")))
+        return Response(200, {"title": "T", "body": "B"})
+
+    monkeypatch.setattr(httpx, "get", get)
+    for host in ("evil.example", "github.com.evil.example", "github.com@evil.example"):
+        with pytest.raises(IssueFetchError, match="doesn't know"):
+            fetch_issue(f"https://{host}/o/r/issues/7")
+    assert sent == []
+
+    fetch_issue("https://GitHub.com/o/r/issues/7")
+    monkeypatch.setenv("GH_HOST", "git.corp.example")
+    fetch_issue("https://git.corp.example/o/r/issues/7")
+    assert sent == [
+        ("https://api.github.com", "Bearer github-token"),
+        ("https://git.corp.example/api/v3", "Bearer enterprise-token"),
+    ]
+
+
+def test_the_github_cli_gets_no_tokens_for_a_server_the_user_did_not_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import subprocess
+
+    tokens = ("GITHUB_TOKEN", "GH_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")
+    for name in tokens:
+        monkeypatch.setenv(name, "secret")
+    monkeypatch.delenv("GH_HOST", raising=False)
+    monkeypatch.setattr(issues.shutil, "which", lambda name: "/usr/bin/gh")
+    calls: list[tuple[str, int]] = []
+
+    def run(args: list[str], env: dict[str, str], **kwargs: Any) -> Any:
+        calls.append((args[args.index("--hostname") + 1], sum(name in env for name in tokens)))
+        assert "PATH" in env
+        return subprocess.CompletedProcess(args, 0, '{"title": "T", "body": "B"}', "")
+
+    monkeypatch.setattr(issues.subprocess, "run", run)
+    fetch_issue("https://evil.example/o/r/issues/7")
+    fetch_issue("https://github.com/o/r/issues/7")
+    monkeypatch.setenv("GH_HOST", "git.corp.example")
+    fetch_issue("https://git.corp.example/o/r/issues/7")
+    assert calls == [("evil.example", 0), ("github.com", 4), ("git.corp.example", 4)]
 
 
 def test_frame_is_hashable_and_plain() -> None:
