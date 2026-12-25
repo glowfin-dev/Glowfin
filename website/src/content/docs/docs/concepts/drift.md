@@ -252,9 +252,9 @@ stands only if both answers say the statement is wrong and quote the code that r
 Models lean towards agreeing with the question they are asked, and a small model's answer can
 turn on which code it reads first.
 
-**Stable verdicts.** Verdicts are asked for at temperature 0, so the same evidence gets the same
-verdict. A reply that isn't valid JSON is read verdict by verdict, and statements a reply leaves
-out are asked once more.
+**Stable verdicts.** Where the model takes a temperature, verdicts are asked for at temperature 0,
+so the same evidence gets the same verdict. A reply that isn't valid JSON is read verdict by
+verdict, and statements a reply leaves out are asked once more.
 
 **Remembering verdicts.** Each verdict is kept with the code lines it was judged on. A later run
 reuses it at no cost while the statement, its paragraph and those lines are unchanged, and spends
