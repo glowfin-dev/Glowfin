@@ -33,7 +33,7 @@ _LIST_MARKER_RE = re.compile(r"^(?:[-*+]|\d+[.)])\s+")
 _LEADING_CITES_RE = re.compile(r"^(?:\s*\[[^\[\]\s:]+:\d+(?:-\d+)?\][\s,;.、，；،؛。！？।॥؟۔｡]*)+")
 # Keep punctuation runs together so a following citation attaches to the whole sentence.
 SENTENCE_ENDS = ".!?。！？।॥؟۔｡"
-_BOUNDARY_RE = re.compile(r"[.!?](?=\s)|[。！？।॥؟۔｡][!?。！？।॥؟۔｡]*")
+_BOUNDARY_RE = re.compile(r"[.!?](?=\s|[*）」』”»«“\"])|[。！？।॥؟۔｡][!?。！？।॥؟۔｡]*")
 _ABBREVIATIONS = ("e.g.", "i.e.", "etc.", "vs.", "cf.", "approx.")
 # Only uncited text needs a minimum length to distinguish claims from fragments.
 _MIN_CLAIM_WORDS = 3
@@ -75,20 +75,25 @@ class AnswerSentence:
         return _has_claim_words(self.text)
 
 
+def is_han_or_kana(ch: str) -> bool:
+    """These letters can border other words without intervening spaces."""
+    return unicodedata.name(ch, "").startswith(
+        (
+            "CJK UNIFIED IDEOGRAPH",
+            "CJK COMPATIBILITY IDEOGRAPH",
+            "HIRAGANA LETTER",
+            "KATAKANA LETTER",
+        )
+    )
+
+
 def _has_claim_words(text: str) -> bool:
     """Count Han and kana letters individually and keep combining marks with their word."""
     count = 0
     in_word = False
     for ch in text:
         if ch.isalpha() or ch == "_":
-            separate = unicodedata.name(ch, "").startswith(
-                (
-                    "CJK UNIFIED IDEOGRAPH",
-                    "CJK COMPATIBILITY IDEOGRAPH",
-                    "HIRAGANA LETTER",
-                    "KATAKANA LETTER",
-                )
-            )
+            separate = is_han_or_kana(ch)
             if separate or not in_word:
                 count += 1
                 if count >= _MIN_CLAIM_WORDS:
@@ -106,19 +111,21 @@ def _inside_quote(prefix: str) -> bool:
     """Ignore quote marks inside code and recognise “ as either opener or closer."""
     closing: list[str] = []
     in_code = False
-    for char in prefix:
+    for index, char in enumerate(prefix):
         if char == "`":
             in_code = not in_code
         elif not in_code:
             if closing and char in closing[-1]:
                 closing.pop()
+            elif char == "»" and prefix[index + 1 : index + 2].isspace():
+                continue  # Menu breadcrumb, as in File » Open.
             elif char in _QUOTES:
                 closing.append(_QUOTES[char])
     return in_code or bool(closing)
 
 
-# A closing delimiter before a citation belongs to the sentence it closes.
-_CITED_CLOSERS = re.compile(r'(?:\*\*|[）」』”»«“"])+(?=\s*\[)')
+_CLOSERS = re.compile(r'[）」』”»«“"]+')
+_EMPHASIS = re.compile(r"\*{1,3}")
 
 
 def _split_line(line: str) -> list[str]:
@@ -126,9 +133,18 @@ def _split_line(line: str) -> list[str]:
     start = 0
     for match in _BOUNDARY_RE.finditer(line):
         end = match.end()
-        closer = _CITED_CLOSERS.match(line, end)
-        if closer:
-            end = closer.end()
+        # Only consume a quote if it closes an existing pair. An opening quote
+        # may instead start the next sentence with its own citation.
+        closer = _CLOSERS.match(line, end)
+        if closer and _inside_quote(line[start:end]):
+            after = line[closer.end() :].lstrip()
+            if after.startswith("[") or closer.group().endswith("）"):
+                end = closer.end()
+        emphasis = _EMPHASIS.match(line, end)
+        if emphasis and emphasis.group() in line[start:end]:
+            end = emphasis.end()
+        if end == match.end() and match.group() in ".!?" and not line[end : end + 1].isspace():
+            continue
         candidate = line[start:end]
         if candidate.lower().endswith(_ABBREVIATIONS) or _inside_quote(candidate):
             continue

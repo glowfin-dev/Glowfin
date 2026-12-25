@@ -274,3 +274,29 @@ def test_closing_marks_stay_with_cited_sentence(text: str) -> None:
 
 def test_fullwidth_parentheses_protect_internal_punctuation() -> None:
     assert len(split_answer("結果（例。補足）を返す [C1:2]。")) == 1
+
+
+@pytest.mark.parametrize("quoted", ['"[C1:2]"', "“[C1:2]”", "«[C1:2]»", "»[C1:2]«"])
+def test_opening_quote_does_not_hide_uncited_sentence(quoted: str) -> None:
+    first, second = split_answer(f"第一句。{quoted}第二句。")
+    assert not first.citations and second.citations
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Click File » Open. Next sentence.",
+        "結果（完了。）次の文は根拠なし。",
+        "Funkcja „load.” [C1:2] Potem usuwa pliki.",
+        "**Default port is 8000.** [C1:2] Next sentence.",
+    ],
+)
+def test_delimiters_do_not_hide_next_sentence(text: str) -> None:
+    assert len(split_answer(text)) == 2
+
+
+@pytest.mark.parametrize("marker", ["*", "**", "***"])
+def test_emphasis_closes_before_next_line_citation(marker: str) -> None:
+    first, second = split_answer(f"{marker}默认端口是八千。{marker}\n[C1:2]次の文は根拠なし。")
+    assert first.citations and first.raw.startswith(f"{marker}默认端口是八千。{marker}")
+    assert second.is_claim and not second.citations

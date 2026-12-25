@@ -231,3 +231,10 @@ def test_stream_keeps_citation_after_bold_closer(tmp_path: Path) -> None:
     for char in "**默认端口是八千。** [C1:10]":
         released.extend(stream.feed(char))
     assert released + stream.finish() == ["**默认端口是八千。** [cfg.py:10]"]
+
+
+def test_mixed_script_identifiers_are_not_truncated() -> None:
+    from glowfin.generation.identifiers import identifiers
+
+    assert identifiers("café_name naïveFoo straße_id привет_world foo_baré") == set()
+    assert identifiers("使用made_up_name返回结果") == {"made_up_name"}

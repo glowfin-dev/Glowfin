@@ -126,10 +126,7 @@ class SentenceStream:
         # The last sentence may still be growing. An unfinished citation can also
         # attach to the preceding sentence, but earlier sentences are ready.
         ready = len(sentences) - 1
-        if sentences and (
-            sentences[-1].raw in {"*", "**"}
-            or (sentences[-1].raw.startswith("[") and "]" not in sentences[-1].raw)
-        ):
+        if sentences and (sentences[-1].raw.startswith("[") and "]" not in sentences[-1].raw):
             ready -= 1
         return self._decide([s.raw for s in sentences[self._done : max(ready, 0)]])
 
