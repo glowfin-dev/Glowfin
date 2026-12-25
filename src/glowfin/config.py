@@ -230,6 +230,7 @@ class Config(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
+        env_ignore_empty=True,  # Compose passes empty strings for unset provider keys.
         extra="ignore",
         case_sensitive=False,
     )
@@ -342,9 +343,10 @@ class _LLMEnvSource(PydanticBaseSettingsSource):
         values: dict[str, str | None] = {}
         if Path(".env").is_file():
             values.update(dotenv_values(".env"))
-        values.update(os.environ)
         generation = {
-            key: value for var, key in _LLM_ENV_VARS.items() if (value := values.get(var))
+            key: value
+            for var, key in _LLM_ENV_VARS.items()
+            if (value := os.environ.get(var) or values.get(var))
         }
         return {"generation": generation} if generation else {}
 
