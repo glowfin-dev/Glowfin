@@ -144,6 +144,8 @@ runs:
         if [ -n "$VERSION" ]; then spec="glowfin==$VERSION"; else spec="$ACTION_PATH"; fi
         uv tool install --quiet "$spec"
         uv tool dir --bin >> "$GITHUB_PATH"
+        # Always run it with -P: without it, Python imports the checked-out repository's own files
+        # (a json.py in its root, for example) instead of its standard library.
         echo "GLOWFIN_PYTHON=$(uv tool dir)/glowfin/bin/python" >> "$GITHUB_ENV"
 
     - name: Restore the index, models and verdict cache
@@ -170,7 +172,7 @@ runs:
         file="$RUNNER_TEMP/glowfin-dismissed.txt"
         args=(--repo "$REPO")
         if [ -n "$PR" ]; then args+=(--pr "$PR"); fi
-        "$GLOWFIN_PYTHON" -m glowfin.drift.github dismissed "${args[@]}" > "$file" || : > "$file"
+        "$GLOWFIN_PYTHON" -P -m glowfin.drift.github dismissed "${args[@]}" > "$file" || : > "$file"
         echo "file=$file" >> "$GITHUB_OUTPUT"
         n=$(grep -c . "$file" || true)
         if [ "$n" != "0" ]; then echo "Dismissed in comments: $n finding(s)."; fi
@@ -201,7 +203,7 @@ runs:
         # The key goes in the variable the chosen backend reads (GROQ_API_KEY for groq, ...).
         if [ -n "${GLOWFIN_LLM_API_KEY:-}" ]; then
           code='from glowfin.config import get_config; from glowfin.user_config import KEY_VARS'
-          var=$("$GLOWFIN_PYTHON" -c "$code; print(KEY_VARS.get(get_config().generation.llm_backend, ''))")
+          var=$("$GLOWFIN_PYTHON" -P -c "$code; print(KEY_VARS.get(get_config().generation.llm_backend, ''))")
           if [ -n "$var" ]; then export "$var=$GLOWFIN_LLM_API_KEY"; fi
         fi
         if [ "$(git -C "$INPUT_PATH" rev-parse --is-shallow-repository 2>/dev/null)" = "true" ]; then
@@ -227,7 +229,7 @@ runs:
         else
           glowfin drift "${args[@]}" > /dev/null
         fi
-        count() { "$GLOWFIN_PYTHON" -m glowfin.drift.github count --report "$out.json" "$@"; }
+        count() { "$GLOWFIN_PYTHON" -P -m glowfin.drift.github count --report "$out.json" "$@"; }
         problems=$(count --level "$FAIL_ON")
         listed=$(count)
         cat "$out.md" >> "$GITHUB_STEP_SUMMARY"
@@ -260,7 +262,7 @@ runs:
         marker='<!-- glowfin-drift -->'
         body="$RUNNER_TEMP/glowfin-comment.md"
         # GitHub comments hold at most 65,536 characters.
-        python3 - "$REPORT" "$body" "$marker" <<'PY'
+        "$GLOWFIN_PYTHON" -P - "$REPORT" "$body" "$marker" <<'PY'
         import sys
         report, body, marker = sys.argv[1:]
         text = open(report, encoding="utf-8").read()
@@ -294,7 +296,7 @@ runs:
         SHA: ${{ github.event.pull_request.head.sha }}
         REPORT: ${{ steps.drift.outputs.json }}
       run: |
-        "$GLOWFIN_PYTHON" -m glowfin.drift.github suggest \
+        "$GLOWFIN_PYTHON" -P -m glowfin.drift.github suggest \
           --report "$REPORT" --repo "$REPO" --pr "$PR" --sha "$SHA"
 
     - name: Open or update the pull request with the fixes
@@ -308,7 +310,7 @@ runs:
         REPORT: ${{ steps.drift.outputs.json }}
         RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       run: |
-        mapfile -t files < <("$GLOWFIN_PYTHON" -m glowfin.drift.github fixed-files --report "$REPORT")
+        mapfile -t files < <("$GLOWFIN_PYTHON" -P -m glowfin.drift.github fixed-files --report "$REPORT")
         cd "$INPUT_PATH"
         if [ "${#files[@]}" -eq 0 ] || git diff --quiet -- "${files[@]}"; then
           echo "No certain fixes to propose."
@@ -316,7 +318,7 @@ runs:
         fi
         branch="glowfin/docs-drift"
         body="$RUNNER_TEMP/glowfin-fix-pr.md"
-        "$GLOWFIN_PYTHON" -m glowfin.drift.github pr-body --report "$REPORT" --run-url "$RUN_URL" > "$body"
+        "$GLOWFIN_PYTHON" -P -m glowfin.drift.github pr-body --report "$REPORT" --run-url "$RUN_URL" > "$body"
         git config user.name "github-actions[bot]"
         git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
         git checkout -q -B "$branch"
@@ -344,7 +346,7 @@ runs:
         REPORT: ${{ steps.drift.outputs.markdown }}
         RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       run: |
-        "$GLOWFIN_PYTHON" -m glowfin.drift.github issue \
+        "$GLOWFIN_PYTHON" -P -m glowfin.drift.github issue \
           --markdown "$REPORT" --repo "$REPO" --problems "$LISTED" --run-url "$RUN_URL"
 
     - name: Fail on drift
