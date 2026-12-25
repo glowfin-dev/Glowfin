@@ -385,6 +385,67 @@ def test_ocaml_calls_to_local_names_are_left_out(
     assert ("run" in {r.name for r in parsed.references}) is called
 
 
+def test_dart_object_creation_and_cascades(parser: TreeSitterParser) -> None:
+    source = """void build() {
+  const Text('x');
+  new Foo();
+  Foo<int>.named();
+  const ui.Card<String>.small();
+  widget.controller..addListener(cb)..dispose();
+}
+"""
+    parsed = parser.parse_file("widget.dart", source, "dart")
+    assert [(r.name, r.qualifier) for r in parsed.references] == [
+        ("Text", ""),
+        ("Foo", ""),
+        ("named", "Foo"),
+        ("small", "ui.Card"),
+        ("addListener", "widget.controller"),
+        ("dispose", "widget.controller"),
+    ]
+
+
+def test_dart_initializer_calls(parser: TreeSitterParser) -> None:
+    source = """class Foo extends Base {
+  Foo() : _c = Controller(), super(key: k);
+  Foo.named() : _c = Other(), super.named() { run(); }
+}
+"""
+    parsed = parser.parse_file("foo.dart", source, "dart")
+    assert [(r.name, r.qualifier) for r in parsed.references] == [
+        ("Controller", ""),
+        ("super", ""),
+        ("Other", ""),
+        ("named", "super"),
+        ("run", ""),
+    ]
+
+
+def test_dart_receiver_preserves_string_whitespace(parser: TreeSitterParser) -> None:
+    source = """void f() {
+  'hello world'.split(' ');
+  (value ?? "a  b").trim();
+  'a b'..toUpperCase();
+}
+"""
+    parsed = parser.parse_file("foo.dart", source, "dart")
+    assert [(r.name, r.qualifier) for r in parsed.references] == [
+        ("split", "'hello world'"),
+        ("trim", '(value ?? "a  b")'),
+        ("toUpperCase", "'a b'"),
+    ]
+
+
+def test_dart_expression_receivers(parser: TreeSitterParser) -> None:
+    source = "void f() { 'a,b'.split(','); this.refresh(); (a ?? b).start(); }"
+    parsed = parser.parse_file("foo.dart", source, "dart")
+    assert [(r.name, r.qualifier) for r in parsed.references] == [
+        ("split", "'a,b'"),
+        ("refresh", "this"),
+        ("start", "(a??b)"),
+    ]
+
+
 def test_dart_definitions_and_calls(parser: TreeSitterParser) -> None:
     source = """\
 class MyWidget {
@@ -560,3 +621,16 @@ def test_dart_method_doc_comment_and_override() -> None:
     assert method.kind == "method"
     assert method.start_line == 2
     assert "Builds the widget tree." in method.docstring
+
+
+def test_dart_export_conditional_and_deferred_imports(parser: TreeSitterParser) -> None:
+    source = """export 'src/widget.dart';
+import 'a.dart' if (dart.library.io) 'b.dart' as platform;
+import 'lazy.dart' deferred as lazy;
+"""
+    parsed = parser.parse_file("app.dart", source, "dart")
+    assert [(i.name, i.module) for i in parsed.imports] == [
+        ("export src/widget.dart", "src/widget.dart"),
+        ("platform", "a.dart"),
+        ("lazy", "lazy.dart"),
+    ]

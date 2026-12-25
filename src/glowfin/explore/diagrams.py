@@ -23,7 +23,14 @@ from dataclasses import asdict, dataclass, field, replace
 from typing import Any
 
 from glowfin.retrieval.router import in_test_module, is_test_path
-from glowfin.storage.symbols import DefRow, RefRow, SymbolTable, first_overloads, overloads_of
+from glowfin.storage.symbols import (
+    DefRow,
+    RefRow,
+    SymbolTable,
+    first_overloads,
+    overloads_of,
+    prefer_dart_classes,
+)
 
 # Definitions that aren't code: Markdown sections, config keys, build targets, notebook cells.
 NON_CODE_KINDS = frozenset(
@@ -165,6 +172,8 @@ def find_definition(table: SymbolTable, target: str) -> DefRow:
         raise DiagramError(f"No function, class or method named {target!r} in the index.")
     exact = [d for d in found if target in (d.name, d.qualified_name)] or found
     preferred = [d for d in exact if not is_test_path(d.file)] or exact
+    if "." not in target:
+        preferred = prefer_dart_classes(preferred)
     unique = first_overloads(list({(d.file, d.start): d for d in preferred}.values()))
     if len(unique) == 1:
         return unique[0]

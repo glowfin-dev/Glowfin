@@ -216,7 +216,14 @@ _CALL_TYPES: dict[str, set[str]] = {
     "objc": {"call_expression", "message_expression"},
     "bash": {"command"},
     "ocaml": {"application_expression", "infix_expression"},
-    "dart": {"selector"},
+    "dart": {
+        "selector",
+        "const_object_expression",
+        "new_expression",
+        "cascade_section",
+        "initializer_list_entry",
+        "redirection",
+    },
 }
 
 # Kinds that hold other definitions; a function directly inside a class-like one is a method.
@@ -454,6 +461,10 @@ class _Extractor:
                     and i + 1 < len(children)
                     and children[i + 1].type == "function_body"
                 ):
+                    # A constructor with a body keeps its initializers inside the signature.
+                    for part in child.named_children:
+                        if part.type == "initializers":
+                            self._collect(part, definition)
                     func_body = children[i + 1]
                     definition.end_line = func_body.end_point[0] + 1
                     definition.children = self._collect(func_body, definition)
@@ -726,35 +737,66 @@ class _Extractor:
 
     # --- references and imports -----------------------------------------------------------
 
+    def _dart_receiver(self, cur: Node | None) -> str:
+        parts: list[str] = []
+        while cur is not None and cur.type == "selector":
+            if not any(c.type == "type_arguments" for c in cur.named_children):
+                parts.append(self._text(cur).lstrip("?."))
+            cur = cur.prev_named_sibling
+        if cur is not None:
+            parts.append(self._text(cur))
+        return ".".join(reversed(parts))
+
+    def _dart_reference(self, node: Node) -> None:
+        qualifier = ""
+        if node.type in {"const_object_expression", "new_expression"}:
+            parts = [
+                self._text(c)
+                for c in node.named_children
+                if c.type in {"type_identifier", "identifier"}
+            ]
+            if not parts:
+                return
+            name = parts.pop()
+            qualifier = ".".join(parts)
+        elif node.type in {"initializer_list_entry", "redirection"}:
+            parts = [
+                self._text(c)
+                for c in node.named_children
+                if c.type in {"super", "this", "identifier"}
+            ]
+            if not parts:
+                return  # Field initializer calls are visited as ordinary selectors.
+            name = parts.pop()
+            qualifier = ".".join(parts)
+        elif node.type == "cascade_section":
+            if len(node.named_children) < 2 or node.named_children[1].type != "argument_part":
+                return
+            name = self._text(node.named_children[0])
+            prev = node.prev_named_sibling
+            while prev is not None and prev.type == "cascade_section":
+                prev = prev.prev_named_sibling
+            qualifier = self._dart_receiver(prev)
+        else:
+            if not any(c.type == "argument_part" for c in node.named_children):
+                return
+            prev = node.prev_named_sibling
+            if prev is None or prev.type not in {"identifier", "selector"}:
+                return
+            name = self._text(prev).lstrip("?.")
+            if prev.type == "selector":
+                qualifier = self._dart_receiver(prev.prev_named_sibling)
+        if _IDENT_RE.fullmatch(name):
+            # Whitespace inside a Dart string is part of its value, including in expressions.
+            if "'" not in qualifier and '"' not in qualifier:
+                qualifier = _WS_RE.sub("", qualifier)
+            self.references.append(Reference(name, qualifier[:80], node.start_point[0] + 1))
+
     def _reference(self, node: Node) -> None:
         if self.language == "ocaml":
             return self._ocaml_reference(node)
         if self.grammar == "dart":
-            if not any(c.type == "argument_part" for c in node.named_children):
-                return  # skip `.field` or `[index]` selectors
-            prev = node.prev_named_sibling
-            if prev is None:
-                return
-            if prev.type == "identifier":
-                name, qualifier = self._text(prev), ""
-            elif prev.type == "selector":
-                parts: list[str] = []
-                cur = prev.prev_named_sibling
-                while cur is not None and cur.type == "selector":
-                    parts.append(self._text(cur).lstrip("?."))
-                    cur = cur.prev_named_sibling
-                if cur is not None and cur.type == "identifier":
-                    parts.append(self._text(cur))
-                parts.reverse()
-                qualifier = ".".join(parts)
-                name = self._text(prev).lstrip("?.")
-            else:
-                return
-            if _IDENT_RE.fullmatch(name):
-                self.references.append(
-                    Reference(name, _WS_RE.sub("", qualifier)[:80], node.start_point[0] + 1)
-                )
-            return
+            return self._dart_reference(node)
         callee: Node | None
         if node.type == "message_expression":  # Objective-C: `[receiver doThing:value]`
             callee = node
@@ -913,18 +955,25 @@ class _Extractor:
                 self.imports.append(Import(name, module, name))
         elif self.grammar == "dart" and node.type == "import_or_export":
             for child in node.named_children:
-                if child.type != "library_import":
+                if child.type == "library_export":
+                    spec: Node | None = child
+                elif child.type == "library_import":
+                    spec = next(
+                        (c for c in child.named_children if c.type == "import_specification"),
+                        None,
+                    )
+                else:
                     continue
-                spec = next(
-                    (c for c in child.named_children if c.type == "import_specification"),
-                    None,
-                )
                 if spec is None:
                     continue
+                # Deferred imports have a direct URI. For conditional directives use the
+                # default URI, not the platform conditions and alternative URIs.
                 uri_node = next(
-                    (c for c in spec.named_children if c.type == "configurable_uri"),
+                    (c for c in spec.named_children if c.type in {"configurable_uri", "uri"}),
                     None,
                 )
+                if uri_node is not None and uri_node.type == "configurable_uri":
+                    uri_node = next((c for c in uri_node.named_children if c.type == "uri"), None)
                 if uri_node is None:
                     continue
                 module = self._text(uri_node).strip("'\"")
@@ -934,6 +983,9 @@ class _Extractor:
                 )
                 if module:
                     name = self._text(alias_node) if alias_node is not None else module
+                    if child.type == "library_export":
+                        # Keep exports distinct from imports of the same URI in storage.
+                        name = f"export {module}"
                     self.imports.append(Import(name, module))
 
     def _python_import(self, node: Node) -> None:
