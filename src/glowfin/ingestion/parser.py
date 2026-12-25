@@ -213,7 +213,14 @@ _CALL_TYPES: dict[str, set[str]] = {
     "objc": {"call_expression", "message_expression"},
     "bash": {"command"},
     "ocaml": {"application_expression", "infix_expression"},
-    "dart": {"selector"},
+    "dart": {
+        "selector",
+        "const_object_expression",
+        "new_expression",
+        "cascade_section",
+        "initializer_list_entry",
+        "redirection",
+    },
 }
 
 # Kinds that hold other definitions; a function directly inside a class-like one is a method.
@@ -440,6 +447,10 @@ class _Extractor:
                     and i + 1 < len(children)
                     and children[i + 1].type == "function_body"
                 ):
+                    # A constructor with a body keeps its initializers inside the signature.
+                    for part in child.named_children:
+                        if part.type == "initializers":
+                            self._collect(part, definition)
                     func_body = children[i + 1]
                     definition.end_line = func_body.end_point[0] + 1
                     definition.children = self._collect(func_body, definition)
@@ -710,35 +721,65 @@ class _Extractor:
 
     # --- references and imports -----------------------------------------------------------
 
+    def _dart_receiver(self, cur: Node | None) -> str:
+        parts: list[str] = []
+        while cur is not None and cur.type == "selector":
+            if not any(c.type == "type_arguments" for c in cur.named_children):
+                parts.append(self._text(cur).lstrip("?."))
+            cur = cur.prev_named_sibling
+        if cur is not None:
+            parts.append(self._text(cur))
+        return ".".join(reversed(parts))
+
+    def _dart_reference(self, node: Node) -> None:
+        qualifier = ""
+        if node.type in {"const_object_expression", "new_expression"}:
+            parts = [
+                self._text(c)
+                for c in node.named_children
+                if c.type in {"type_identifier", "identifier"}
+            ]
+            if not parts:
+                return
+            name = parts.pop()
+            qualifier = ".".join(parts)
+        elif node.type in {"initializer_list_entry", "redirection"}:
+            parts = [
+                self._text(c)
+                for c in node.named_children
+                if c.type in {"super", "this", "identifier"}
+            ]
+            if not parts:
+                return  # Field initializer calls are visited as ordinary selectors.
+            name = parts.pop()
+            qualifier = ".".join(parts)
+        elif node.type == "cascade_section":
+            if len(node.named_children) < 2 or node.named_children[1].type != "argument_part":
+                return
+            name = self._text(node.named_children[0])
+            prev = node.prev_named_sibling
+            while prev is not None and prev.type == "cascade_section":
+                prev = prev.prev_named_sibling
+            qualifier = self._dart_receiver(prev)
+        else:
+            if not any(c.type == "argument_part" for c in node.named_children):
+                return
+            prev = node.prev_named_sibling
+            if prev is None or prev.type not in {"identifier", "selector"}:
+                return
+            name = self._text(prev).lstrip("?.")
+            if prev.type == "selector":
+                qualifier = self._dart_receiver(prev.prev_named_sibling)
+        if _IDENT_RE.fullmatch(name):
+            self.references.append(
+                Reference(name, _WS_RE.sub("", qualifier)[:80], node.start_point[0] + 1)
+            )
+
     def _reference(self, node: Node) -> None:
         if self.language == "ocaml":
             return self._ocaml_reference(node)
         if self.grammar == "dart":
-            if not any(c.type == "argument_part" for c in node.named_children):
-                return  # skip `.field` or `[index]` selectors
-            prev = node.prev_named_sibling
-            if prev is None:
-                return
-            if prev.type == "identifier":
-                name, qualifier = self._text(prev), ""
-            elif prev.type == "selector":
-                parts: list[str] = []
-                cur = prev.prev_named_sibling
-                while cur is not None and cur.type == "selector":
-                    parts.append(self._text(cur).lstrip("?."))
-                    cur = cur.prev_named_sibling
-                if cur is not None and cur.type == "identifier":
-                    parts.append(self._text(cur))
-                parts.reverse()
-                qualifier = ".".join(parts)
-                name = self._text(prev).lstrip("?.")
-            else:
-                return
-            if _IDENT_RE.fullmatch(name):
-                self.references.append(
-                    Reference(name, _WS_RE.sub("", qualifier)[:80], node.start_point[0] + 1)
-                )
-            return
+            return self._dart_reference(node)
         callee: Node | None
         if node.type == "message_expression":  # Objective-C: `[receiver doThing:value]`
             callee = node

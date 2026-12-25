@@ -385,6 +385,52 @@ def test_ocaml_calls_to_local_names_are_left_out(
     assert ("run" in {r.name for r in parsed.references}) is called
 
 
+def test_dart_object_creation_and_cascades(parser: TreeSitterParser) -> None:
+    source = """void build() {
+  const Text('x');
+  new Foo();
+  Foo<int>.named();
+  const ui.Card<String>.small();
+  widget.controller..addListener(cb)..dispose();
+}
+"""
+    parsed = parser.parse_file("widget.dart", source, "dart")
+    assert [(r.name, r.qualifier) for r in parsed.references] == [
+        ("Text", ""),
+        ("Foo", ""),
+        ("named", "Foo"),
+        ("small", "ui.Card"),
+        ("addListener", "widget.controller"),
+        ("dispose", "widget.controller"),
+    ]
+
+
+def test_dart_initializer_calls(parser: TreeSitterParser) -> None:
+    source = """class Foo extends Base {
+  Foo() : _c = Controller(), super(key: k);
+  Foo.named() : _c = Other(), super.named() { run(); }
+}
+"""
+    parsed = parser.parse_file("foo.dart", source, "dart")
+    assert [(r.name, r.qualifier) for r in parsed.references] == [
+        ("Controller", ""),
+        ("super", ""),
+        ("Other", ""),
+        ("named", "super"),
+        ("run", ""),
+    ]
+
+
+def test_dart_expression_receivers(parser: TreeSitterParser) -> None:
+    source = "void f() { 'a,b'.split(','); this.refresh(); (a ?? b).start(); }"
+    parsed = parser.parse_file("foo.dart", source, "dart")
+    assert [(r.name, r.qualifier) for r in parsed.references] == [
+        ("split", "'a,b'"),
+        ("refresh", "this"),
+        ("start", "(a??b)"),
+    ]
+
+
 def test_dart_definitions_and_calls(parser: TreeSitterParser) -> None:
     source = """\
 class MyWidget {

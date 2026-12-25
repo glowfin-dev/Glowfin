@@ -660,6 +660,31 @@ def test_dart_import_resolution() -> None:
     assert "bar" not in table.imports["lib/src/main.dart"]
 
 
+def test_dart_call_prefers_class_over_unnamed_constructor() -> None:
+    cls = DefRow("foo.dart", "Foo", "", "class", 1, 5, None)
+    ctor = DefRow("foo.dart", "Foo", "Foo", "constructor", 2, 2, None)
+    table = SymbolTable([cls, ctor], [], [("main.dart", "foo.dart", "foo.dart", "")])
+    assert table.resolve(RefRow("main.dart", None, "Foo", "", 3)) == cls
+
+
+def test_dart_builtin_members_are_language_specific() -> None:
+    for name in (
+        "cancel",
+        "listen",
+        "dispose",
+        "addListener",
+        "removeListener",
+        "firstWhere",
+        "complete",
+        "whereType",
+    ):
+        dart = DefRow("other.dart", name, "Other", "method", 1, 2, None)
+        python = DefRow("other.py", name, "Other", "method", 1, 2, None)
+        table = SymbolTable([dart, python], [], [])
+        assert table.resolve(RefRow("main.dart", None, name, "_sub", 3)) is None
+        assert table.resolve(RefRow("main.py", None, name, "_sub", 3)) == python
+
+
 def test_dart_package_import_matches_package_name() -> None:
     table = SymbolTable(
         defs=[

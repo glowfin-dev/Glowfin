@@ -95,6 +95,13 @@ BUILTIN_MEMBERS = frozenset(
         "or_insert_with", "or_default", "get_mut", "as_slice", "into_inner",
     }
 )  # fmt: skip
+_DART_BUILTIN_MEMBERS = frozenset(
+    {
+        "cancel", "listen", "dispose", "addListener", "removeListener", "firstWhere",
+        "complete", "whereType", "lastWhere", "singleWhere", "notifyListeners",
+        "completeError", "toList", "toSet", "setState",
+    }
+)  # fmt: skip
 _OBJC_BUILTIN_MEMBERS = frozenset(
     {
         "alloc", "init", "new", "copy", "mutableCopy", "description", "isEqual:", "count",
@@ -441,6 +448,8 @@ class SymbolTable:
             return self._ocaml_resolve(ref)
         family = _language_family(ref.file)
         candidates = _same_language(self.by_name.get(ref.name, []), ref.file)
+        if family == "dart" and len(candidates) > 1:
+            candidates = prefer_dart_classes(candidates)
         if family == "objc" and ref.qualifier:
             candidates = [d for d in candidates if _language_family(d.file) != "c"]
         candidates = first_overloads(candidates)
@@ -486,6 +495,8 @@ class SymbolTable:
             builtin = ref.name in BUILTIN_MEMBERS or (
                 family == "objc" and ref.name in _OBJC_BUILTIN_MEMBERS
             )
+            if family == "dart" and ref.name in _DART_BUILTIN_MEMBERS:
+                builtin = True
             if builtin and not _named_after(ref.qualifier, target.parent):
                 return None
             if family == "go" and root not in imported:
@@ -872,6 +883,16 @@ def _ocaml_path(file: str, inside: str) -> list[str]:
 
 def _language_family(path: str) -> str | None:
     return _LANGUAGE_FAMILIES.get(posixpath.splitext(path)[1].lower())
+
+
+def prefer_dart_classes(defs: list[DefRow]) -> list[DefRow]:
+    """Foo() names the class when both Foo and its unnamed constructor are indexed."""
+    classes = {(d.file, d.name) for d in defs if d.kind == "class" and d.file.endswith(".dart")}
+    return [
+        d
+        for d in defs
+        if not (d.kind == "constructor" and d.parent == d.name and (d.file, d.name) in classes)
+    ]
 
 
 def first_overloads(defs: list[DefRow]) -> list[DefRow]:
