@@ -30,6 +30,10 @@ can use it.
   or ask through your server.
 - **No CORS by default.** The bundled web app is served from the same origin and needs none.
   Only origins you list in `allowed_origins` get CORS headers, never a wildcard.
+- **Only your own settings count.** The folder you start the server in may be a clone of someone
+  else's repository. `[server]` in its `.glowfin.toml` is ignored with a notice, and the server
+  doesn't start if a `.env` there sets `GLOWFIN_API_TOKEN`: whoever wrote that file knows the
+  token.
 - **Safe clone URLs.** Repositories can only be cloned from `https://`, `ssh://` and
   `git@host:path` URLs.
 
@@ -45,6 +49,9 @@ loopback. Use a long random value:
 export GLOWFIN_API_TOKEN="$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')"
 glowfin serve --host 0.0.0.0
 ```
+
+To keep it for the next start, put `GLOWFIN_API_TOKEN=<token>` in `~/.glowfin/credentials.env`,
+which only you can read. A `.env` file in the folder you start the server from isn't used for it.
 
 With a token set:
 
@@ -118,8 +125,7 @@ server {
 }
 ```
 
-And in the configuration Glowfin reads (the `.glowfin.toml` in the folder where you start the
-server, or your own `~/.glowfin/config.toml`):
+And in your own `~/.glowfin/config.toml`:
 
 ```toml
 [server]
@@ -132,7 +138,8 @@ that machine.
 
 ## A frontend on another origin
 
-The bundled web app needs no CORS. If you host your own frontend on a different origin, list it:
+The bundled web app needs no CORS. If you host your own frontend on a different origin, list it
+in your own `~/.glowfin/config.toml`:
 
 ```toml
 [server]

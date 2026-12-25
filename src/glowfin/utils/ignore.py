@@ -120,7 +120,9 @@ class IgnoreFilter:
         return cls(patterns, use_defaults=use_defaults)
 
     @classmethod
-    def for_repo(cls, repo_root: str | Path, ignore_file: str = IGNORE_FILE) -> IgnoreFilter:
+    def for_repo(
+        cls, repo_root: str | Path, ignore_file: str = IGNORE_FILE, *, use_defaults: bool = True
+    ) -> IgnoreFilter:
         """Load the ignore file located at ``<repo_root>/<ignore_file>``.
 
         With the default name, a repo that still only has the pre-rename ``.repolensignore``
@@ -131,7 +133,7 @@ class IgnoreFilter:
             legacy = Path(repo_root) / LEGACY_IGNORE_FILE
             if legacy.is_file():
                 path = legacy
-        return cls.from_file(path)
+        return cls.from_file(path, use_defaults=use_defaults)
 
     def is_ignored(self, path: str | Path) -> bool:
         """Return ``True`` if ``path`` (relative to the repo root) should be skipped."""

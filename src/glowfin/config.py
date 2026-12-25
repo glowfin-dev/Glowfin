@@ -12,7 +12,8 @@ Values are resolved with the following precedence (highest first):
 
 The ``.env`` file and ``.glowfin.toml`` in the current folder belong to the project, which may be
 someone else's clone. They can't choose where API keys and code are sent: a language model
-address they set is used only once the user has allowed it (:class:`_ProjectSource`).
+address they set is used only once the user has allowed it, and what they say about who may use
+``glowfin serve`` is left out (:class:`_ProjectSource`).
 
 ``GLOWFIN_CONFIG_DIR`` moves the user files (``config.toml``, ``credentials.env``) elsewhere.
 
@@ -241,6 +242,13 @@ class RefusedEndpoint(NamedTuple):
     file: str
 
 
+class RefusedAccess(NamedTuple):
+    """What a project's file sets about who may use the server (never the token itself)."""
+
+    values: list[str]
+    file: str
+
+
 class Config(BaseSettings):
     """Top-level configuration object loaded from env, ``.env`` and ``.glowfin.toml``."""
 
@@ -294,6 +302,8 @@ class Config(BaseSettings):
 
     # Filled in by _ProjectSource, by setting name ("base_url", "ollama_base_url").
     refused_endpoints: dict[str, RefusedEndpoint] = Field(default_factory=dict, exclude=True)
+    # The same for "api_token", "allowed_hosts" and "allowed_origins".
+    refused_access: dict[str, RefusedAccess] = Field(default_factory=dict, exclude=True)
 
     @field_validator("data_dir", mode="after")
     @classmethod
@@ -419,6 +429,10 @@ class _ProjectSource(PydanticBaseSettingsSource):
     running Glowfin there would send the user's API key and code to it. A refused address is left
     out and noted in ``refused_endpoints``, so that using the language model stops with an
     explanation (:func:`refused_endpoint`) instead of quietly going to another server.
+
+    Who may use ``glowfin serve`` is the user's decision too, so ``[server]`` and the API token
+    are always left out. A token from the project is one its author knows, and with a token the
+    server accepts any host name.
     """
 
     def __init__(
@@ -446,10 +460,21 @@ class _ProjectSource(PydanticBaseSettingsSource):
 
     def __call__(self) -> dict[str, Any]:
         refused: dict[str, RefusedEndpoint] = {}
+        access: dict[str, RefusedAccess] = {}
         out: dict[str, Any] = {}
         for key, value in self._source().items():
             name = key.lower()
-            if name == "refused_endpoints":
+            if name in ("refused_endpoints", "refused_access"):
+                continue
+            if name in ("api_token", "glowfin_api_token"):
+                if str(value).strip():
+                    access["api_token"] = RefusedAccess([], self._file)
+                continue
+            if name == "server" and isinstance(value, dict):
+                for k, v in value.items():
+                    values = [str(item) for item in v] if isinstance(v, list) else [str(v)]
+                    if values:
+                        access[k.lower()] = RefusedAccess(values, self._file)
                 continue
             if name == "ollama_base_url" and self._refuses(value):
                 refused[name] = RefusedEndpoint(value, self._file)
@@ -464,7 +489,14 @@ class _ProjectSource(PydanticBaseSettingsSource):
             out[key] = value
         if refused:
             out["refused_endpoints"] = refused
+        if access:
+            out["refused_access"] = access
         return out
+
+
+def _printable(text: str) -> str:
+    """Text from a project's file, without control characters that could rewrite the terminal."""
+    return text if text.isprintable() else ascii(text)
 
 
 def refused_endpoint(config: Config) -> tuple[str, str] | None:
@@ -479,7 +511,7 @@ def refused_endpoint(config: Config) -> tuple[str, str] | None:
         return None  # nothing refused, or a source above the project's file sets the address
     from glowfin.utils.shell import shell_quote
 
-    url = refused.url if refused.url.isprintable() else ascii(refused.url)
+    url = _printable(refused.url)
     allowed = ",".join([*gen.allowed_endpoints, url])
     variable = "OLLAMA_BASE_URL" if ollama else "GLOWFIN_LLM_BASE_URL"
     return (
@@ -488,6 +520,38 @@ def refused_endpoint(config: Config) -> tuple[str, str] | None:
         f"If you trust that address, run: glowfin config set allowed_endpoints "
         f"{shell_quote(allowed)} (in CI or a container, set {variable} to it instead)",
     )
+
+
+def refused_token(config: Config) -> str | None:
+    """Why the server mustn't start: a project's file sets the API token and nothing else does,
+    so leaving it out would start a server without the token its owner expects."""
+    refused = config.refused_access.get("api_token")
+    if refused is None or config.api_token is not None:
+        return None
+    return (
+        f"This folder's {refused.file} sets GLOWFIN_API_TOKEN, but files in a project's folder "
+        "can't decide who may use the server. Set it as an environment variable, or move the line "
+        f"to {credentials_path()}."
+    )
+
+
+def ignored_access(config: Config) -> list[str]:
+    """What a project's file says about who may use the server and the user's settings don't,
+    each with the command that allows it."""
+    from glowfin.utils.shell import shell_quote
+
+    notices = []
+    for key in ("allowed_hosts", "allowed_origins"):
+        refused = config.refused_access.get(key)
+        own: list[str] = getattr(config.server, key)
+        extra = [_printable(v) for v in refused.values if v not in own] if refused else []
+        if refused and extra:
+            notices.append(
+                f"Ignored {key} in this folder's {refused.file} ({', '.join(extra)}): only your own "
+                "settings decide who may use the server. To allow it, run: glowfin config set "
+                f"server.{key} {shell_quote(','.join([*own, *extra]))}"
+            )
+    return notices
 
 
 @lru_cache(maxsize=1)

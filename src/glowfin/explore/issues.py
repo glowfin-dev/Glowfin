@@ -37,6 +37,7 @@ from glowfin.retrieval.router import identifiers_in, is_test_path, plan_query
 from glowfin.storage.chunks import ChunkStore
 from glowfin.storage.symbols import BUILTIN_MEMBERS, DefRow, SymbolTable, first_overloads
 from glowfin.utils.logger import get_logger
+from glowfin.utils.markdown import code, inert
 
 if TYPE_CHECKING:
     from glowfin.api.engine import AppState
@@ -925,22 +926,26 @@ def issue_markdown(payload: dict[str, Any]) -> str:
         out.append(f"Nothing in {payload['repo']} matches this issue.")
         return "\n".join(out) + "\n"
     start = payload["start"]
-    out += [f"Start with `{start['symbol']}` in `{start['file']}:{start['start']}`.", ""]
+    first = f"{start['file']}:{start['start']}"
+    out += [f"Start with {code(start['symbol'])} in {code(first)}.", ""]
     out += ["## Reading path", ""]
     for i, p in enumerate(payload["places"], 1):
         where = f"{p['file']}:{p['start']}-{p['end']}"
-        where = f"[{where}]({p['permalink']})" if p["permalink"] else f"`{where}`"
-        out.append(f"{i}. **`{p['symbol']}`** ({p['kind']}), {where}: {'; '.join(p['why'])}.")
+        where = f"[{where}]({p['permalink']})" if p["permalink"] else code(where)
+        out.append(
+            f"{i}. **{code(p['symbol'])}** ({p['kind']}), {where}: {inert('; '.join(p['why']))}."
+        )
     if payload["tests"] or payload["test_files"]:
         out += ["", "## Tests", ""]
         for t in payload["tests"]:
             where = f"{t['file']}:{t['line']}"
-            where = f"[{where}]({t['permalink']})" if t["permalink"] else f"`{where}`"
-            covers = ", ".join(f"`{c}`" for c in t["covers"])
-            out.append(f"- `{t['name']}`, {where}: calls {covers}")
+            where = f"[{where}]({t['permalink']})" if t["permalink"] else code(where)
+            covers = ", ".join(code(c) for c in t["covers"])
+            out.append(f"- {code(t['name'])}, {where}: calls {covers}")
         for f in payload["test_files"]:
-            out.append(f"- `{f}`: tests the same file")
+            out.append(f"- {code(f)}: tests the same file")
     if payload["missing"]:
         out += ["", "Named in the issue but not in this checkout: "]
-        out[-1] += ", ".join(f"`{m}`" for m in payload["missing"]) + "."
+        # Written by whoever opened the issue: a "file name" there can hold anything.
+        out[-1] += ", ".join(code(m) for m in payload["missing"]) + "."
     return "\n".join(out) + "\n"
