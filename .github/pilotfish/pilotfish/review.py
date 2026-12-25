@@ -356,7 +356,7 @@ def _open_pull(ctx: Context, thread: dict[str, Any]) -> dict[str, Any] | Outcome
     return pr
 
 
-def _may_review(ctx: Context, actor: str) -> bool:
+def may_review(ctx: Context, actor: str) -> bool:
     reviewers = {name.lower() for name in ctx.config.review.reviewers}
     return ctx.is_maintainer(actor) or actor.lower() in reviewers  # triage rights aren't enough
 
@@ -396,7 +396,7 @@ def lgtm(ctx: Context, thread: dict[str, Any], actor: str, args: str) -> Outcome
             return fail(f"Only {people} or a maintainer can cancel that `/lgtm`.")
         save(ctx, pr, state)
         return Outcome(message="`/lgtm` cancelled.")
-    if not _may_review(ctx, actor):
+    if not may_review(ctx, actor):
         return fail("Only maintainers and the project's reviewers can give `/lgtm`.")
     if actor.lower() == str(pr["user"]["login"]).lower():
         return fail("Authors can't `/lgtm` their own pull request; someone else reviews it.")
@@ -424,7 +424,7 @@ def hold(ctx: Context, thread: dict[str, Any], actor: str, args: str) -> Outcome
     if isinstance(pr, Outcome):
         return pr
     author = str(pr["user"]["login"]).lower() == actor.lower()
-    if not (author or _may_review(ctx, actor)):
+    if not (author or may_review(ctx, actor)):
         return fail("Only the author, maintainers and reviewers can hold a pull request.")
     state = load(ctx, int(pr["number"]))
     if _cancel(args):

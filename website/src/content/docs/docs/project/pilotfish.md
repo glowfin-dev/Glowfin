@@ -75,6 +75,11 @@ anything to fix and is updated as you push or edit the description:
 - **AI use:** the section of the pull request template is filled in, as the
   [AI policy](https://github.com/glowfin-dev/Glowfin/blob/main/AI_POLICY.md) asks. Pull requests
   that used AI tools are labelled `ai-assisted`.
+- **An explanation:** someone who opens several pull requests in a day explains the big
+  AI-assisted ones (`size/L` and up, from the second one in 24 hours on) in a comment, in their
+  own words and without AI: what was wrong, how the change fixes it and what they checked. The
+  pull request is labelled `needs-info` until they do, and their comment runs the check again.
+  Once a maintainer or reviewer has reviewed it, it's no longer asked for.
 
 It labels the pull request by area (`area/drift`, `area/website`, ...) and size, counted in
 changed lines outside lock files and generated pages: `size/XS` under 10, `size/S` under 50,

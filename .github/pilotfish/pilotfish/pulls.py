@@ -8,7 +8,10 @@ The check is one job, "Pilotfish / pull request", that fails until the pull requ
   claimed by someone else;
 - a change users will notice (``feat``, ``fix``, ``perf`` or a ``!``) adds a changelog entry in
   ``changelog.d/``, unless a maintainer adds the ``skip-changelog`` label;
-- the "AI use" section is filled in (disclosure.py).
+- the "AI use" section is filled in (disclosure.py);
+- someone who opens several pull requests in a day has explained the big AI-assisted ones in a
+  comment, in their own words. Until then the pull request carries the ``needs-info`` label,
+  which makes their next comment run this check again. A review does away with the question.
 
 Problems are listed in one comment that is edited as they are fixed.
 """
@@ -23,7 +26,7 @@ from typing import Any
 
 from . import disclosure, pace
 from . import review as reviews
-from .core import Context, is_bot, label_path, quiet
+from .core import Context, is_bot, label_path, parse_time, quiet
 from .github import GitHubError
 from .issues import Outcome, fail
 from .releases import FRAGMENT_RE, FRAGMENTS_README
@@ -34,6 +37,18 @@ _FIRST_TIMERS = frozenset({"FIRST_TIME_CONTRIBUTOR", "FIRST_TIMER"})
 _FAILED = frozenset({"failure", "cancelled", "timed_out", "startup_failure"})
 
 
+_EXPLAIN = (
+    "in your own words what was wrong, how your change fixes it, and what you checked yourself. "
+    "Please write it without AI, a few lines are enough."
+)
+_EXPLAINED_WORDS = 30
+# What isn't the author's own words in a comment: quotes, code, commands and links.
+_NOT_OWN_RE = re.compile(
+    r"<!--.*?-->|^[ \t]*(```|~~~).*?(^[ \t]*\1|\Z)|^[ \t]*[>/].*?$|https?://\S+", re.M | re.S
+)
+_WORD_RE = re.compile(r"[\u3040-\u9fff]|\w+")  # Chinese and Japanese have no spaces between words
+
+
 @dataclass
 class Report:
     problems: list[str] = field(default_factory=list)
@@ -41,6 +56,7 @@ class Report:
     labels: list[str] = field(default_factory=list)  # to add
     size: str = ""
     evidence: list[str] = field(default_factory=list)  # signs of AI tools in the commits
+    explain: bool = False  # waiting for the author to explain the change in a comment
 
 
 def title_problem(title: str, types: list[str]) -> str:
@@ -159,6 +175,54 @@ def _issue_problems(
             )
 
 
+def _explained(ctx: Context, number: int, author: str) -> bool:
+    for comment in ctx.comments(number):
+        if str((comment.get("user") or {}).get("login") or "").lower() == author.lower():
+            own = _NOT_OWN_RE.sub("", str(comment.get("body") or "").replace("\r", ""))
+            if len(_WORD_RE.findall(own)) >= _EXPLAINED_WORDS:
+                return True
+    return False
+
+
+def _needs_explaining(ctx: Context, pr: dict[str, Any], report: Report, labels: set[str]) -> bool:
+    """Several big AI-assisted pull requests in a day are more than anyone reads closely, so
+    their author says in their own words what each does."""
+    rules = ctx.config.pulls
+    number, author = int(pr["number"]), str(pr["user"]["login"])
+    opened = parse_time(pr.get("created_at"))
+    if (
+        rules.explain_from <= 0
+        or opened is None
+        or report.size.removeprefix("size/") not in rules.explain_sizes
+        or disclosure.LABEL not in labels | set(report.labels)
+        or ctx.can_triage(author)
+        or pace.opened_that_day(ctx, author, number, opened) + 1 < rules.explain_from
+        or _explained(ctx, number, author)
+    ):
+        return False
+    given = ctx.gh.paginate(f"{ctx.gh.base}/pulls/{number}/reviews")
+    people = {str((review.get("user") or {}).get("login") or "") for review in given}
+    return not any(reviews.may_review(ctx, name) for name in people if name)
+
+
+def _wait_for_answer(ctx: Context, event: dict[str, Any], explain: bool) -> None:
+    """Keep the ``needs-info`` label on while the question is open: with it, the author's next
+    comment takes it off again (__main__.py), and that starts this check."""
+    pr = event["pull_request"]
+    number, label = int(pr["number"]), ctx.config.issues.needs_info_label
+    waiting = any(str(x.get("name")) == label for x in pr.get("labels") or [])
+    if explain and not waiting:
+        if event.get("action") == "unlabeled" and (event.get("label") or {}).get("name") == label:
+            who = pr["user"]["login"]  # they answered, but with only a few words
+            ctx.comment(number, f"Thanks, @{who}! Can you tell us a little more? Say {_EXPLAIN}")
+        ctx.ensure_label(label, "D4C5F9", "Waiting for details from the author")
+        ctx.gh.post(f"{ctx.gh.base}/issues/{number}/labels", {"labels": [label]})
+    elif waiting and not explain:
+        asked = any(ctx.mine(c) and _EXPLAIN in str(c.get("body")) for c in ctx.comments(number))
+        if asked:  # reviewed, or made smaller; a label someone else added stays
+            ctx.gh.delete(label_path(ctx.gh.base, number, label))
+
+
 def review(ctx: Context, pr: dict[str, Any]) -> Report:
     """Everything the check says about a pull request, without changing anything."""
     number = int(pr["number"])
@@ -186,6 +250,12 @@ def review(ctx: Context, pr: dict[str, Any]) -> Report:
         report.labels.append(disclosure.LABEL)
     report.labels += area_labels(files, rules.areas)
     report.size = size_label(files, rules.sizes, rules.size_ignore)
+    report.explain = _needs_explaining(ctx, pr, report, labels)
+    if report.explain:
+        report.problems.append(
+            "This is a big change, so please help us understand it: in your next comment here, "
+            f"say {_EXPLAIN}"
+        )
     return report
 
 
@@ -264,6 +334,7 @@ def run_check(ctx: Context, event: dict[str, Any]) -> int:
     reviews.on_push(ctx, pr)  # a new head commit: clear a stale /lgtm, set the review status
     if event.get("action") == "opened" and pr.get("author_association") in _FIRST_TIMERS:
         ctx.upsert_comment(int(pr["number"]), WELCOME_MARKER, welcome_text(ctx, author))
+    _wait_for_answer(ctx, event, report.explain)
     text = comment_text(report)
     ctx.upsert_comment(
         int(pr["number"]), PR_MARKER, text, create=bool(report.problems or report.notes)

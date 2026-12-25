@@ -35,6 +35,10 @@ class Pulls:
     sizes: dict[str, int] = field(
         default_factory=lambda: {"XS": 10, "S": 50, "M": 200, "L": 500}
     )  # label suffix -> fewer than this many changed lines; anything larger is XL
+    # From someone's explain_from-th pull request in 24 hours on, they explain those of these
+    # sizes that used AI tools in a comment, in their own words; 0 never asks.
+    explain_from: int = 2
+    explain_sizes: list[str] = field(default_factory=lambda: ["L", "XL"])
 
 
 @dataclass

@@ -85,6 +85,17 @@ def room_for_pull(ctx: Context, author: str, number: int, at: datetime) -> datet
     return _room(starts, limits, at)
 
 
+def opened_that_day(ctx: Context, author: str, number: int, at: datetime) -> int:
+    """How many other pull requests ``author`` opened in the 24 hours before ``at``."""
+    since = at - 24 * HOUR
+    count = 0
+    for pr in _changed_since(ctx, since, creator=author):
+        opened = parse_time(pr.get("created_at"))
+        if "pull_request" in pr and int(pr["number"]) != number and opened is not None:
+            count += since < opened <= at
+    return count
+
+
 def room_for_claim(ctx: Context, login: str) -> datetime:
     """When ``login`` may claim another issue: now, unless they took too many in 24 hours."""
     most = ctx.config.pace.claims_per_day

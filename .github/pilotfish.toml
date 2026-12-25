@@ -28,6 +28,8 @@ require_issue = true             # contributors' pull requests say which issue t
 no_issue_label = "no-issue"
 skip_changelog_label = "skip-changelog"
 changelog_types = ["feat", "fix", "perf"]
+explain_from = 2                 # from someone's 2nd pull request in 24 hours on, ask them to
+explain_sizes = ["L", "XL"]      # explain AI-assisted ones this big in a comment (0: never)
 size_ignore = [
   "uv.lock",
   "frontend/package-lock.json",

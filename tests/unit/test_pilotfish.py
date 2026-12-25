@@ -650,6 +650,121 @@ def test_waits_are_written_for_people(wait: timedelta, text: str) -> None:
     assert pace.wait_text(NOW, NOW + wait) == text
 
 
+OWN_WORDS = (
+    "Vendored folders were read like the project's own code, so the check was slow and named "
+    "files nobody here can change. I skip them while listing the files now, and I tried it on "
+    "two projects that have one."
+)
+
+
+class ExplainHub(PaceHub):
+    """Ana's #40 changes ``lines`` lines; #39 was opened ``before`` hours earlier than now."""
+
+    def __init__(self, lines: int = 300, before: float = 20, ai: bool = True) -> None:
+        super().__init__(n39=before, n40=1)
+        self.pr = {**pull(state="open"), "created_at": ago(1)}
+        self.pr["labels"] = [{"name": "ai-assisted"}, {"name": "size/L"}] if ai else []
+        self.said: list[dict[str, Any]] = []
+        self.on("GET", f"{BASE}/pulls/40/files", [
+            {"filename": "changelog.d/7.fixed.md", "status": "added", "additions": lines}
+        ])  # fmt: skip
+        self.on("GET", f"{BASE}/pulls/40/commits", [])
+        self.on("GET", f"{BASE}/issues/7", issue(assignees=[{"login": "ana"}]))
+        self.on("GET", f"{BASE}/issues/40/comments", lambda body, params: self.said)
+        self.on("GET", f"{BASE}/pulls/40", lambda body, params: self.pr)
+
+    def say(self, body: str, login: str = "ana") -> None:
+        self.said.append({"id": len(self.said) + 1, "user": {"login": login}, "body": body})
+
+    def check(self, action: str = "opened", label: str = "") -> bool:
+        """Whether the check asks for an explanation."""
+        self.calls.clear()
+        event = {"action": action, "pull_request": self.pr, "label": {"name": label}}
+        failed = pulls.run_check(make_ctx(self), event) == 1
+        asked = "in your own words" in "".join(
+            b["body"] for b in self.sent("POST", f"{BASE}/issues/40/comments")
+        )
+        assert failed == asked
+        return failed
+
+    def labelled(self) -> bool:
+        return {"labels": ["needs-info"]} in self.sent("POST", f"{BASE}/issues/40/labels")
+
+
+def test_big_ai_assisted_pull_requests_in_a_row_are_explained_in_a_comment() -> None:
+    gh = ExplainHub()
+    assert gh.check() and gh.labelled()
+    [question] = [b["body"] for b in gh.sent("POST", f"{BASE}/issues/40/comments")]
+    assert "This is a big change" in question and "in your next comment" in question
+    assert "without AI" in question
+    gh.say(question, login=BOT)
+    gh.pr["labels"].append({"name": "needs-info"})
+
+    gh.calls.clear()  # their answer takes the label off, which runs the check again
+    answer = comment_event(OWN_WORDS, pull_request={}, labels=[{"name": "needs-info"}])
+    answer["issue"].update(number=40, user={"login": "ana"})
+    on_comment(make_ctx(gh), answer)
+    assert [c[:2] for c in gh.calls] == [("DELETE", f"{BASE}/issues/40/labels/needs-info")]
+    gh.say(OWN_WORDS)
+    gh.pr["labels"].pop()
+    assert not gh.check("unlabeled", "needs-info") and not gh.labelled()
+
+
+def test_a_short_answer_is_asked_for_more() -> None:
+    gh = ExplainHub()
+    gh.say("It fixes the bug, please review")
+    assert gh.check("unlabeled", "needs-info") and gh.labelled()
+    replies = [b["body"] for b in gh.sent("POST", f"{BASE}/issues/40/comments")]
+    assert any(r.startswith("Thanks, @ana! Can you tell us a little more?") for r in replies)
+    assert gh.check("synchronize")  # another push: the question stays, without a new reply
+    replies = [b["body"] for b in gh.sent("POST", f"{BASE}/issues/40/comments")]
+    assert not any("a little more" in r for r in replies)
+
+
+@pytest.mark.parametrize(
+    "comment",
+    [
+        "\n".join(f"> {line}" for line in [OWN_WORDS] * 2) + "\nOk!",
+        f"```\n{OWN_WORDS}\n```\nDone",
+        f"<!-- {OWN_WORDS} -->",
+        "/assign " + OWN_WORDS,
+        "https://example.com/" + "a-b-" * 40,
+    ],
+    ids=["a quote", "code", "hidden", "a command", "a link"],
+)
+def test_what_is_not_an_explanation(comment: str) -> None:
+    gh = ExplainHub()
+    gh.say(comment)
+    gh.say(OWN_WORDS, login="bo")
+    assert gh.check()
+
+
+def test_who_is_not_asked_to_explain() -> None:
+    assert not ExplainHub(before=25.5).check()  # the only one that day
+    assert not ExplainHub(before=0.5).check()  # the first of two
+    assert not ExplainHub(lines=199).check()
+    assert not ExplainHub(ai=False).check()
+    gh = ExplainHub()
+    del gh.threads[39]["pull_request"]  # an issue
+    assert not gh.check()
+    gh = ExplainHub()
+    roles(gh, ana="write")
+    assert not gh.check()
+
+
+def test_a_review_does_away_with_the_question() -> None:
+    gh = ExplainHub()
+    roles(gh, mia="maintain")
+    gh.on("GET", f"{BASE}/pulls/40/reviews", [{"user": {"login": "ana"}}, {"user": None}])
+    assert gh.check()  # the author's own replies count as reviews on GitHub
+    gh.on("GET", f"{BASE}/pulls/40/reviews", [{"user": {"login": "mia"}}])
+    gh.pr["labels"].append({"name": "needs-info"})
+    label = f"{BASE}/issues/40/labels/needs-info"
+    assert not gh.check("synchronize") and not gh.sent("DELETE", label)  # someone else's label
+    gh.say(pulls._EXPLAIN, login=BOT)
+    assert not gh.check("synchronize") and gh.sent("DELETE", label) == [None]
+
+
 def test_retest_reruns_the_latest_failed_run_of_each_workflow() -> None:
     gh = FakeGitHub()
     gh.on("GET", f"{BASE}/pulls/40", pull())

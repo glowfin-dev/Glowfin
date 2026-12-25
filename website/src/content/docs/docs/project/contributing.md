@@ -189,7 +189,10 @@ The **Pilotfish / pull request** check runs on every pull request and explains i
 - the description links the issue it fixes (`Fixes #12`), and that issue isn't assigned to
   someone else (maintainers can skip the link with the `no-issue` label);
 - a changelog entry is there when one is needed (or the `skip-changelog` label);
-- the "AI use" section is filled in (see the [AI policy](https://github.com/glowfin-dev/Glowfin/blob/main/AI_POLICY.md)).
+- the "AI use" section is filled in (see the [AI policy](https://github.com/glowfin-dev/Glowfin/blob/main/AI_POLICY.md));
+- if you open several pull requests in a day, you've explained the big AI-assisted ones in a
+  comment: a few lines in your own words, written without AI, on what was wrong and how you
+  fixed it.
 
 It also labels the pull request by area and size.
 
