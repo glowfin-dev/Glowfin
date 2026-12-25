@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 from glowfin.drift.docset import Tree
+from glowfin.utils.files import repo_file
 from glowfin.utils.logger import get_logger
 
 logger = get_logger("drift.project")
@@ -56,34 +57,34 @@ class Project:
                 continue
             try:
                 if name == "pyproject.toml":
-                    project._pyproject(root / rel)
+                    project._pyproject(repo_file(root, rel))
                 elif name == "setup.cfg":
-                    project._setup_cfg(root / rel)
+                    project._setup_cfg(repo_file(root, rel))
                 elif name == "setup.py":
-                    project._setup_py(root / rel)
+                    project._setup_py(repo_file(root, rel))
                 elif name == "package.json":
-                    project._package_json(root / rel)
+                    project._package_json(repo_file(root, rel))
                 elif name == "Cargo.toml":
-                    project._cargo(root / rel)
+                    project._cargo(repo_file(root, rel))
                 elif name == "CMakeLists.txt":
-                    text = (root / rel).read_text(encoding="utf-8", errors="replace")
+                    text = repo_file(root, rel).read_text(encoding="utf-8", errors="replace")
                     project.programs.update(
                         re.findall(r"add_executable\(\s*([A-Za-z][\w-]*)", text)
                     )
                 elif name == "Makefile.am":
-                    text = (root / rel).read_text(encoding="utf-8", errors="replace")
+                    text = repo_file(root, rel).read_text(encoding="utf-8", errors="replace")
                     for line in re.findall(r"^\s*bin_PROGRAMS\s*\+?=\s*(.+)$", text, re.M):
                         project.programs.update(
                             w for w in line.split() if re.match(r"^[A-Za-z][\w-]*$", w)
                         )
                 elif name == "meson.build":
-                    text = (root / rel).read_text(encoding="utf-8", errors="replace")
+                    text = repo_file(root, rel).read_text(encoding="utf-8", errors="replace")
                     project.programs.update(
                         re.findall(r"executable\(\s*['\"]([A-Za-z][\w-]*)['\"]", text)
                     )
                 elif name in _MAKEFILE_NAMES or name.endswith(".mk"):
                     if not _SKIP_DIRS.search("/" + rel) or name in _MAKEFILE_NAMES:
-                        project._makefile(root / rel, top=rel.count("/") <= 2)
+                        project._makefile(repo_file(root, rel), top=rel.count("/") <= 2)
                 elif name == "__main__.py":
                     parent = PurePosixPath(rel).parent
                     if (
@@ -185,7 +186,7 @@ class Project:
         for name, files in dirs.items():
             for rel in sorted(files, key=lambda f: not f.endswith("/main.go"))[:3]:
                 try:
-                    head = (root / rel).read_text(encoding="utf-8", errors="replace")[:4000]
+                    head = repo_file(root, rel).read_text(encoding="utf-8", errors="replace")[:4000]
                 except OSError:
                     continue
                 if re.search(r"^package main\b", head, re.M):
@@ -205,7 +206,7 @@ class Project:
             ):
                 continue
             try:
-                text = (root / rel).read_text(encoding="utf-8", errors="replace")
+                text = repo_file(root, rel).read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
             for line in text.splitlines():

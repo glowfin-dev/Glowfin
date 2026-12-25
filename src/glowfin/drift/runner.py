@@ -72,6 +72,7 @@ from glowfin.drift.values import (
 from glowfin.generation.prompt import ContextExcerpt, select_context
 from glowfin.generation.redact import redact_excerpts
 from glowfin.retrieval.router import is_test_path
+from glowfin.utils.files import OutsideRepoError, repo_file
 from glowfin.utils.logger import get_logger
 
 if TYPE_CHECKING:
@@ -180,7 +181,14 @@ def documentation(
         if not is_doc_path(rel) or ignore.is_ignored(rel):
             continue
         try:
-            text = (root / rel).read_text(encoding="utf-8", errors="replace")
+            path = repo_file(root, rel)
+            # A link to a file git ignores (a local `.env`) is no documentation either.
+            if path.relative_to(root).as_posix() not in workspace.tree.files:
+                raise OutsideRepoError("it links to a file that isn't part of the repository")
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OutsideRepoError as exc:
+            logger.warning("Not checking %s: %s", rel, exc)
+            continue
         except OSError:
             continue
         doc = classify(rel, workspace.tree, text[:3000], rules)
@@ -670,7 +678,7 @@ def _uses_after(root: Path, file: str, start: int, end: int) -> list[ContextExce
     name holding it is specific (in a few lines of the file): what the code does with a flag
     it computes may be what the statement is about."""
     try:
-        lines = (root / file).read_text(encoding="utf-8", errors="replace").splitlines()
+        lines = repo_file(root, file).read_text(encoding="utf-8", errors="replace").splitlines()
     except OSError:
         return []
     names = {m.group(1) for line in lines[start - 1 : end] if (m := _ASSIGNED_RE.match(line))}
