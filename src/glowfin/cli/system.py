@@ -29,12 +29,18 @@ def serve(
     import uvicorn
 
     from glowfin.api.security import is_loopback
-    from glowfin.config import get_config
+    from glowfin.config import get_config, ignored_access, refused_token
     from glowfin.server import create_app
     from glowfin.utils.logger import configure_logging
 
     config = get_config()
     configure_logging(config.log_level, force=True)
+    refused = refused_token(config)
+    if refused is not None:
+        err.print(f"[red]{escape(refused)}[/red]", soft_wrap=True)
+        raise typer.Exit(2)
+    for notice in ignored_access(config):
+        err.print(f"[yellow]{escape(notice)}[/yellow]", soft_wrap=True)
     if not is_loopback(host) and config.api_token is None:
         err.print(
             f"[yellow]Glowfin is listening on {escape(host)} without an API token, so anyone who "
