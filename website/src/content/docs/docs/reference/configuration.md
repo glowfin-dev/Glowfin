@@ -16,7 +16,7 @@ Glowfin is configured from these sources, highest precedence first:
 
 The `.env` file and `.glowfin.toml` in the folder you run Glowfin from may come from someone
 else's repository, so they can't choose [where your key and code are
-sent](#addresses-set-by-a-project).
+sent](#addresses-set-by-a-project) or [who may use `glowfin serve`](#server).
 
 The web app's **Settings** and `glowfin config` write to `~/.glowfin/config.toml` and
 `credentials.env`, keeping any comments and keys you wrote by hand. A setting fixed by an
@@ -150,6 +150,9 @@ The `[glossary]` table wins over the pages, and the pages over the code.
 |---|---|---|
 | `allowed_hosts` | `[]` | Extra `Host` names accepted by `glowfin serve` (localhost is always accepted). |
 | `allowed_origins` | `[]` | Browser origins allowed to call the API from a separately hosted frontend. |
+
+These are read from your own `~/.glowfin/config.toml` only, never from a project's
+`.glowfin.toml`: a repository you cloned can't decide who may use your server.
 
 By default the server only answers requests from this machine's own web app: other web pages
 can't call it, and DNS-rebinding tricks are refused.

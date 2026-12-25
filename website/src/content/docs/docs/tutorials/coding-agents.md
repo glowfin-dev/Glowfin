@@ -135,7 +135,8 @@ takes seconds.
 - Whatever a tool returns is read by the agent's own model, as with any file the agent opens.
 
 `read_code` reads only files inside the repository's folder. It refuses paths that lead outside
-it, anything under `.git`, binary files and files over 2 MB.
+it, anything under `.git`, files that `.gitignore` or `.glowfinignore` hides (a local `.env`, for
+example), binary files and files over 2 MB.
 
 ## Troubleshooting
 
