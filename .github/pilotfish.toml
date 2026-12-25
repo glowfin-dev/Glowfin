@@ -46,7 +46,7 @@ size_ignore = [
 "area/ci" = [".github/", "scripts/"]
 
 [review]
-reviewers = []             # may /lgtm without write access (mentors, trusted contributors)
+reviewers = ["prabhu-omkar"]  # may /lgtm without write access (mentors, trusted contributors)
 merge_method = "squash"
 # Checks that must have run and passed before Pilotfish merges (every other check must pass too).
 required_checks = ["pull request", "Python lint (ruff + mypy)", "Python tests (ubuntu-latest, py3.12)"]
