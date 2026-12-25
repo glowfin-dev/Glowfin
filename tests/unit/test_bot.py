@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 from glowfin import bot
-from glowfin.bot import MARKER, Command, may_use, parse_command, quiet, target_of
+from glowfin.bot import MARKER, Command, may_use, parse_command, target_of
 
 POLICY = {"where": "everyone", "ask": "collaborators", "check": "nobody"}
 
@@ -57,15 +57,14 @@ def test_who_may_run_what(verb: str, association: str, allowed: bool) -> None:
     assert may_use(verb, association, POLICY) is allowed
 
 
-def test_posted_text_notifies_nobody() -> None:
-    assert quiet("ping @octocat and @org/team, mail a@b.com, `@decorator`") == (
-        "ping @​octocat and @​org/team, mail a@b.com, `@decorator`"
-    )
-
-
-def test_model_text_keeps_no_links_or_images_of_its_own() -> None:
-    text = "See ![x](https://t.example/p.png) [the docs](https://evil.example) or <https://a.b>."
-    assert bot.plain(text) == "See  the docs or https://a.b."
+def test_a_long_reply_is_cut_between_lines(monkeypatch: pytest.MonkeyPatch) -> None:
+    posted: list[Any] = []
+    monkeypatch.setattr(bot, "_gh", lambda *args, body: posted.append(body["body"]))
+    monkeypatch.setattr(bot, "_MAX_BODY", 30)
+    target = target_of("issue_comment", comment_event("/glowfin help"), auto_locate=False)
+    assert target is not None
+    bot._post("o/r", target, "first line\nsecond `<a href=x>` line")
+    assert posted == ["first line"]
 
 
 def test_help_is_only_for_people_who_may_run_something() -> None:
@@ -305,3 +304,30 @@ async def test_check_without_an_llm_replies_instead_of_failing(
     monkeypatch.setattr(glowfin.api.engine, "check_statement", check)
     reply = await bot.check_reply(None, RECORD, "Retries default to 3.")  # type: ignore[arg-type]
     assert reply.startswith("> Retries default to 3.\n\nThis needs an LLM")
+
+
+async def test_an_answer_links_only_to_the_code(monkeypatch: pytest.MonkeyPatch) -> None:
+    import glowfin.api.engine
+    import glowfin.utils.links
+
+    answer = (
+        "`handlers[name](event)` calls it [src/a.py:1-2]. "
+        "See [this](https://site.example), <a href='https://site.example'>that</a> or @octocat."
+    )
+
+    async def events(state: Any, record: Any, question: str) -> Any:
+        yield {"event": "token", "data": json.dumps({"text": answer})}
+
+    monkeypatch.setattr(glowfin.api.engine, "answer_events", events)
+    record = SimpleNamespace(head_sha="0123456789abcdef", source="/repo")
+    forge = glowfin.utils.links.Forge("https://github.com/o/r", "github")
+    monkeypatch.setattr(glowfin.utils.links, "forge_for", lambda source: forge)
+    reply = await bot.ask_reply(None, record, "Ask <b>@octocat</b>")  # type: ignore[arg-type]
+    assert reply.startswith(
+        "> Ask &lt;b>@\u200boctocat&lt;/b>\n\n`handlers[name](event)` calls it "
+    )
+    link = "[src/a.py:1-2](https://github.com/o/r/blob/0123456789abcdef/src/a.py#L1-L2)"
+    assert link in reply
+    shown = reply.replace(link, "").replace("`handlers[name](event)`", "").split("<sub>")[0]
+    assert "](" not in shown.replace("\\](", "") and "://" not in shown and "<a" not in shown
+    assert "@octocat" not in shown

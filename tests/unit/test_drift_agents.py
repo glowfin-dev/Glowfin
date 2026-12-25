@@ -32,6 +32,7 @@ AGENT_FILES = [
     ".github/copilot-instructions.md",
     ".cursor/rules/style.mdc",
     ".windsurfrules",
+    ".windsurf/rules/style.md",
     ".clinerules",
 ]
 
@@ -86,7 +87,13 @@ def _stale(run: DriftRun, doc_file: str) -> dict[str, DriftFinding]:
 
 @pytest.mark.parametrize(
     "agent_file",
-    ["GEMINI.md", ".github/copilot-instructions.md", ".cursor/rules/style.mdc", ".windsurfrules"],
+    [
+        "GEMINI.md",
+        ".github/copilot-instructions.md",
+        ".cursor/rules/style.mdc",
+        ".windsurfrules",
+        ".windsurf/rules/style.md",
+    ],
 )
 def test_a_well_known_file_named_in_an_agent_file_is_checked(
     tmp_path: Path, agent_file: str
@@ -208,11 +215,35 @@ def _rule_project(root: Path, globs: str, extra: tuple[str, str] | None = None) 
 def test_a_rule_whose_glob_matches_nothing_is_reported(tmp_path: Path) -> None:
     _rule_project(tmp_path, "src/**/*.py, docs/**/*.md, *.{ts,tsx}")
     found = _stale(_drift(tmp_path), ".cursor/rules/style.mdc")
-    assert set(found) == {"docs/**/*.md", "*.{ts,tsx}"}
+    assert set(found) == {"docs/**/*.md"}  # the rule applies to src/, so `*.{ts,tsx}` is no problem
     finding = found["docs/**/*.md"]
     assert (finding.doc_line, finding.doc_role, finding.confidence) == (3, "agent", "medium")
     assert finding.kind == "reference" and finding.status == "stale"
     assert "matches no file" in finding.reason
+    assert "never applies" not in finding.reason
+
+
+@pytest.mark.parametrize("rule", [".cursor/rules/style.mdc", ".windsurf/rules/style.md"])
+@pytest.mark.parametrize(
+    ("globs", "stale"),
+    [
+        ("**/*.py, **/*.c, *.go, Dockerfile", set()),  # a list of file types, one of them used
+        ("**/*.py, docs/**, **/lib/*.py", {"docs/**", "**/lib/*.py"}),  # a missing folder
+        ("**/*.c, *.go, !**/*.py", {"**/*.c", "*.go"}),  # nothing matches: the rule is dead
+    ],
+)
+def test_a_file_type_is_stale_only_when_the_whole_rule_is(
+    tmp_path: Path, rule: str, globs: str, stale: set[str]
+) -> None:
+    _write(tmp_path, rule, f"---\ntrigger: glob\nglobs: {globs}\n---\nBe brief.\n")
+    _write(tmp_path, "src/app/main.py", "def main():\n    return 1\n")
+    _git(tmp_path, "init", "-q", ".")
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "-qm", "one")
+    found = _stale(_drift(tmp_path), rule)
+    assert set(found) == stale
+    dead = "**/*.py" not in globs.split(", ")
+    assert all(("never applies" in f.reason) is dead for f in found.values())
 
 
 def test_a_rule_whose_globs_all_match_is_left_alone(tmp_path: Path) -> None:
@@ -243,3 +274,67 @@ def test_a_nested_rule_with_folder_relative_globs_is_left_alone(tmp_path: Path) 
     _git(tmp_path, "commit", "-qm", "one")
     found = _stale(_drift(tmp_path), "packages/web/.cursor/rules/ui.mdc")
     assert set(found) == {"lib/**"}
+
+
+WINDSURF_RULE = """\
+---
+{front}
+---
+Keep handlers short.
+"""
+
+
+@pytest.mark.parametrize(
+    ("front", "line"),
+    [
+        ("trigger: glob\nglobs: src/**/*.py, docs/**", 3),
+        ('trigger: glob\nglobs: "src/**/*.py, docs/**"', 3),
+        ("trigger: glob\nglobs:\n  - src/**/*.py\n  - docs/**", 5),
+        ('trigger: "glob"\nglobs: src/**/*.py, docs/**', 3),
+        ("globs: src/**/*.py, docs/**\ntrigger: 'glob' # by path", 2),
+    ],
+)
+def test_a_windsurf_glob_rule_reports_each_dead_glob_once(
+    tmp_path: Path, front: str, line: int
+) -> None:
+    rule = ".windsurf/rules/style.md"
+    _rule_project(tmp_path, "src/**/*.py", extra=(rule, WINDSURF_RULE.format(front=front)))
+    found = [f for f in _drift(tmp_path).findings if f.doc_file == rule]
+    assert [(f.subject, f.doc_line, f.doc_role, f.confidence, f.status, f.kind) for f in found] == [
+        ("docs/**", line, "agent", "medium", "stale", "reference")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("rule", "text"),
+    [
+        *(
+            (".windsurf/rules/style.md", WINDSURF_RULE.format(front=f"{trigger}globs: docs/**"))
+            for trigger in (
+                "trigger: always_on\n",
+                "trigger: manual\n",
+                "trigger: model_decision\n",
+                "",
+            )
+        ),
+        (".windsurf/rules/style.md", "---\nglobs: docs/**\n---\ntrigger: glob\n"),
+        (".cursor/rules/notes.md", WINDSURF_RULE.format(front="trigger: glob\nglobs: docs/**")),
+        (".clinerules/notes.md", WINDSURF_RULE.format(front="trigger: glob\nglobs: docs/**")),
+    ],
+    ids=["always_on", "manual", "model_decision", "no-trigger", "body-trigger", "cursor", "cline"],
+)
+def test_globs_that_do_not_decide_when_a_rule_applies_are_left_alone(
+    tmp_path: Path, rule: str, text: str
+) -> None:
+    _rule_project(tmp_path, "src/**/*.py", extra=(rule, text))
+    assert _stale(_drift(tmp_path), rule) == {}
+
+
+def test_a_nested_windsurf_rule_may_name_files_from_its_own_folder(tmp_path: Path) -> None:
+    rule = "packages/web/.windsurf/rules/ui.md"
+    _write(tmp_path, "packages/web/src/app.tsx", "export const a = 1;\n")
+    _write(tmp_path, rule, WINDSURF_RULE.format(front="trigger: glob\nglobs: src/**/*.tsx, lib/**"))
+    _git(tmp_path, "init", "-q", ".")
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "-qm", "one")
+    assert set(_stale(_drift(tmp_path), rule)) == {"lib/**"}

@@ -192,6 +192,8 @@ def locked_settings() -> dict[str, str]:
         for section, table in data.items():
             if isinstance(table, dict):
                 for key in table:
+                    if section == "server" or (section, key) == ("generation", "allowed_endpoints"):
+                        continue  # only the user's own file is read for these
                     locked.setdefault(f"{section}.{key}", f"{project.resolve()}")
     return locked
 

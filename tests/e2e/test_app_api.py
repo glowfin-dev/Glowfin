@@ -369,3 +369,26 @@ async def test_reindexing_a_clone_pulls_its_latest_commits(
         assert resp.status_code == 202
         await collect_sse(client, "GET", f"/api/repos/{repo_id}/index")
     assert pulls == [clone]
+
+
+async def test_settings_say_when_a_project_sets_the_server(tmp_path: Path) -> None:
+    (tmp_path / ".glowfin.toml").write_text(
+        '[generation]\nllm_backend = "openai-compatible"\nbase_url = "https://llm.example/v1"\n'
+        'allowed_endpoints = ["https://llm.example/v1"]\n'
+    )
+    config_module.get_config.cache_clear()
+    state = make_state(tmp_path, _GROUNDED)
+    state.config = config_module.get_config()
+    async with client_for(create_app(state=state)) as client:
+        body = (await client.get("/api/settings")).json()
+        assert body["llm_ready"] is False
+        assert "https://llm.example/v1" in body["llm_refused"]
+        assert "generation.allowed_endpoints" not in body["locked"]
+
+        user_config_module.update_settings(
+            {"generation": {"allowed_endpoints": ["https://llm.example/v1"]}}
+        )
+        body = (await client.put("/api/settings", json={})).json()
+        assert body["llm_ready"] is True
+        assert body["llm_refused"] is None
+        assert body["generation"]["base_url"] == "https://llm.example/v1"

@@ -166,13 +166,17 @@ live token, a private key. Before excerpts are sent to a hosted LLM, Glowfin rep
 `[REDACTED]`:
 
 - keys and tokens in well-known formats (AWS, GitHub, GitLab, Slack, Stripe, Anthropic, OpenAI,
-  Groq, Google, Hugging Face, npm, JSON Web Tokens);
+  Groq, Google, Hugging Face, npm, PyPI, SendGrid, JSON Web Tokens), and Slack webhook addresses;
 - private key blocks;
-- long, random-looking literal values assigned to names such as `password`, `secret`, `token`,
-  `api_key` or `private_key`.
+- long, random-looking literal values given to names such as `password`, `secret`, `token`,
+  `api_key` or `private_key`, in code, JSON, YAML, `.env` files and XML;
+- the values of `Bearer` and `Basic` authorization headers, and passwords in addresses such as
+  `postgres://user:password@host`.
 
-Ordinary code such as `api_key = settings.get_key()` is left alone, since masking it would hide
-what a question is about. Each secret is masked on its own line, so line numbers, and therefore
+Ordinary code such as `api_key = settings.OPENAI_API_KEY` is left alone, since masking it would
+hide what a question is about. So are short passwords and ones made of plain words, which look
+like any other text: don't rely on masking alone for a file full of credentials, and list it in
+`.glowfinignore`. Each secret is masked on its own line, so line numbers, and therefore
 citations, are unchanged; citations are checked against the files on disk. Masking is on by
 default (`redact_secrets`) and never applied with Ollama, which runs on your machine.
 

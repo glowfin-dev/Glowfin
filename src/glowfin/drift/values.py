@@ -53,6 +53,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Literal
 
+from glowfin.utils.files import repo_file
 from glowfin.utils.logger import get_logger
 
 if TYPE_CHECKING:
@@ -418,8 +419,8 @@ class ValueIndex:
             scanner = _scanner(rel)
             if scanner is None or _SKIP_CODE_RE.search("/" + rel) or _TEST_FILE_RE.search(rel):
                 continue
-            path = root / rel
             try:
+                path = repo_file(root, rel)
                 if path.stat().st_size > _MAX_BYTES:
                     continue
                 text = path.read_text(encoding="utf-8", errors="replace")
@@ -486,7 +487,7 @@ class ValueIndex:
                 found: dict[str, set[str]] = {}
                 for rel in go_files.get(folder, []):
                     try:
-                        text = (root / rel).read_text(encoding="utf-8", errors="replace")
+                        text = repo_file(root, rel).read_text(encoding="utf-8", errors="replace")
                     except OSError:
                         continue
                     for name, value in _go_constants(text).items():
@@ -1137,7 +1138,7 @@ def _rewritten_paths(root: Path, tree: Tree) -> set[str]:
         ):
             continue
         try:
-            text = (root / rel).read_text(encoding="utf-8", errors="replace")
+            text = repo_file(root, rel).read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
         if "yq" in text:
@@ -1156,11 +1157,11 @@ def _helm_values(root: Path, rel: str, chart: str) -> Iterator[Binding]:
     import yaml  # PyYAML: only needed for charts
 
     try:
-        node = yaml.compose((root / rel).read_text(encoding="utf-8", errors="replace"))
+        node = yaml.compose(repo_file(root, rel).read_text(encoding="utf-8", errors="replace"))
     except (yaml.YAMLError, OSError) as exc:
         logger.debug("Couldn't read %s: %s", rel, exc)
         return
-    lines = (root / rel).read_text(encoding="utf-8", errors="replace").splitlines()
+    lines = repo_file(root, rel).read_text(encoding="utf-8", errors="replace").splitlines()
     owner = PurePosixPath(chart).name
 
     def walk(current: yaml.Node | None, path: tuple[str, ...]) -> Iterator[Binding]:

@@ -6,8 +6,9 @@ test fixture with a live token, a private key. Excerpts bound for a hosted provi
 therefore citations, which are validated against the file on disk) are unchanged.
 
 Precision matters as much as recall here: masking ordinary code such as
-``api_key = settings.get_key()`` would hide exactly what a question is about. So beyond
-well-known key formats, only *literal* values that look random are masked.
+``api_key = settings.OPENAI_API_KEY`` would hide exactly what a question is about. So beyond
+well-known key formats, only *literal* values that look random are masked: a quoted string, or
+an unquoted value in a file where values aren't quoted (YAML, ``.env``, shell).
 """
 
 from __future__ import annotations
@@ -37,32 +38,100 @@ _KNOWN_FORMATS = re.compile(
   | \bAIza[0-9A-Za-z_-]{35}\b                         # Google API key
   | \bhf_[A-Za-z0-9]{30,}\b                           # Hugging Face
   | \bnpm_[A-Za-z0-9]{36}\b                           # npm
+  | \bpypi-[A-Za-z0-9_-]{50,}                         # PyPI
+  | \bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{32,}     # SendGrid
+  | \bGOCSPX-[A-Za-z0-9_-]{20,}                       # Google OAuth client secret
+  | \bhooks\.slack\.com/services/T\w+/B\w+/\w{16,}   # Slack webhook (the address is the key)
   | \beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}  # JWT
     """,
     re.VERBOSE,
 )
 
-# NAME = "value" / NAME: value / NAME=value where NAME sounds secret and value is a literal.
-_SECRET_ASSIGNMENT = re.compile(
-    r"""
-    (?P<name>\b[\w.-]*(?:password|passwd|secret|token|api[_-]?key|access[_-]?key
-                         |private[_-]?key|client[_-]?secret)[\w.-]*)
-    (?P<sep>\s*(?::|=|=>|:=)\s*)
-    (?P<quote>["']?)
-    (?P<value>[A-Za-z0-9_\-+/=.]{16,})
-    (?P=quote)
-    (?=\s*(?:[,;)\]}#]|$))
+# A name that sounds secret, unless its last word says it only describes one (`token_url`,
+# `secretName`) or it is about a tokenizer.
+_NAME = r"""
+    [\w.-]{0,60}(?:password|passwd|secret|token(?!i[sz])|api[_-]?key|access[_-]?key|account[_-]?key
+              |private[_-]?key|client[_-]?secret)[\w-]{0,60}
+"""
+_DESCRIBES = re.compile(
+    r"(?:[_-]|(?<=[a-z0-9])(?=[A-Z]))"
+    r"(?:name|ur[il]|endpoint|path|file|dir|type|kind|env|var|prefix|suffix|header|field|label|"
+    r"annotation|class|format|pattern|regex|model|ref|version|algorithm|provider|scope|issuer|audience)s?$",
+    re.IGNORECASE,
+)
+_QUOTED = r"""(?P<quote>["'`])(?P<value>[^"'`\s]{16,})(?P=quote)"""
+_SECRET_LITERAL = re.compile(
+    rf"""
+    (?P<head>(?<![\w.-])(?P<name>{_NAME})
+      (?:
+        ["']?\]?\s*                                      # "api_key": / config["api_key"] =
+        (?::\s*[&*\w][\w.&*<>\[\], |]*?|\s[*\w][\w.*\[\]]*)?   # a type: `: str`, ` string`
+        \s*(?:=>|:=|=|:)\s*(?:[bru]|new\s+\w+\()?
+      | ["']\s*,\s*                                      # getenv("API_KEY", "...")
+      | ["']\s+value\s*=\s*                              # <add key="ApiKey" value="..."/>
+      )
+    )
+    {_QUOTED}
     """,
     re.VERBOSE | re.IGNORECASE,
 )
+_SECRET_BARE = re.compile(
+    rf"""
+    (?P<head>(?<![\w.-])(?P<name>{_NAME})["']?\s*(?:=>|:=|=|:)\s*)
+    (?P<value>[A-Za-z0-9_\-+/=.~!@%^*]{{16,}})
+    (?=\s*(?:[,;)\]}}\#]|$))
+    """,
+    re.VERBOSE | re.IGNORECASE,
+)
+_SECRET_ELEMENT = re.compile(
+    rf"(?P<head><(?P<name>{_NAME})>\s*)(?P<value>[^<>\s]{{16,}})(?=\s*</)",
+    re.VERBOSE | re.IGNORECASE,
+)
+_AUTH_HEADER = re.compile(
+    r"(?P<head>\b(?P<name>Bearer|Basic|bearer)\s+)(?P<value>[A-Za-z0-9_\-+/=.~]{16,})"
+)
+# scheme://user:password@host. Any password counts, unless it or the host is plainly a stand-in.
+_URL_PASSWORD = re.compile(
+    r"(?P<head>\b[a-z][a-z0-9+.-]*://(?P<user>[^\s:/@\"'`]*):)(?P<value>[^\s/@\"'`]{6,})"
+    r"(?=@(?P<host>[\w.\[-]+))",
+    re.IGNORECASE,
+)
+_EXAMPLE_HOST = re.compile(r"(?:^|\.)(?:example(?:\.\w+)?|test|invalid|localhost)$|^host$", re.I)
+_STAND_INS = frozenset(
+    "admin changeme example guest passwd password postgres pwd root secret "
+    "mypassword yourpassword your_password your-password my-password my_password".split()
+)
+
+# Languages whose values are often written without quotes. In the others, an unquoted value is an
+# expression. An unknown language counts as one of these.
+_CODE = frozenset(
+    "c cpp csharp dart go java javascript kotlin objc ocaml php python ruby rust sql swift "
+    "typescript notebook".split()
+)
+_WORD_RE = re.compile(r"v?\d{1,4}[a-z]?|[a-z0-9]{1,3}|[A-Za-z]?[a-z]+|[A-Z]+")
+_CAMEL_RE = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+")
+_HEX_RE = re.compile(r"[0-9a-f-]{16,}|[0-9A-F-]{16,}")
 
 _PRIVATE_KEY_BEGIN = re.compile(r"-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----")
 _PRIVATE_KEY_END = re.compile(r"-----END (?:[A-Z]+ )*PRIVATE KEY-----")
+# A line of a key block: base64, perhaps inside a string, or a header of an encrypted key.
+_KEY_MATERIAL = re.compile(
+    r"^[\s\"'`+(]*(?:(?:Proc-Type|DEK-Info): .*|[A-Za-z0-9+/=]+)(?:\\[nr])*[\s\"'`+,;)\\]*$"
+)
+_KEY_START = re.compile(r"[A-Za-z0-9+/]{16,}|(?:Proc-Type|DEK-Info): ")
 
 
 def _looks_random(value: str) -> bool:
     """Long, mixed-character, high-entropy literals look like keys; words and paths don't."""
     if len(value) < 16 or "/" in value.strip("/") and value.count("/") > 2:
+        return False
+    if re.search(r"://|\$\{|\{\{|\{\w*\}|<\w+>|%\(", value):
+        return False  # an address, or a template that is filled in later
+    if _HEX_RE.fullmatch(value):
+        # Sixteen kinds of character can't reach the entropy below.
+        digits = sum(ch.isdigit() for ch in value)
+        return 0 < digits < len(value.replace("-", "")) and len(set(value) - {"-"}) >= 8
+    if _is_words(value):
         return False
     classes = sum(any(test(ch) for ch in value) for test in (str.islower, str.isupper, str.isdigit))
     counts = Counter(value)
@@ -70,40 +139,95 @@ def _looks_random(value: str) -> bool:
     return classes >= 2 and entropy >= 3.5
 
 
-def redact_lines(lines: Iterable[str]) -> tuple[list[str], int]:
-    """Return ``lines`` with secrets masked, plus how many were masked."""
+def _is_words(value: str) -> bool:
+    """``payments-db-credentials-v2``, ``openai/gpt-oss-120b``, ``defaultTokenProvider``."""
+    parts = [part for part in re.split(r"[^A-Za-z0-9]+", value) if part]
+    if all(_WORD_RE.fullmatch(part) for part in parts):
+        return True
+    pieces = [piece for part in parts for piece in _CAMEL_RE.findall(part)]
+    return sum(map(len, pieces)) / max(len(pieces), 1) >= 4
+
+
+def redact_lines(lines: Iterable[str], language: str | None = None) -> tuple[list[str], int]:
+    """Return ``lines`` with secrets masked, plus how many were masked. ``language`` is the
+    file's, as the index names it."""
+    source = list(lines)
     out: list[str] = []
     masked = 0
     in_private_key = False
-    for line in lines:
+    for at, line in enumerate(source):
         if in_private_key:
             if _PRIVATE_KEY_END.search(line):
                 in_private_key = False
                 out.append(line)
-            else:
+                continue
+            if not line.strip() or _KEY_MATERIAL.match(line):
                 out.append(MASK)
-            continue
-        if _PRIVATE_KEY_BEGIN.search(line):
-            masked += 1
-            if _PRIVATE_KEY_END.search(line):
-                out.append(MASK)  # the whole key on one line (e.g. inside a JSON string)
-            else:
+                continue
+            in_private_key = False  # the excerpt continues with something else
+        begin = _PRIVATE_KEY_BEGIN.search(line)
+        if begin is not None:
+            if _PRIVATE_KEY_END.search(line) or _KEY_START.search(line, begin.end()):
+                masked += 1
+                out.append(MASK)  # the key is on this line (e.g. inside a JSON string)
+                in_private_key = _PRIVATE_KEY_END.search(line) is None
+                continue
+            following = next((later for later in source[at + 1 :] if later.strip()), "")
+            if _KEY_MATERIAL.match(following) and _KEY_START.search(following):
+                masked += 1
                 in_private_key = True
                 out.append(line)
-            continue
-        new, hits = _KNOWN_FORMATS.subn(MASK, line)
-
-        def _mask_assignment(match: re.Match[str]) -> str:
-            nonlocal hits
-            if not _looks_random(match["value"]):
-                return match.group(0)
-            hits += 1
-            return f"{match['name']}{match['sep']}{match['quote']}{MASK}{match['quote']}"
-
-        new = _SECRET_ASSIGNMENT.sub(_mask_assignment, new)
+                continue
+        elif _PRIVATE_KEY_END.search(line) and out and _is_key_line(out[-1]):
+            # The excerpt starts inside the block.
+            masked += 1
+            for back in range(len(out) - 1, -1, -1):
+                if not _is_key_line(out[back]):
+                    break
+                out[back] = MASK
+        new, hits = _mask_line(line, bare=language not in _CODE)
         masked += hits
         out.append(new)
     return out, masked
+
+
+def _is_key_line(line: str) -> bool:
+    return bool(_KEY_MATERIAL.match(line) and _KEY_START.search(line))
+
+
+def _mask_line(line: str, *, bare: bool) -> tuple[str, int]:
+    new, hits = _KNOWN_FORMATS.subn(MASK, line)
+
+    def value(match: re.Match[str]) -> str:
+        nonlocal hits
+        if _DESCRIBES.search(match["name"]) or not _looks_random(match["value"]):
+            return match.group(0)
+        hits += 1
+        quote = match.groupdict().get("quote") or ""
+        return f"{match['head']}{quote}{MASK}{quote}"
+
+    def bare_value(match: re.Match[str]) -> str:
+        # `settings.OPENAI_API_KEY` is where the key comes from, not the key.
+        dotted = re.fullmatch(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+", match["value"])
+        return match.group(0) if dotted else value(match)
+
+    def url_password(match: re.Match[str]) -> str:
+        nonlocal hits
+        word = match["value"]
+        stand_in = word.lower() in _STAND_INS or word.lower() == match["user"].lower()
+        stand_in = stand_in or bool(_EXAMPLE_HOST.search(match["host"]))
+        if stand_in or re.search(r"[${}<>%*\\\[\]()]|\.\.\.", word) or word.isupper():
+            return match.group(0)
+        hits += 1
+        return f"{match['head']}{MASK}"
+
+    new = _URL_PASSWORD.sub(url_password, new)
+    new = _SECRET_LITERAL.sub(value, new)
+    new = _SECRET_ELEMENT.sub(value, new)
+    new = _AUTH_HEADER.sub(value, new)
+    if bare:
+        new = _SECRET_BARE.sub(bare_value, new)
+    return new, hits
 
 
 def redact_text(text: str) -> str:
@@ -116,7 +240,7 @@ def redact_excerpts(excerpts: Iterable[ContextExcerpt]) -> tuple[list[ContextExc
     result: list[ContextExcerpt] = []
     total = 0
     for excerpt in excerpts:
-        lines, masked = redact_lines(excerpt.lines)
+        lines, masked = redact_lines(excerpt.lines, excerpt.language)
         total += masked
         result.append(dataclasses.replace(excerpt, lines=tuple(lines)) if masked else excerpt)
     return result, total

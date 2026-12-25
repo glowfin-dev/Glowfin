@@ -11,6 +11,7 @@ from glowfin.drift.docset import (
     DocRules,
     Tree,
     classify,
+    glob_matches,
     is_agent_file,
     is_doc_path,
     repo_dismissals,
@@ -136,6 +137,13 @@ AGENT_FILES = (
     ".windsurfrules",
     ".clinerules",
     ".clinerules/01-style.md",
+    ".windsurf/rules/style.md",
+    ".windsurf/rules/python/naming.md",
+    "packages/web/.windsurf/rules/ui.md",
+    ".windsurf/rules/changelog.md",
+    ".windsurf/rules/license.md",
+    ".windsurf/rules/roadmap.md",
+    ".windsurf/rules/security.md",
 )
 
 
@@ -158,6 +166,8 @@ def test_agent_instruction_files_have_their_own_role(path: str) -> None:
         ".github/workflows/ci.yml",
         ".cursor/mcp.json",
         ".cursor/rules.md",
+        ".windsurf/rules.md",
+        ".windsurf/workflows/deploy.md",
         "src/agents/AGENTS.py",
     ],
 )
@@ -202,3 +212,19 @@ def test_an_agent_file_in_an_old_or_translated_folder_is_not_checked(
     doc = classify(path, Tree.of(["docs/en/AGENTS.md", path]))
     assert doc.role == role
     assert not doc.checked
+
+
+@pytest.mark.parametrize(
+    ("pattern", "path", "matches"),
+    [
+        ("**/src/**/*.ts", "packages/web/src/index.ts", True),
+        ("**/src/**/*.ts", "packages/web/src/ui/button.ts", True),
+        ("**/src/**/*.ts", "src/index.ts", True),
+        ("**/src/**/*.ts", "packages/web/lib/index.ts", False),
+        ("**/src/**/*.ts", "packages/web/mysrc/index.ts", False),
+        ("a/**/b/**/*.ts", "a/x/b/c.ts", True),
+        ("**/" * 40 + "*.zz", "src/index.ts", False),  # must not try 2^40 patterns
+    ],
+)
+def test_each_double_star_is_zero_or_more_folders(pattern: str, path: str, matches: bool) -> None:
+    assert glob_matches(path, pattern) is matches

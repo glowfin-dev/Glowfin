@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 
 from glowfin.drift.judge import JUDGE_VERSION
 from glowfin.utils.cache import DiskCache
+from glowfin.utils.files import repo_file
 
 if TYPE_CHECKING:
     from glowfin.drift.judge import Judged
@@ -116,7 +117,7 @@ class StatementMemo:
         """Lines ``start``..``end`` of ``path`` in the working tree (None if it can't say)."""
         if path not in self._files:
             try:
-                text = (self.root / path).read_text(encoding="utf-8", errors="replace")
+                text = repo_file(self.root, path).read_text(encoding="utf-8", errors="replace")
                 self._files[path] = text.splitlines()
             except OSError:
                 self._files[path] = None

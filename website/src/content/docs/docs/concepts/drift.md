@@ -164,7 +164,7 @@ files, from its first lines. It checks only the docs that describe the code as i
 |---|---|---|
 | Current | `README.md`, `docs/**` | Yes |
 | Process | `CONTRIBUTING.md`, `SECURITY.md`, `RELEASING.md` | Names and links only; a removed name is `medium` at most |
-| Agent instructions | `AGENTS.md`, `GEMINI.md`, the Claude Code file (CLAUDE.md), `.github/copilot-instructions.md`, `.cursor/rules/*.md`, `.cursor/rules/*.mdc`, `.windsurfrules`, `.clinerules` | Yes, and listed first in reports |
+| Agent instructions | `AGENTS.md`, `GEMINI.md`, the Claude Code file (CLAUDE.md), `.github/copilot-instructions.md`, `.cursor/rules/*.md`, `.cursor/rules/*.mdc`, `.windsurf/rules/*.md`, `.windsurfrules`, `.clinerules` | Yes, and listed first in reports |
 | Versioned | `versioned_docs/version-1.4/`, `docs/v1.2/`, `release-3.1.x/` | No |
 | Translation | `docs/de/` beside `docs/en/`, `README.zh-CN.md` beside `README.md` | No |
 | Design | `keps/`, `proposals/`, `rfcs/`, `adr/`, `ROADMAP.md` | No |

@@ -80,6 +80,11 @@ Glowfin fetches a link in one of two ways:
 2. Otherwise with GitHub's API, using the `GITHUB_TOKEN` or `GH_TOKEN` environment variable when
    one is set.
 
+For a GitHub Enterprise server, sign in once with `gh auth login --hostname git.example.com`.
+Without the GitHub CLI, set `GH_HOST` to the server and `GH_ENTERPRISE_TOKEN` to a token for it.
+Glowfin sends a token from an environment variable only to github.com and to the server in
+`GH_HOST`, never to another site a link names.
+
 Without either, public issues still work within GitHub's limit for anonymous requests. If that
 limit is used up, or the repository is private, Glowfin says which: set a token or paste the
 issue's text instead.

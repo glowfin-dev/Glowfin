@@ -867,7 +867,13 @@ def _read_lines(file: Path, start: int, end: int) -> list[str]:
 
 
 def _inside(root: Path, path: str) -> tuple[str, Path]:
-    """``path`` (relative to ``root``, or absolute inside it) as a relative path and a file."""
+    """``path`` (relative to ``root``, or absolute inside it) as a relative path and a file.
+    Ignored files are refused: they often hold secrets, and what a tool returns goes to the
+    agent's model."""
+    from git import GitError
+
+    from glowfin.ingestion.walker import is_hidden
+
     candidate = (root / path).resolve() if not Path(path).is_absolute() else Path(path).resolve()
     try:
         rel = candidate.relative_to(root)
@@ -875,6 +881,12 @@ def _inside(root: Path, path: str) -> tuple[str, Path]:
         raise ToolError(f"{path} is outside the repository ({root}).") from None
     if ".git" in rel.parts or not candidate.is_file():
         raise ToolError(f"No file {path!r} in the repository.")
+    try:
+        hidden = is_hidden(root, rel.as_posix())
+    except GitError as exc:
+        raise ToolError(f"Can't tell whether git ignores {path!r}: {exc}") from None
+    if hidden:
+        raise ToolError(f"{path!r} is ignored (.gitignore or .glowfinignore), so it isn't read.")
     return rel.as_posix(), candidate
 
 

@@ -147,10 +147,11 @@ may run at least one command, so nobody else can make the bot post.
 - It answers commands written at the start of a line. Commands quoted (`> /glowfin ask`) or
   inside code blocks are ignored, so quoting someone's command doesn't run it again.
 - It never answers a bot, its own replies included.
-- It escapes every `@` in what it posts, so a reply never notifies anyone, whatever the
-  question or the code says.
-- Its only links are the permalinks it makes to cited lines: links and images in text the LLM
-  wrote are reduced to plain text, so a question can't make the bot post someone else's link.
+- A reply never notifies anyone, whatever the question, the issue or the code says: it escapes
+  every `@` and issue number outside code.
+- Its only links are the permalinks it makes to cited lines. Links, images, HTML and web
+  addresses in text that others or the LLM wrote are shown as plain text, so nobody can make the
+  bot post a link of theirs. Code is shown as it is.
 - `/glowfin dismiss` and `/glowfin restore` belong to the
   [drift Action](/docs/guides/drift-reports/);
   the bot leaves them alone, and both can run in the same repository.
