@@ -104,10 +104,10 @@ def _has_claim_words(text: str) -> bool:
     return False
 
 
-_QUOTES = {'"': '"', "“": "”", "„": "“”", "»": "«", "（": "）", "「": "」", "『": "』", "«": "»"}
+_QUOTES = {'"': '"', "“": "”", "„": '“”"', "»": "«»", "（": "）", "「": "」", "『": "』", "«": "»"}
 
 
-def _inside_quote(prefix: str) -> bool:
+def _inside_quote(prefix: str, remainder: str) -> bool:
     """Ignore quote marks inside code and recognise “ as either opener or closer."""
     closing: list[str] = []
     in_code = False
@@ -117,10 +117,16 @@ def _inside_quote(prefix: str) -> bool:
         elif not in_code:
             if closing and char in closing[-1]:
                 closing.pop()
-            elif char == "»" and prefix[index + 1 : index + 2].isspace():
+            elif char == "»" and (
+                (index > 0 and prefix[index - 1].isalpha())
+                or prefix[index + 1 : index + 2].isspace()
+            ):
                 continue  # Menu breadcrumb, as in File » Open.
             elif char in _QUOTES:
                 closing.append(_QUOTES[char])
+    # A lone » can be a menu separator (File »Open), not a Swedish opener.
+    if closing == [_QUOTES["»"]] and not any(c in remainder for c in closing[0]):
+        return in_code
     return in_code or bool(closing)
 
 
@@ -136,17 +142,20 @@ def _split_line(line: str) -> list[str]:
         # Only consume a quote if it closes an existing pair. An opening quote
         # may instead start the next sentence with its own citation.
         closer = _CLOSERS.match(line, end)
-        if closer and _inside_quote(line[start:end]):
+        if closer and _inside_quote(line[start:end], line[end:]):
             after = line[closer.end() :].lstrip()
-            if after.startswith("[") or closer.group().endswith("）"):
+            if after.startswith("[") or (match.group() == "。" and closer.group().endswith("）")):
                 end = closer.end()
         emphasis = _EMPHASIS.match(line, end)
         if emphasis and emphasis.group() in line[start:end]:
-            end = emphasis.end()
+            # An asterisk can also be part of a glob such as src/*.*.
+            after = line[emphasis.end() :].lstrip()
+            if match.group() not in ".!?" or not after or CITATION_RE.match(after):
+                end = emphasis.end()
         if end == match.end() and match.group() in ".!?" and not line[end : end + 1].isspace():
             continue
         candidate = line[start:end]
-        if candidate.lower().endswith(_ABBREVIATIONS) or _inside_quote(candidate):
+        if candidate.lower().endswith(_ABBREVIATIONS) or _inside_quote(candidate, line[end:]):
             continue
         pieces.append(candidate.strip())
         start = end

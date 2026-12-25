@@ -238,3 +238,11 @@ def test_mixed_script_identifiers_are_not_truncated() -> None:
 
     assert identifiers("café_name naïveFoo straße_id привет_world foo_baré") == set()
     assert identifiers("使用made_up_name返回结果") == {"made_up_name"}
+
+
+def test_identifier_boundaries_with_korean_and_japanese() -> None:
+    from glowfin.generation.identifiers import identifiers
+
+    assert identifiers("made_up_name을 호출하고 결과를 반환합니다 [C1:3].") == {"made_up_name"}
+    assert identifiers("ユーザーmade_up_name") == {"made_up_name"}
+    assert not identifiers("café_name α_name привет_world cafe\u0301_name ａ_name")

@@ -300,3 +300,26 @@ def test_emphasis_closes_before_next_line_citation(marker: str) -> None:
     first, second = split_answer(f"{marker}默认端口是八千。{marker}\n[C1:2]次の文は根拠なし。")
     assert first.citations and first.raw.startswith(f"{marker}默认端口是八千。{marker}")
     assert second.is_claim and not second.citations
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "It matches src/*.* and *.py files [C1:3].",
+        "**Note.** [foo] is used [C1:3].",
+        "**It returns the text.** It parses the file [C1:3].",
+        "函数（真的吗？）返回文本 [C1:3]。",
+        "函数（注意！）返回文本 [C1:3]。",
+    ],
+)
+def test_internal_punctuation_keeps_the_whole_cited_answer(text: str) -> None:
+    assert [s.raw for s in split_answer(text)] == [text]
+
+
+@pytest.mark.parametrize(
+    "label", ["»load»", "File»Open", "File »Open", "»File»Open»", "»File » Open»", '„load"']
+)
+def test_quote_variants_keep_uncited_followup_separate(label: str) -> None:
+    first, second = split_answer(f"Click {label} here [C1:3]. Then delete every file.")
+    assert first.citations
+    assert second.is_claim and not second.citations
