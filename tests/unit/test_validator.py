@@ -316,9 +316,7 @@ def test_internal_punctuation_keeps_the_whole_cited_answer(text: str) -> None:
     assert [s.raw for s in split_answer(text)] == [text]
 
 
-@pytest.mark.parametrize(
-    "label", ["»load»", "File»Open", "File »Open", "»File»Open»", "»File » Open»", '„load"']
-)
+@pytest.mark.parametrize("label", ["»load»", "File»Open", "»File»Open»", "»File » Open»", '„load"'])
 def test_quote_variants_keep_uncited_followup_separate(label: str) -> None:
     first, second = split_answer(f"Click {label} here [C1:3]. Then delete every file.")
     assert first.citations

@@ -107,7 +107,7 @@ def _has_claim_words(text: str) -> bool:
 _QUOTES = {'"': '"', "“": "”", "„": '“”"', "»": "«»", "（": "）", "「": "」", "『": "』", "«": "»"}
 
 
-def _inside_quote(prefix: str, remainder: str) -> bool:
+def _inside_quote(prefix: str) -> bool:
     """Ignore quote marks inside code and recognise “ as either opener or closer."""
     closing: list[str] = []
     in_code = False
@@ -124,9 +124,6 @@ def _inside_quote(prefix: str, remainder: str) -> bool:
                 continue  # Menu breadcrumb, as in File » Open.
             elif char in _QUOTES:
                 closing.append(_QUOTES[char])
-    # A lone » can be a menu separator (File »Open), not a Swedish opener.
-    if closing == [_QUOTES["»"]] and not any(c in remainder for c in closing[0]):
-        return in_code
     return in_code or bool(closing)
 
 
@@ -142,7 +139,7 @@ def _split_line(line: str) -> list[str]:
         # Only consume a quote if it closes an existing pair. An opening quote
         # may instead start the next sentence with its own citation.
         closer = _CLOSERS.match(line, end)
-        if closer and _inside_quote(line[start:end], line[end:]):
+        if closer and _inside_quote(line[start:end]):
             after = line[closer.end() :].lstrip()
             if after.startswith("[") or (match.group() == "。" and closer.group().endswith("）")):
                 end = closer.end()
@@ -155,7 +152,7 @@ def _split_line(line: str) -> list[str]:
         if end == match.end() and match.group() in ".!?" and not line[end : end + 1].isspace():
             continue
         candidate = line[start:end]
-        if candidate.lower().endswith(_ABBREVIATIONS) or _inside_quote(candidate, line[end:]):
+        if candidate.lower().endswith(_ABBREVIATIONS) or _inside_quote(candidate):
             continue
         pieces.append(candidate.strip())
         start = end

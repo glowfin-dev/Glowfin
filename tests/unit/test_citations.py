@@ -246,3 +246,19 @@ def test_identifier_boundaries_with_korean_and_japanese() -> None:
     assert identifiers("made_up_name을 호출하고 결과를 반환합니다 [C1:3].") == {"made_up_name"}
     assert identifiers("ユーザーmade_up_name") == {"made_up_name"}
     assert not identifiers("café_name α_name привет_world cafe\u0301_name ａ_name")
+
+
+def test_stream_keeps_swedish_quote_across_tokens(tmp_path: Path) -> None:
+    lines = ("def load():", "    read()", "    retry()")
+    (tmp_path / "reader.py").write_text("\n".join(lines), encoding="utf-8")
+    excerpt = ContextExcerpt("reader.py", 1, 3, "load", "function", "python", lines)
+    stream = SentenceStream([excerpt], CitationValidator(tmp_path), [excerpt.span])
+    answer = "Den visar »Filen saknas. Försök igen» [C1:3]. Den läser filen [C1:2]."
+    released = []
+    for char in answer:
+        released.extend(stream.feed(char))
+    assert released + stream.finish() == [
+        "Den visar »Filen saknas. Försök igen» [reader.py:3].",
+        "Den läser filen [reader.py:2].",
+    ]
+    assert not stream.dropped
