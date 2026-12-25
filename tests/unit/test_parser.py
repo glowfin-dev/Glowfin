@@ -500,3 +500,16 @@ def test_dart_method_doc_comment_and_override() -> None:
     assert method.kind == "method"
     assert method.start_line == 2
     assert "Builds the widget tree." in method.docstring
+
+
+def test_dart_export_conditional_and_deferred_imports(parser: TreeSitterParser) -> None:
+    source = """export 'src/widget.dart';
+import 'a.dart' if (dart.library.io) 'b.dart' as platform;
+import 'lazy.dart' deferred as lazy;
+"""
+    parsed = parser.parse_file("app.dart", source, "dart")
+    assert [(i.name, i.module) for i in parsed.imports] == [
+        ("export src/widget.dart", "src/widget.dart"),
+        ("platform", "a.dart"),
+        ("lazy", "lazy.dart"),
+    ]

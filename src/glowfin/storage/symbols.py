@@ -261,7 +261,17 @@ class SymbolTable:
         self.by_norm: dict[str, list[DefRow]] = defaultdict(list)
         self.by_chunk: dict[str, list[DefRow]] = defaultdict(list)
         self.by_file: dict[str, list[DefRow]] = defaultdict(list)
+        self._dart_visible: dict[str, set[str]] = {}
+        self._dart_libs: dict[str, list[str]] = defaultdict(list)
         for d in defs:
+            if (
+                d.name == "name"
+                and not d.parent
+                and posixpath.basename(d.file) == "pubspec.yaml"
+                and d.signature.startswith("name: ")
+            ):
+                package = d.signature.removeprefix("name: ")
+                self._dart_libs[package].append(posixpath.join(posixpath.dirname(d.file), "lib"))
             self.by_file[d.file].append(d)
             self.by_name[d.name].append(d)
             self.by_norm[normalise(d.name)].append(d)
@@ -462,6 +472,8 @@ class SymbolTable:
                 found = [d for d in candidates if d.file in files]
                 if len(found) == 1:
                     return found[0]
+                if family == "dart":
+                    return None
             if root in _GLOBAL_OBJECTS.get(family or "", ()) and root not in self._type_names:
                 return None
             # An object named after its type: `gson.fromJson()` on a Gson, `db.head.Compact()`
@@ -503,6 +515,17 @@ class SymbolTable:
         if len(same_file) > 1:
             top = [d for d in same_file if not d.parent]
             return top[0] if len(top) == 1 else None
+        if family == "dart" and imported:
+            if ref.file not in self._dart_visible:
+                self._dart_visible[ref.file] = {
+                    file
+                    for name, (uri, _) in imported.items()
+                    if name == uri or not name
+                    for file in self.imported_files(uri, "", ref.file) or ()
+                }
+            visible = self._dart_visible[ref.file]
+            found = [d for d in candidates if d.file in visible]
+            return found[0] if len(found) == 1 else None
         if ref.name in imported:
             module, original = imported[ref.name]
             files = self.imported_files(module, original, ref.file)
@@ -616,6 +639,18 @@ class SymbolTable:
                 submodule = module + original if module.endswith(".") else f"{module}.{original}"
                 own = self.module_files(submodule, from_file)
             found = set(own or self.module_files(module, from_file))
+            if _language_family(from_file) == "dart":
+                # Walk only exports. A barrel's private imports are not visible to callers.
+                pending = list(found)
+                while pending:
+                    file = pending.pop()
+                    for name, (uri, _) in self.imports.get(file, {}).items():
+                        if name != f"export {uri}":
+                            continue
+                        for target in self.module_files(uri, file):
+                            if target not in found:
+                                found.add(target)
+                                pending.append(target)
         self._imported_cache[key] = found
         return found
 
@@ -693,14 +728,13 @@ class SymbolTable:
                 package, _, rest = module.removeprefix("package:").partition("/")
                 if not package or not rest:
                     return []
-                target = f"/{package}/lib/{rest}"
-                matches = [f for f in self.files if f.endswith(target) or f == target.lstrip("/")]
-                if matches:
-                    return matches
-                root_target = f"lib/{rest}"
-                if root_target in self.files and "pubspec.yaml" in self.files:
-                    return [root_target]
-                return []
+                if ".." in rest.split("/") or rest.startswith("/"):
+                    return []
+                return [
+                    f"{lib}/{rest}"
+                    for lib in self._dart_libs.get(package, ())
+                    if f"{lib}/{rest}" in self.files
+                ]
             target = posixpath.normpath(posixpath.join(base_dir, module))
             return [target] if target in self.files else []
         if module.startswith(("./", "../")):  # JS/TS relative import

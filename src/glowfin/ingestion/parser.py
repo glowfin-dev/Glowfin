@@ -897,18 +897,25 @@ class _Extractor:
                 self.imports.append(Import(name, module, name))
         elif self.grammar == "dart" and node.type == "import_or_export":
             for child in node.named_children:
-                if child.type != "library_import":
+                if child.type == "library_export":
+                    spec: Node | None = child
+                elif child.type == "library_import":
+                    spec = next(
+                        (c for c in child.named_children if c.type == "import_specification"),
+                        None,
+                    )
+                else:
                     continue
-                spec = next(
-                    (c for c in child.named_children if c.type == "import_specification"),
-                    None,
-                )
                 if spec is None:
                     continue
+                # Deferred imports have a direct URI. For conditional directives use the
+                # default URI, not the platform conditions and alternative URIs.
                 uri_node = next(
-                    (c for c in spec.named_children if c.type == "configurable_uri"),
+                    (c for c in spec.named_children if c.type in {"configurable_uri", "uri"}),
                     None,
                 )
+                if uri_node is not None and uri_node.type == "configurable_uri":
+                    uri_node = next((c for c in uri_node.named_children if c.type == "uri"), None)
                 if uri_node is None:
                     continue
                 module = self._text(uri_node).strip("'\"")
@@ -918,6 +925,9 @@ class _Extractor:
                 )
                 if module:
                     name = self._text(alias_node) if alias_node is not None else module
+                    if child.type == "library_export":
+                        # Keep exports distinct from imports of the same URI in storage.
+                        name = f"export {module}"
                     self.imports.append(Import(name, module))
 
     def _python_import(self, node: Node) -> None:
