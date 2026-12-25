@@ -771,9 +771,10 @@ class _Extractor:
             if prev.type == "selector":
                 qualifier = self._dart_receiver(prev.prev_named_sibling)
         if _IDENT_RE.fullmatch(name):
-            self.references.append(
-                Reference(name, _WS_RE.sub("", qualifier)[:80], node.start_point[0] + 1)
-            )
+            # Whitespace inside a Dart string is part of its value, including in expressions.
+            if "'" not in qualifier and '"' not in qualifier:
+                qualifier = _WS_RE.sub("", qualifier)
+            self.references.append(Reference(name, qualifier[:80], node.start_point[0] + 1))
 
     def _reference(self, node: Node) -> None:
         if self.language == "ocaml":

@@ -421,6 +421,21 @@ def test_dart_initializer_calls(parser: TreeSitterParser) -> None:
     ]
 
 
+def test_dart_receiver_preserves_string_whitespace(parser: TreeSitterParser) -> None:
+    source = """void f() {
+  'hello world'.split(' ');
+  (value ?? "a  b").trim();
+  'a b'..toUpperCase();
+}
+"""
+    parsed = parser.parse_file("foo.dart", source, "dart")
+    assert [(r.name, r.qualifier) for r in parsed.references] == [
+        ("split", "'hello world'"),
+        ("trim", '(value ?? "a  b")'),
+        ("toUpperCase", "'a b'"),
+    ]
+
+
 def test_dart_expression_receivers(parser: TreeSitterParser) -> None:
     source = "void f() { 'a,b'.split(','); this.refresh(); (a ?? b).start(); }"
     parsed = parser.parse_file("foo.dart", source, "dart")
