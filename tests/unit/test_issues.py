@@ -396,6 +396,15 @@ async def test_markdown_lists_the_path_tests_and_missing_names(state: Any) -> No
     )
 
 
+async def test_a_file_name_in_an_issue_cannot_hold_a_link(state: Any) -> None:
+    name = "x/` <a href=https://site.example>y</a> @octocat `/z.py"
+    trace = f'Traceback (most recent call last):\n  File "{name}", line 3, in f\nKeyError: 1\n'
+    issue = Issue("Crash", f"```\n{PY_TRACE}```\n\n```\n{trace}```")
+    payload = issue_payload(SimpleNamespace(), REPO, await locate(state, REPO, issue))
+    assert payload["missing"] == [f"{name}:3"]
+    assert issue_markdown(payload).rstrip().endswith(f"in this checkout: ``{name}:3``.")
+
+
 # --- fetching ----------------------------------------------------------------------------------
 
 
