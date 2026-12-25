@@ -426,12 +426,17 @@ class _Extractor:
             if match is not None:
                 definition, body = match
                 if self.grammar == "dart":
-                    j = i - 1
+                    # Bodyless constructors have their metadata outside the declaration.
+                    outer = (
+                        node
+                        if node.type == "declaration" and definition.kind == "constructor"
+                        else child
+                    )
+                    sibling = outer.prev_named_sibling
                     doc_lines: list[str] = []
-                    while j >= 0:
-                        sibling = children[j]
+                    while sibling is not None:
                         if sibling.type == "comment" and self._text(sibling).startswith("//"):
-                            j -= 1
+                            sibling = sibling.prev_named_sibling
                             continue
                         if sibling.type not in {"documentation_comment", "annotation"}:
                             break
@@ -440,7 +445,7 @@ class _Extractor:
                         definition.start_line = min(
                             definition.start_line, sibling.start_point[0] + 1
                         )
-                        j -= 1
+                        sibling = sibling.prev_named_sibling
                     if doc_lines:
                         definition.docstring = " ".join(reversed(doc_lines))[:_DOC_CHARS]
                 if (

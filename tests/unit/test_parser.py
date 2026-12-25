@@ -457,6 +457,21 @@ def test_dart_extension_type_parent(parser: TreeSitterParser) -> None:
     assert parsed.definitions[0].children[0].parent == "UserId"
 
 
+@pytest.mark.parametrize("signature", ["const Foo();", "factory Foo() = _Foo;", "Foo();"])
+def test_dart_constructor_metadata(parser: TreeSitterParser, signature: str) -> None:
+    source = f"""class Foo {{
+  /// Creates a Foo.
+  @deprecated
+  // ignore: test
+  {signature}
+}}
+"""
+    parsed = parser.parse_file("foo.dart", source, "dart")
+    constructor = parsed.definitions[0].children[0]
+    assert constructor.start_line == 2
+    assert constructor.docstring == "Creates a Foo."
+
+
 def test_dart_line_comments_between_metadata(parser: TreeSitterParser) -> None:
     source = """class Foo {
   /// Builds a widget.
