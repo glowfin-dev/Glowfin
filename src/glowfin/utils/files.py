@@ -1,4 +1,5 @@
-"""Deleting folders Glowfin made (clones, snapshots, indexes) on every platform."""
+"""Files of a repository opened safely, and folders Glowfin made (clones, snapshots, indexes)
+deleted on every platform."""
 
 from __future__ import annotations
 
@@ -18,6 +19,24 @@ log = get_logger(__name__)
 _DELETES = (os.unlink, os.remove, os.rmdir)
 # Seconds to wait between tries on Windows, while another program lets go of a file.
 _WINDOWS_WAITS = (0.1, 0.2, 0.4, 0.8, 1.5)
+
+
+class OutsideRepoError(OSError):
+    """A path in a repository that leads to a file outside it."""
+
+
+def repo_file(root: str | Path, rel: str) -> Path:
+    """The file at ``rel`` in the repository at ``root``, safe to read and to write.
+
+    A repository can hold a symbolic link to any file on the computer. Following one would show,
+    send to an LLM or change a file that has nothing to do with the repository, so a path that
+    leads outside it, or into its ``.git`` folder, raises :class:`OutsideRepoError`.
+    """
+    base = Path(os.path.realpath(root))
+    path = Path(os.path.realpath(base / rel))
+    if not path.is_relative_to(base) or ".git" in path.relative_to(base).parts:
+        raise OutsideRepoError("it leads to a file outside the repository")
+    return path
 
 
 def remove_tree(path: str | Path) -> bool:

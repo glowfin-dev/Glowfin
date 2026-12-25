@@ -28,6 +28,8 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from glowfin.utils.files import repo_file
+
 _FENCE_RE = re.compile(r"^\s{0,3}(```+|~~~+)\s*([\w+-]*)")
 _ATX_RE = re.compile(r"^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$")
 _LIST_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
@@ -494,4 +496,4 @@ def _plain(text: str) -> str:
 
 def read_doc_files(root: Path, paths: list[str]) -> dict[str, str]:
     """Read the given documentation files (repo-relative) as text."""
-    return {p: (root / p).read_text(encoding="utf-8", errors="replace") for p in paths}
+    return {p: repo_file(root, p).read_text(encoding="utf-8", errors="replace") for p in paths}

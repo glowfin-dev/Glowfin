@@ -26,7 +26,7 @@ from glowfin.drift.reporter import DriftReporter
 from glowfin.drift.runner import DriftRun, check_statements, detect_drift
 from glowfin.drift.statements import Statement, code_spans
 from glowfin.generation.answering import SentenceStream
-from glowfin.generation.llm import create_llm_client
+from glowfin.generation.llm import EndpointNotAllowedError, create_llm_client
 from glowfin.generation.prompt import (
     PROMPT_VERSION,
     ContextExcerpt,
@@ -280,6 +280,8 @@ def friendly_llm_error(exc: Exception) -> tuple[str, str]:
     Keeps provider failures (missing key, rate limits, outages) from surfacing as a raw 500
     with a stack trace. The verdict ``type`` lets the UI distinguish causes.
     """
+    if isinstance(exc, EndpointNotAllowedError):
+        return str(exc), "llm_unconfigured"
     text = str(exc).lower()
     status_code = getattr(exc, "status_code", None)
     if isinstance(exc, ValueError) and "not set" in text:

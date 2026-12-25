@@ -16,7 +16,7 @@ from glowfin.explore.diagrams import (
 from glowfin.ingestion.chunker import SemanticChunker
 from glowfin.ingestion.parser import TreeSitterParser
 from glowfin.storage.pipeline import file_symbols
-from glowfin.storage.symbols import SymbolStore, SymbolTable
+from glowfin.storage.symbols import DefRow, SymbolStore, SymbolTable
 
 FILES = {
     "app/main.py": (
@@ -177,3 +177,11 @@ def test_overloads_are_drawn_as_one_definition(tmp_path: Path) -> None:
     assert "TypeAdapter.toJson" not in names
     assert any("2 overloads" in note for note in drawing.notes)
     assert not any("Nothing in the index calls it" in note for note in drawing.notes)
+
+
+def test_dart_diagram_distinguishes_class_and_unnamed_constructor() -> None:
+    cls = DefRow("widget.dart", "Widget", "", "class", 1, 4, None)
+    ctor = DefRow("widget.dart", "Widget", "Widget", "constructor", 2, 2, None)
+    table = SymbolTable([cls, ctor], [], [])
+    assert find_definition(table, "Widget") == cls
+    assert find_definition(table, "Widget.Widget") == ctor

@@ -53,6 +53,19 @@ def parse_document(path: str, content: str, language: str) -> ParsedFile:
     lines = content.splitlines()
     splitter = _SPLITTERS.get(language, _blocks)
     parsed = ParsedFile(path, language, lines, definitions=splitter(lines))
+    if language == "yaml" and path.rsplit("/", 1)[-1] == "pubspec.yaml":
+        # The symbol store retains signatures, but not the source of a config section.
+        import yaml
+
+        try:
+            manifest = yaml.safe_load(content)
+        except yaml.YAMLError:
+            manifest = None
+        name = manifest.get("name") if isinstance(manifest, dict) else None
+        if isinstance(name, str) and re.fullmatch(r"[a-zA-Z_]\w*", name):
+            for section in parsed.definitions:
+                if section.name == "name":
+                    section.signature = f"name: {name}"
     if language == "notebook":
         parsed.definitions = _notebook_cells(content, lines)
         parsed.index_gaps = False  # outputs and metadata between cells are not indexed

@@ -201,6 +201,22 @@ def test_heading_picks_the_class(repo: Path) -> None:
     assert _verdicts(repo, doc) == [("max_retries", "9", False, "5")]
 
 
+@pytest.mark.parametrize(
+    ("rel", "text"),
+    [
+        ("scripts/py2.py", "MAX_RETRIES = 5 / print 'max_retries'\n"),
+        ("scripts/template.py", "from {{ cookiecutter.package }} import x\nmax_retries = 5\n"),
+        ("scripts/broken.py", "max_retries = (\n"),
+    ],
+)
+def test_unparseable_python_files_are_skipped(tmp_path: Path, rel: str, text: str) -> None:
+    for name, content in {"pkg/config.py": CONFIG_PY, rel: text}.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(content)
+    doc = "## Generation\n\n`max_retries` defaults to 9.\n"
+    assert _verdicts(tmp_path, doc) == [("max_retries", "9", False, "2")]
+
+
 def test_unset_sentinels_never_contradict(repo: Path) -> None:
     # budget = None means "computed elsewhere": a documented number can't be checked.
     assert _verdicts(repo, "## Generation\n\n`budget` defaults to 1000.\n") == []

@@ -50,6 +50,10 @@ only those. When it can't answer from them, it may name definitions to look for;
 them up in its own index and sends what it finds the same way. The model can't open files or
 browse the repository.
 
+A repository you cloned can't redirect any of this: if its `.glowfin.toml` or `.env` names a
+server, Glowfin sends nothing there until you
+[allow the address](/docs/reference/configuration/#addresses-set-by-a-project).
+
 What a provider does with what it receives is set by its own terms. Some free tiers let the
 provider use your inputs to improve its models; read your provider's data policy before sending
 code you can't share.

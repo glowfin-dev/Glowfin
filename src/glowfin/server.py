@@ -23,7 +23,7 @@ from glowfin import __version__
 from glowfin.api import ask, code, conversations, drift, explore, repos, settings
 from glowfin.api.engine import AppState, build_state
 from glowfin.api.security import AccessGuard, is_loopback
-from glowfin.config import Config, get_config
+from glowfin.config import Config, get_config, refused_token
 from glowfin.storage.paths import data_fingerprint
 
 if TYPE_CHECKING:
@@ -43,6 +43,9 @@ def create_app(
     is accepted as a ``Host`` header in addition to ``localhost`` and ``[server] allowed_hosts``.
     """
     config = config or get_config()
+    refused = refused_token(config)
+    if refused is not None:
+        raise RuntimeError(refused)
     state = state or build_state(config)
 
     @asynccontextmanager

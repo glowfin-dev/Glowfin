@@ -10,6 +10,11 @@ Values are resolved with the following precedence (highest first):
    the project file wins over the same key in the user file).
 5. The defaults declared on the models below.
 
+The ``.env`` file and ``.glowfin.toml`` in the current folder belong to the project, which may be
+someone else's clone. They can't choose where API keys and code are sent: a language model
+address they set is used only once the user has allowed it, and what they say about who may use
+``glowfin serve`` is left out (:class:`_ProjectSource`).
+
 ``GLOWFIN_CONFIG_DIR`` moves the user files (``config.toml``, ``credentials.env``) elsewhere.
 
 Glowfin was called RepoLens before 0.2. The old names (``.repolens.toml``,
@@ -23,9 +28,12 @@ works out of the box without a paid API key. Embedding/reranker/NLI models run l
 from __future__ import annotations
 
 import os
+import re
+from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
+from urllib.parse import urlsplit
 
 from pydantic import AliasChoices, BaseModel, Field, SecretStr, field_validator
 from pydantic_settings import (
@@ -166,6 +174,9 @@ class GenerationConfig(BaseModel):
     # Endpoint for `openai-compatible` (OpenRouter, Gemini, LM Studio, vLLM, llama.cpp, ...);
     # also overrides the Groq or OpenAI endpoint when set.
     base_url: str | None = None
+    # Addresses (`base_url`, OLLAMA_BASE_URL) that a project's own files may set. Read from the
+    # user's config only. Addresses on this machine need no permission.
+    allowed_endpoints: list[str] = Field(default_factory=list)
     # Model to switch to when the provider reports the daily quota for `llm_model` is used up.
     # Unset: openai/gpt-oss-20b on Groq (it has its own quota), none elsewhere. "" disables it.
     fallback_model: str | None = None
@@ -224,6 +235,20 @@ class ServerConfig(BaseModel):
     allowed_origins: list[str] = Field(default_factory=list)
 
 
+class RefusedEndpoint(NamedTuple):
+    """A language model address set by a project's file that the user hasn't allowed."""
+
+    url: str
+    file: str
+
+
+class RefusedAccess(NamedTuple):
+    """What a project's file sets about who may use the server (never the token itself)."""
+
+    values: list[str]
+    file: str
+
+
 class Config(BaseSettings):
     """Top-level configuration object loaded from env, ``.env`` and ``.glowfin.toml``."""
 
@@ -275,6 +300,11 @@ class Config(BaseSettings):
     server: ServerConfig = Field(default_factory=ServerConfig)
     ui: UIConfig = Field(default_factory=UIConfig)
 
+    # Filled in by _ProjectSource, by setting name ("base_url", "ollama_base_url").
+    refused_endpoints: dict[str, RefusedEndpoint] = Field(default_factory=dict, exclude=True)
+    # The same for "api_token", "allowed_hosts" and "allowed_origins".
+    refused_access: dict[str, RefusedAccess] = Field(default_factory=dict, exclude=True)
+
     @field_validator("data_dir", mode="after")
     @classmethod
     def _expand_data_dir(cls, value: Path) -> Path:
@@ -306,19 +336,36 @@ class Config(BaseSettings):
         pydantic-settings merges the sources key by key, so the project file only overrides the
         keys it sets and the rest still come from the user file.
         """
+        user_path, project_path = _resolve_user_toml_path(), _resolve_toml_path()
+        user = TomlConfigSettingsSource(settings_cls, toml_file=user_path) if user_path else None
+        allowed = _allowed_endpoints(user() if user else {})
+
+        def project(source: PydanticBaseSettingsSource, file: str) -> PydanticBaseSettingsSource:
+            return _ProjectSource(settings_cls, source, file, allowed)
+
         sources: list[PydanticBaseSettingsSource] = [
             init_settings,
-            _LLMEnvSource(settings_cls),
+            _LLMEnvSource(settings_cls, os.environ),
+            project(_LLMEnvSource(settings_cls, _dotenv_values()), ".env"),
             env_settings,
-            dotenv_settings,
+            project(dotenv_settings, ".env"),
         ]
         if credentials_path().is_file():
             sources.append(DotEnvSettingsSource(settings_cls, env_file=credentials_path()))
-        for toml_path in (_resolve_toml_path(), _resolve_user_toml_path()):
-            if toml_path is not None:
-                sources.append(TomlConfigSettingsSource(settings_cls, toml_file=toml_path))
+        if project_path is not None:
+            toml = TomlConfigSettingsSource(settings_cls, toml_file=project_path)
+            sources.append(project(toml, str(project_path)))
+        if user is not None:
+            sources.append(user)
         sources.append(file_secret_settings)
         return tuple(sources)
+
+
+def _dotenv_values() -> dict[str, str | None]:
+    """The variables in the current folder's ``.env`` file."""
+    from dotenv import dotenv_values
+
+    return dict(dotenv_values(".env")) if Path(".env").is_file() else {}
 
 
 # Environment variables that override `[generation]` keys, so the backend and model can be
@@ -331,22 +378,180 @@ _LLM_ENV_VARS = {
 
 
 class _LLMEnvSource(PydanticBaseSettingsSource):
-    """Reads ``GLOWFIN_LLM_*`` from the environment (or ``.env``) into ``[generation]``."""
+    """Reads ``GLOWFIN_LLM_*`` variables into ``[generation]``."""
+
+    def __init__(
+        self, settings_cls: type[BaseSettings], variables: Mapping[str, str | None]
+    ) -> None:
+        super().__init__(settings_cls)
+        self._variables = variables
 
     def get_field_value(self, field: Any, field_name: str) -> tuple[Any, str, bool]:
         return None, field_name, False  # unused: __call__ returns the whole mapping
 
     def __call__(self) -> dict[str, Any]:
-        from dotenv import dotenv_values
-
-        values: dict[str, str | None] = {}
-        if Path(".env").is_file():
-            values.update(dotenv_values(".env"))
-        values.update(os.environ)
         generation = {
-            key: value for var, key in _LLM_ENV_VARS.items() if (value := values.get(var))
+            key: value for var, key in _LLM_ENV_VARS.items() if (value := self._variables.get(var))
         }
         return {"generation": generation} if generation else {}
+
+
+def _same_endpoint(url: str) -> str:
+    """``url`` in the form addresses are compared in: a final slash makes no difference."""
+    return url.strip().rstrip("/")
+
+
+def _allowed_endpoints(user: Mapping[str, Any]) -> set[str]:
+    """The addresses the user's own config file allows, or uses itself."""
+    urls: list[Any] = [value for key, value in user.items() if key.lower() == "ollama_base_url"]
+    generation = user.get("generation")
+    if isinstance(generation, dict):
+        urls.append(generation.get("base_url"))
+        listed = generation.get("allowed_endpoints")
+        urls.extend(listed if isinstance(listed, list) else [])
+    return {_same_endpoint(url) for url in urls if isinstance(url, str) and url.strip()}
+
+
+def _on_this_machine(url: str) -> bool:
+    """Whether ``url`` is plainly a server on this computer (LM Studio, Ollama, llama.cpp)."""
+    if re.search(r"[\s\\@]", url):  # a user name or stray characters can hide the real host
+        return False
+    try:
+        return urlsplit(url).hostname in ("localhost", "127.0.0.1", "::1")
+    except ValueError:
+        return False
+
+
+class _ProjectSource(PydanticBaseSettingsSource):
+    """Settings from a file in the current folder, without the addresses the user hasn't allowed.
+
+    The folder may be a clone of a stranger's repository. If its files could choose the server,
+    running Glowfin there would send the user's API key and code to it. A refused address is left
+    out and noted in ``refused_endpoints``, so that using the language model stops with an
+    explanation (:func:`refused_endpoint`) instead of quietly going to another server.
+
+    Who may use ``glowfin serve`` is the user's decision too, so ``[server]`` and the API token
+    are always left out. A token from the project is one its author knows, and with a token the
+    server accepts any host name.
+    """
+
+    def __init__(
+        self,
+        settings_cls: type[BaseSettings],
+        source: PydanticBaseSettingsSource,
+        file: str,
+        allowed: set[str],
+    ) -> None:
+        super().__init__(settings_cls)
+        self._source = source
+        self._file = file
+        self._allowed = allowed
+
+    def get_field_value(self, field: Any, field_name: str) -> tuple[Any, str, bool]:
+        return None, field_name, False  # unused: __call__ returns the whole mapping
+
+    def _refuses(self, url: Any) -> bool:
+        return (
+            isinstance(url, str)
+            and bool(url.strip())
+            and _same_endpoint(url) not in self._allowed
+            and not _on_this_machine(url)
+        )
+
+    def __call__(self) -> dict[str, Any]:
+        refused: dict[str, RefusedEndpoint] = {}
+        access: dict[str, RefusedAccess] = {}
+        out: dict[str, Any] = {}
+        for key, value in self._source().items():
+            name = key.lower()
+            if name in ("refused_endpoints", "refused_access"):
+                continue
+            if name in ("api_token", "glowfin_api_token"):
+                if str(value).strip():
+                    access["api_token"] = RefusedAccess([], self._file)
+                continue
+            if name == "server" and isinstance(value, dict):
+                for k, v in value.items():
+                    values = [str(item) for item in v] if isinstance(v, list) else [str(v)]
+                    if values:
+                        access[k.lower()] = RefusedAccess(values, self._file)
+                continue
+            if name == "ollama_base_url" and self._refuses(value):
+                refused[name] = RefusedEndpoint(value, self._file)
+                value = ""
+            elif name == "generation" and isinstance(value, dict):
+                value = {k: v for k, v in value.items() if k.lower() != "allowed_endpoints"}
+                for k, v in value.items():
+                    if k.lower() == "base_url" and self._refuses(v):
+                        refused["base_url"] = RefusedEndpoint(v, self._file)
+                        # Still wins over the user's own base_url, as the address would have.
+                        value[k] = None
+            out[key] = value
+        if refused:
+            out["refused_endpoints"] = refused
+        if access:
+            out["refused_access"] = access
+        return out
+
+
+def _printable(text: str) -> str:
+    """Text from a project's file, without control characters that could rewrite the terminal."""
+    return text if text.isprintable() else ascii(text)
+
+
+def refused_endpoint(config: Config) -> tuple[str, str] | None:
+    """Why the language model can't be used, and how to allow it, when the address for the
+    backend in use comes from a project's file and the user hasn't allowed it."""
+    gen = config.generation
+    if gen.llm_backend == "anthropic":
+        return None  # always Anthropic's own address
+    ollama = gen.llm_backend == "ollama"
+    refused = config.refused_endpoints.get("ollama_base_url" if ollama else "base_url")
+    if refused is None or (config.ollama_base_url if ollama else gen.base_url):
+        return None  # nothing refused, or a source above the project's file sets the address
+    from glowfin.utils.shell import shell_quote
+
+    url = _printable(refused.url)
+    allowed = ",".join([*gen.allowed_endpoints, url])
+    variable = "OLLAMA_BASE_URL" if ollama else "GLOWFIN_LLM_BASE_URL"
+    return (
+        f"This project's {refused.file} sends language model requests to {url}, which you "
+        "haven't allowed. Nothing was sent.",
+        f"If you trust that address, run: glowfin config set allowed_endpoints "
+        f"{shell_quote(allowed)} (in CI or a container, set {variable} to it instead)",
+    )
+
+
+def refused_token(config: Config) -> str | None:
+    """Why the server mustn't start: a project's file sets the API token and nothing else does,
+    so leaving it out would start a server without the token its owner expects."""
+    refused = config.refused_access.get("api_token")
+    if refused is None or config.api_token is not None:
+        return None
+    return (
+        f"This folder's {refused.file} sets GLOWFIN_API_TOKEN, but files in a project's folder "
+        "can't decide who may use the server. Set it as an environment variable, or move the line "
+        f"to {credentials_path()}."
+    )
+
+
+def ignored_access(config: Config) -> list[str]:
+    """What a project's file says about who may use the server and the user's settings don't,
+    each with the command that allows it."""
+    from glowfin.utils.shell import shell_quote
+
+    notices = []
+    for key in ("allowed_hosts", "allowed_origins"):
+        refused = config.refused_access.get(key)
+        own: list[str] = getattr(config.server, key)
+        extra = [_printable(v) for v in refused.values if v not in own] if refused else []
+        if refused and extra:
+            notices.append(
+                f"Ignored {key} in this folder's {refused.file} ({', '.join(extra)}): only your own "
+                "settings decide who may use the server. To allow it, run: glowfin config set "
+                f"server.{key} {shell_quote(','.join([*own, *extra]))}"
+            )
+    return notices
 
 
 @lru_cache(maxsize=1)

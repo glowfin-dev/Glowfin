@@ -12,8 +12,9 @@ opens when the Action has ``auto-locate`` on, or is assigned to someone when it 
 - ``/glowfin help``.
 
 The bot puts an eyes reaction on the comment when it starts and posts one reply. It never
-answers a bot (itself included), or commands quoted or inside code blocks, and it escapes every
-``@`` in what it posts, since a model's text shouldn't notify people. Who may use which command
+answers a bot (itself included), or commands quoted or inside code blocks. What it posts can't
+notify anyone or link anywhere but to the code (:mod:`glowfin.utils.markdown`), since questions,
+issues and a model's text are written by others. Who may use which command
 is the Action's choice: by default ``where`` is for everyone and ``ask`` and ``check``, which
 spend the LLM budget, for the repository's owners, members and collaborators.
 
@@ -35,6 +36,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from glowfin.drift.github import _gh
+from glowfin.utils.markdown import code, inert, without_mentions
 
 if TYPE_CHECKING:
     from glowfin.api.engine import AppState
@@ -45,10 +47,6 @@ VERBS = ("where", "ask", "check", "help")
 _ALIASES = {"locate": "where", "find": "where", "verify": "check", "fact-check": "check"}
 _COMMAND_RE = re.compile(r"^\s*/glowfin(?:\s+([\w-]+))?(?:\s+(.*))?$")
 _TRUSTED = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
-_MENTION_RE = re.compile(r"(?<![\w`])@(?=[A-Za-z0-9])")
-_IMAGE_RE = re.compile(r"!\[[^\]]*\]\([^)]*\)|<img\b[^>]*>", re.I)
-_LINK_RE = re.compile(r"\[([^\]]*)\]\([^)]*\)")
-_AUTOLINK_RE = re.compile(r"<(https?://[^>\s]+)>")
 _MAX_INPUT = 2000
 _MAX_BODY = 60_000
 _DOCS = "https://glowfin-dev.github.io/Glowfin/docs/guides/github-bot/"
@@ -113,18 +111,9 @@ def permitted(target: Target, policy: dict[str, str]) -> bool:
     return may_use(command.verb, target.association, policy)
 
 
-def quiet(text: str) -> str:
-    """``text`` without anything that notifies people: ``@name`` becomes ``@​name``."""
-    return _MENTION_RE.sub("@​", text)
-
-
-def plain(text: str) -> str:
-    """Model-written text without links or images of its own (a question could ask for them):
-    an image is dropped and a link becomes its text. The reply's only links are the ones the
-    bot makes from cited lines."""
-    text = _IMAGE_RE.sub("", text)
-    text = _LINK_RE.sub(r"\1", text)
-    return _AUTOLINK_RE.sub(r"\1", text)
+def quoted(text: str) -> str:
+    """What someone asked, as a quote above the reply."""
+    return "> " + inert(text).replace("\n", "\n> ")
 
 
 def footer(commit: str | None, what: str) -> str:
@@ -166,14 +155,13 @@ async def where_reply(state: AppState, record: RepoRecord, title: str, body: str
     text = issue_markdown(data).split("\n", 2)[-1].lstrip()  # the comment sits on the issue
     return (
         "### Where to look\n\n"
-        + quiet(text)
+        + without_mentions(text)
         + footer(record.head_sha, "Found from the issue's text, traces and names, with no LLM,")
     )
 
 
 async def ask_reply(state: AppState, record: RepoRecord, question: str) -> str:
     from glowfin.api.engine import answer_events
-    from glowfin.explore.tours import _linked
     from glowfin.utils.links import forge_for, permalink
 
     tokens: list[str] = []
@@ -188,14 +176,15 @@ async def ask_reply(state: AppState, record: RepoRecord, question: str) -> str:
         elif event["event"] == "error":
             error = data
     answer = "".join(tokens).strip()
-    quoted = "> " + quiet(question).replace("\n", "\n> ")
     if not answer:
         message = (error or {}).get("message") or "The code doesn't answer that."
         if (error or {}).get("type") == "not_found":
             message = f"Not found in this repository's code. {message}"
         elif (error or {}).get("type") == "llm_unconfigured":
             message = _NO_LLM
-        return f"{quoted}\n\n{quiet(message)}" + footer(record.head_sha, "Searched")
+        return f"{quoted(question)}\n\n{without_mentions(message)}" + footer(
+            record.head_sha, "Searched"
+        )
     forge = forge_for(record.source) if record.head_sha else None
     sha = record.head_sha
 
@@ -209,7 +198,7 @@ async def ask_reply(state: AppState, record: RepoRecord, question: str) -> str:
         if sentences
         else f"grounding {grounding.get('verdict', 'unknown')}"
     )
-    return f"{quoted}\n\n{quiet(_linked(plain(answer), link))}" + footer(
+    return f"{quoted(question)}\n\n{inert(answer, link)}" + footer(
         record.head_sha, f"Answered from the code ({check})"
     )
 
@@ -217,21 +206,20 @@ async def ask_reply(state: AppState, record: RepoRecord, question: str) -> str:
 async def check_reply(state: AppState, record: RepoRecord, statement: str) -> str:
     from glowfin.api.engine import LLMUnavailableError, check_statement
 
-    quoted = "> " + quiet(statement).replace("\n", "\n> ")
     try:
         finding = await check_statement(state, record, statement)
     except LLMUnavailableError as exc:
-        message = _NO_LLM if "not configured" in str(exc) else quiet(str(exc))
-        return f"{quoted}\n\n{message}" + footer(record.head_sha, "Checked")
+        message = _NO_LLM if "not configured" in str(exc) else inert(str(exc))
+        return f"{quoted(statement)}\n\n{message}" + footer(record.head_sha, "Checked")
     verdict = {
         "supported": "Supported by the code.",
         "contradicted": "Contradicted by the code.",
         "stale": "It names something that doesn't exist in the code.",
         "not_found": "The code doesn't settle it.",
     }[finding.status]
-    parts = [quoted, f"**{verdict}**"]
+    parts = [quoted(statement), f"**{verdict}**"]
     if finding.reason:
-        parts.append(quiet(plain(finding.reason)))
+        parts.append(inert(finding.reason))
     if finding.code_file:
         from glowfin.utils.links import forge_for, permalink
 
@@ -241,9 +229,10 @@ async def check_reply(state: AppState, record: RepoRecord, statement: str) -> st
         forge = forge_for(record.source) if record.head_sha else None
         sha = record.head_sha
         url = permalink(forge, sha, finding.code_file, start, end) if forge and sha else None
-        parts.append(f"Code: [{where}]({url})" if url else f"Code: `{where}`")
+        parts.append(f"Code: [{where}]({url})" if url else f"Code: {code(where)}")
     if finding.suggestion:
-        parts.append(f"Suggested wording: {quiet(plain(finding.suggestion))}")
+        # On lines of its own: a code block in it wouldn't be one after other text.
+        parts += ["Suggested wording:", inert(finding.suggestion)]
     return "\n\n".join(parts) + footer(record.head_sha, "Checked")
 
 
@@ -371,7 +360,8 @@ def _react(repo: str, target: Target, content: str) -> None:
 
 
 def _post(repo: str, target: Target, body: str) -> None:
-    body = body[:_MAX_BODY]
+    if len(body) > _MAX_BODY:  # cut between lines, since half a line can turn code into text
+        body = body[:_MAX_BODY].rpartition("\n")[0]
     if target.kind == "issue":
         _gh(f"repos/{repo}/issues/{target.number}/comments", "-X", "POST", body={"body": body})
         return
