@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+import importlib
+import json
 from types import SimpleNamespace
 from typing import Any
 
@@ -215,6 +218,7 @@ class _AnthropicStreamContext:
         self._error = error
 
     async def __aenter__(self) -> _AnthropicStreamContext:
+        await asyncio.sleep(0)  # where the request is sent, so calls in flight overlap
         if self._error is not None:
             raise self._error
         return self
@@ -235,19 +239,26 @@ class _AnthropicStreamContext:
 
 
 class _AnthropicMessages:
-    def __init__(self, context: _AnthropicStreamContext) -> None:
-        self._context = context
+    def __init__(self, chunks: list[str], usage: Any, errors: list[Exception]) -> None:
+        self._chunks = chunks
+        self._usage = usage
+        self._errors = errors
         self.requests: list[dict[str, Any]] = []
 
     def stream(self, **kwargs: Any) -> _AnthropicStreamContext:
         self.requests.append(kwargs)
-        return self._context
+        error = self._errors.pop(0) if self._errors else None
+        return _AnthropicStreamContext(self._chunks, self._usage, error)
 
 
 def _install_anthropic(
-    client: AnthropicClient, chunks: list[str], usage: Any = None, error: Exception | None = None
+    client: AnthropicClient,
+    chunks: list[str],
+    usage: Any = None,
+    errors: list[Exception] | None = None,
 ) -> _AnthropicMessages:
-    messages = _AnthropicMessages(_AnthropicStreamContext(chunks, usage, error))
+    """Fake the SDK: each request raises the next of ``errors``, then they stream ``chunks``."""
+    messages = _AnthropicMessages(chunks, usage, list(errors or []))
     client._client = SimpleNamespace(messages=messages)  # type: ignore[assignment]
     return messages
 
@@ -269,7 +280,7 @@ async def test_anthropic_streams_text_and_records_cached_usage() -> None:
         "max_tokens": 1024,
         "messages": [{"role": "user", "content": "hi"}],
         "system": "Be concise.",
-        "temperature": 0.2,
+        "extra_body": {"temperature": 0.2},
     }
     assert client.last_usage.as_dict() == {
         "prompt_tokens": 800,
@@ -290,7 +301,7 @@ async def test_anthropic_omits_optional_params_and_handles_none_cache_counts() -
     messages = _install_anthropic(client, ["ok"], usage=usage)
     assert await client.complete([{"role": "user", "content": "ping"}]) == "ok"
     assert "system" not in messages.requests[0]
-    assert "temperature" not in messages.requests[0]
+    assert "extra_body" not in messages.requests[0]
     assert client.last_usage.as_dict() == {
         "prompt_tokens": 25,
         "cached_tokens": 0,
@@ -304,6 +315,125 @@ async def test_anthropic_propagates_api_error() -> None:
     request = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
     response = httpx.Response(429, request=request, json={"error": {"message": "overloaded"}})
     api_error = anthropic.RateLimitError("overloaded", response=response, body=None)
-    _install_anthropic(client, [], error=api_error)
+    _install_anthropic(client, [], errors=[api_error])
     with pytest.raises(anthropic.RateLimitError, match="overloaded"):
         await client.complete([{"role": "user", "content": "hi"}])
+
+
+_HI = [{"role": "user", "content": "hi"}]
+_USAGE = SimpleNamespace(
+    input_tokens=25, output_tokens=10, cache_read_input_tokens=0, cache_creation_input_tokens=0
+)
+_NO_TEMPERATURE = "`temperature` is deprecated for this model."
+
+
+def _bad_request(message: str) -> anthropic.BadRequestError:
+    request = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+    body = {"type": "error", "error": {"type": "invalid_request_error", "message": message}}
+    response = httpx.Response(400, request=request, json=body)
+    return anthropic.BadRequestError(f"Error code: 400 - {body}", response=response, body=body)
+
+
+async def test_anthropic_drops_a_temperature_the_model_refuses_and_asks_again() -> None:
+    client = AnthropicClient("sk-ant-test", "claude-sonnet-5-5")
+    client.temperature = 0.0
+    messages = _install_anthropic(client, ["ok"], _USAGE, [_bad_request(_NO_TEMPERATURE)])
+    assert await client.complete(_HI) == "ok"
+    assert client.usage.as_dict() == {
+        "prompt_tokens": 25,
+        "cached_tokens": 0,
+        "completion_tokens": 10,
+        "calls": 1,
+    }
+    assert client.temperature is None
+    assert await client.complete(_HI) == "ok"
+    sent = [r.get("extra_body") for r in messages.requests]
+    assert sent == [{"temperature": 0.0}, None, None]
+
+
+@pytest.mark.parametrize(
+    ("refusals", "requests"),
+    [
+        (["max_tokens: 100000 is too large"], 1),  # about something else
+        ([_NO_TEMPERATURE, _NO_TEMPERATURE], 2),  # asked again once only
+    ],
+)
+async def test_anthropic_raises_other_refusals(refusals: list[str], requests: int) -> None:
+    client = AnthropicClient("sk-ant-test", "claude-sonnet-5-5")
+    client.temperature = 0.0
+    errors = [_bad_request(message) for message in refusals]
+    messages = _install_anthropic(client, ["ok"], _USAGE, list(errors))
+    with pytest.raises(anthropic.BadRequestError) as raised:
+        await client.complete(_HI)
+    assert raised.value is errors[-1]
+    assert len(messages.requests) == requests
+    assert client.temperature == (0.0 if requests == 1 else None)
+
+
+async def test_anthropic_calls_in_flight_together_all_recover_from_a_refusal() -> None:
+    client = AnthropicClient("sk-ant-test", "claude-sonnet-5-5")
+    client.temperature = 0.0
+    refusals: list[Exception] = [_bad_request(_NO_TEMPERATURE) for _ in range(5)]
+    messages = _install_anthropic(client, ["ok"], _USAGE, refusals)
+    assert await asyncio.gather(*(client.complete(_HI) for _ in range(5))) == ["ok"] * 5
+    assert len(messages.requests) == 10
+    assert client.usage.calls == 5
+
+
+async def test_anthropic_temperature_goes_through_the_real_sdk() -> None:
+    """The faked SDK above accepts any argument; the real one doesn't (1.0 has no
+    ``temperature``)."""
+    # The SDK's own HTTP library: httpx before anthropic 1.0, httpx2 from then on.
+    base = next(c for c in anthropic.DefaultAsyncHttpxClient.__mro__ if c.__name__ == "AsyncClient")
+    http: Any = importlib.import_module(base.__module__)
+    message = {
+        "id": "msg_1",
+        "type": "message",
+        "role": "assistant",
+        "model": "claude-sonnet-5-5",
+        "content": [],
+        "stop_reason": None,
+        "stop_sequence": None,
+        "usage": {
+            "input_tokens": 3,
+            "output_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+        },
+    }
+    events: list[tuple[str, dict[str, Any]]] = [
+        ("message_start", {"message": message}),
+        ("content_block_start", {"index": 0, "content_block": {"type": "text", "text": ""}}),
+        ("content_block_delta", {"index": 0, "delta": {"type": "text_delta", "text": "ok"}}),
+        ("content_block_stop", {"index": 0}),
+        (
+            "message_delta",
+            {
+                "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+                "usage": {"output_tokens": 2},
+            },
+        ),
+        ("message_stop", {}),
+    ]
+    sse = "".join(
+        f"event: {name}\ndata: {json.dumps({'type': name, **data})}\n\n" for name, data in events
+    )
+    sent: list[Any] = []
+
+    def handler(request: Any) -> Any:
+        sent.append(json.loads(request.content).get("temperature"))
+        if sent[-1] is not None:
+            error = {"type": "invalid_request_error", "message": _NO_TEMPERATURE}
+            return http.Response(400, json={"type": "error", "error": error})
+        return http.Response(200, headers={"content-type": "text/event-stream"}, text=sse)
+
+    client = AnthropicClient("sk-ant-test", "claude-sonnet-5-5")
+    async with anthropic.AsyncAnthropic(
+        api_key="sk-ant-test",
+        http_client=http.AsyncClient(transport=http.MockTransport(handler)),
+    ) as sdk:
+        client._client = sdk
+        client.temperature = 0.0
+        assert await client.complete(_HI) == "ok"
+    assert sent == [0.0, None]
+    assert client.usage.as_dict()["completion_tokens"] == 2
