@@ -47,6 +47,10 @@ line of their own in an issue or pull request comment.
    pull request of yours that links the issue, counts as an update. Ask questions on the issue at
    any time. If you can't continue, comment `/unassign`.
 3. **Open a pull request** whose description says `Fixes #<issue>`.
+4. **Take your time.** We'd rather get one pull request you really understand than five quick
+   ones. AI tools are welcome, but AI slop isn't: read every line, and be ready to explain it in
+   your own words. That's why you can open 2 pull requests in 4 hours and 3 in a day, and claim 3
+   issues in a day. Pilotfish closes a pull request over the limit, and you can `/reopen` it later.
 
 Comment `/help` for every command. The main ones:
 
@@ -185,7 +189,10 @@ The **Pilotfish / pull request** check runs on every pull request and explains i
 - the description links the issue it fixes (`Fixes #12`), and that issue isn't assigned to
   someone else (maintainers can skip the link with the `no-issue` label);
 - a changelog entry is there when one is needed (or the `skip-changelog` label);
-- the "AI use" section is filled in (see the [AI policy](https://github.com/glowfin-dev/Glowfin/blob/main/AI_POLICY.md)).
+- the "AI use" section is filled in (see the [AI policy](https://github.com/glowfin-dev/Glowfin/blob/main/AI_POLICY.md));
+- if you open several pull requests in a day, you've explained the big AI-assisted ones in a
+  comment: a few lines in your own words, written without AI, on what was wrong and how you
+  fixed it.
 
 It also labels the pull request by area and size.
 
@@ -197,14 +204,16 @@ Maintainers' own pull requests run CI straight away.
 
 Pilotfish squash-merges a pull request once it has:
 
-1. **`/lgtm`** ("looks good to me") from someone other than its author: a maintainer or one of
-   the project's reviewers read the code and found it right. Pushing new commits clears it,
+1. **`/lgtm`** ("looks good to me") from two people other than its author: maintainers or the
+   project's reviewers who read the code and found it right. Pushing new commits clears both,
    since the new code hasn't been reviewed;
-2. **`/approve`** from a maintainer: the project wants the change;
+2. **`/approve`** from one maintainer: the project wants the change;
 3. no **`/hold`**, and every check passing.
 
-One of each is enough. A maintainer reviewing someone else's pull request can comment `/merge`,
-which gives both at once; `/test` and `/merge` in one comment run CI and merge when it passes.
+A maintainer's own pull request needs one `/lgtm`, and so do those by Dependabot and Pilotfish. A
+maintainer reviewing someone else's pull request can comment `/merge`, which gives their `/lgtm`
+and `/approve` at once; `/test` and `/merge` in one comment run CI and merge when it passes and
+the other `/lgtm` is there.
 The **Pilotfish / review** status on the pull request shows what's still missing.
 
 `main` is protected: changes reach it only through pull requests, merged as one squashed commit,

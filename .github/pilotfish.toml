@@ -16,11 +16,20 @@ unclaimable_labels = ["needs-decision"]    # the approach isn't agreed yet
 remind_after_days = 7                      # no update for this long: a friendly reminder
 unassign_after_days = 10                   # and then the issue goes back to the pool
 
+[pace]                    # how fast one contributor may go (0: no limit); maintainers may always
+burst_pulls = 2           # pull requests opened in any burst_hours: one more is closed, and its
+burst_hours = 4           # author can /reopen it once there's room
+pulls_per_day = 3         # and in any 24 hours
+claims_per_day = 3        # issues claimed in any 24 hours
+label = "rate-limited"
+
 [pulls]
 require_issue = true             # contributors' pull requests say which issue they fix
 no_issue_label = "no-issue"
 skip_changelog_label = "skip-changelog"
 changelog_types = ["feat", "fix", "perf"]
+explain_from = 2                 # from someone's 2nd pull request in 24 hours on, ask them to
+explain_sizes = ["L", "XL"]      # explain AI-assisted ones this big in a comment (0: never)
 size_ignore = [
   "uv.lock",
   "frontend/package-lock.json",
@@ -46,10 +55,12 @@ size_ignore = [
 "area/ci" = [".github/", "scripts/"]
 
 [review]
-reviewers = []             # may /lgtm without write access (mentors, trusted contributors)
+reviewers = ["prabhu-omkar"]  # may /lgtm without write access (mentors, trusted contributors)
 merge_method = "squash"
 # Checks that must have run and passed before Pilotfish merges (every other check must pass too).
 required_checks = ["pull request", "Python lint (ruff + mypy)", "Python tests (ubuntu-latest, py3.12)"]
+lgtms = 2                  # people who must /lgtm a contributor's pull request
+lgtms_for_maintainers = 1  # and one by a maintainer, Dependabot or Pilotfish: authors can't /lgtm
 
 [issues]
 needs_info_label = "needs-info"

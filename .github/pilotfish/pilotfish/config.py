@@ -35,6 +35,21 @@ class Pulls:
     sizes: dict[str, int] = field(
         default_factory=lambda: {"XS": 10, "S": 50, "M": 200, "L": 500}
     )  # label suffix -> fewer than this many changed lines; anything larger is XL
+    # From someone's explain_from-th pull request in 24 hours on, they explain those of these
+    # sizes that used AI tools in a comment, in their own words; 0 never asks.
+    explain_from: int = 2
+    explain_sizes: list[str] = field(default_factory=lambda: ["L", "XL"])
+
+
+@dataclass
+class Pace:
+    """How fast one contributor may go; 0 turns a limit off."""
+
+    burst_pulls: int = 2  # pull requests in any burst_hours
+    burst_hours: float = 4
+    pulls_per_day: int = 3  # and in any 24 hours
+    claims_per_day: int = 3  # issues claimed in any 24 hours
+    label: str = "rate-limited"  # on a pull request closed for being over a limit
 
 
 @dataclass
@@ -54,6 +69,8 @@ class Releases:
 @dataclass
 class Review:
     reviewers: list[str] = field(default_factory=list)  # may /lgtm without write access
+    lgtms: int = 2  # how many different people must /lgtm a contributor's pull request
+    lgtms_for_maintainers: int = 1  # and one by a maintainer, Dependabot or Pilotfish
     lgtm_label: str = "lgtm"
     approved_label: str = "approved"
     hold_label: str = "hold"
@@ -76,6 +93,7 @@ class Config:
     open_labels: list[str] = field(default_factory=list)  # anyone may add or remove these
     assign: Assign = field(default_factory=Assign)
     pulls: Pulls = field(default_factory=Pulls)
+    pace: Pace = field(default_factory=Pace)
     issues: Issues = field(default_factory=Issues)
     releases: Releases = field(default_factory=Releases)
     review: Review = field(default_factory=Review)

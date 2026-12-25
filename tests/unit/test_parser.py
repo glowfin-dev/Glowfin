@@ -634,3 +634,75 @@ import 'lazy.dart' deferred as lazy;
         ("platform", "a.dart"),
         ("lazy", "lazy.dart"),
     ]
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
+@pytest.mark.parametrize(
+    ("attribute", "item"),
+    [("#[derive(Debug, Clone)]", "pub struct Retry;"), ("#[inline]", "pub fn retry() {}")],
+    ids=["derive", "inline"],
+)
+def test_rust_line_doc_comments_belong_to_the_definition(
+    parser: TreeSitterParser, newline: str, attribute: str, item: str
+) -> None:
+    lines = ["use a::b;", "", "/// Retries.", "///", "/// Backs off.", attribute, item, ""]
+    (retry,) = parser.parse_file("a.rs", newline.join(lines), "rust").definitions
+    assert (retry.start_line, retry.end_line) == (3, 7)
+    assert retry.docstring == "/// Retries.\n///\n/// Backs off."
+
+
+def test_rust_doc_comments_on_functions_and_methods(parser: TreeSitterParser) -> None:
+    source = """\
+use std::time::Duration;
+
+/// Retries a request with backoff.
+///
+/// Gives up after `max` tries.
+pub fn retry(max: u32) -> u32 { max }
+
+struct Client;
+
+impl Client {
+    /// Sends one request.
+    #[must_use]
+    pub fn send(&self) -> u32 { 1 }
+}
+"""
+    defs = _defs(parser.parse_file("a.rs", source, "rust"))
+    retry, send = defs["retry"], defs["Client.send"]
+    assert (retry.start_line, retry.end_line) == (3, 6)  # type: ignore[attr-defined]
+    assert retry.docstring.startswith("/// Retries a request with backoff.")  # type: ignore[attr-defined]
+    assert (send.start_line, send.end_line) == (11, 13)  # type: ignore[attr-defined]
+    assert send.docstring == "/// Sends one request."  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize(
+    "comment", ["//! About this.", "/*! About this. */"], ids=["line", "block"]
+)
+@pytest.mark.parametrize(
+    "template", ["{}\nfn f() {{}}\n", "mod x {{\n{}\nfn f() {{}}\n}}\n"], ids=["file", "mod"]
+)
+def test_rust_inner_doc_comments_are_never_attached(
+    parser: TreeSitterParser, template: str, comment: str
+) -> None:
+    source = template.format(comment)
+    f = next(d for d in parser.parse_file("a.rs", source, "rust").walk() if d.name == "f")
+    assert f.start_line == source.splitlines().index("fn f() {}") + 1
+    assert f.docstring == ""
+
+
+def test_rust_inner_doc_comment_above_an_item_doc(parser: TreeSitterParser) -> None:
+    source = "//! About the file.\n/// About f.\nfn f() {}\n"
+    (f,) = parser.parse_file("a.rs", source, "rust").definitions
+    assert (f.start_line, f.docstring) == (2, "/// About f.")
+
+
+def test_rust_blank_line_detaches_a_line_doc_comment(parser: TreeSitterParser) -> None:
+    (f,) = parser.parse_file("a.rs", "/// Stray.\n\nfn f() {}\n", "rust").definitions
+    assert (f.start_line, f.docstring) == (3, "")
+
+
+@pytest.mark.parametrize("comment", ["// Note.", "/** Note. */"], ids=["plain", "block"])
+def test_rust_other_comments_stay_attached(parser: TreeSitterParser, comment: str) -> None:
+    (f,) = parser.parse_file("a.rs", f"{comment}\nfn f() {{}}\n", "rust").definitions
+    assert (f.start_line, f.docstring) == (1, comment)
