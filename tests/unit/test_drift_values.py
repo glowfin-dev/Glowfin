@@ -205,7 +205,7 @@ def test_heading_picks_the_class(repo: Path) -> None:
     ("rel", "text"),
     [
         ("scripts/py2.py", "MAX_RETRIES = 5 / print 'max_retries'\n"),
-        ("scripts/template.py", "max_retries = {{ cookiecutter.max_retries }}\n"),
+        ("scripts/template.py", "from {{ cookiecutter.package }} import x\nmax_retries = 5\n"),
         ("scripts/broken.py", "max_retries = (\n"),
     ],
 )
