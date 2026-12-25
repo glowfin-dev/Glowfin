@@ -26,6 +26,7 @@ from glowfin.cli._common import (
     complete_repo,
     display_path,
     emit_json,
+    print_table,
 )
 from glowfin.storage.lookup import is_url, match_repo, repo_at
 from glowfin.utils.files import remove_tree
@@ -361,7 +362,7 @@ def list_repos(
             folder,
             f"[dim]{repo.id[:8]}[/dim]",
         )
-    console.print(table)
+    print_table(table)
     if here:
         console.print("[dim]● the repository the current folder is in[/dim]")
 
