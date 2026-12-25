@@ -47,11 +47,11 @@ size_ignore = [
 
 [review]
 reviewers = []             # may /lgtm without write access (mentors, trusted contributors)
-lgtms = 2                  # people who must /lgtm a contributor's pull request
-lgtms_for_maintainers = 1  # and one by a maintainer, Dependabot or Pilotfish: authors can't /lgtm
 merge_method = "squash"
 # Checks that must have run and passed before Pilotfish merges (every other check must pass too).
 required_checks = ["pull request", "Python lint (ruff + mypy)", "Python tests (ubuntu-latest, py3.12)"]
+lgtms = 2                  # people who must /lgtm a contributor's pull request
+lgtms_for_maintainers = 1  # and one by a maintainer, Dependabot or Pilotfish: authors can't /lgtm
 
 [issues]
 needs_info_label = "needs-info"
