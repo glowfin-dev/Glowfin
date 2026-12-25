@@ -27,6 +27,7 @@ The names used before the rename to Glowfin (`REPOLENS_DATA_DIR`, `REPOLENS_LOG_
 `.repolens.toml`, `.repolensignore`, `~/.repolens`) are still read when the new ones are absent.
 
 `GITHUB_TOKEN` (or `GH_TOKEN`) is used by `glowfin issue` to read an issue when the GitHub CLI
-isn't installed. In GitHub Actions, the [docs check](/docs/tutorials/drift-in-ci/) and the
+isn't installed. For a GitHub Enterprise server, `GH_HOST` names the server and
+`GH_ENTERPRISE_TOKEN` holds its token. In GitHub Actions, the [docs check](/docs/tutorials/drift-in-ci/) and the
 [bot](/docs/guides/github-bot/) also read the variables Actions sets for every job
 (`GITHUB_REPOSITORY`, `GITHUB_EVENT_NAME`, `GITHUB_EVENT_PATH`).
