@@ -916,7 +916,7 @@ class _Extractor:
 
     def _is_import(self, node: Node) -> bool:
         if self.grammar == "dart":
-            return node.type == "import_or_export"
+            return node.type in {"import_or_export", "part_directive"}
         return node.type in {
             "import_statement",
             "import_from_statement",
@@ -953,6 +953,11 @@ class _Extractor:
             module, _, name = text.rpartition(".")
             if name and name != "*":
                 self.imports.append(Import(name, module, name))
+        elif self.grammar == "dart" and node.type == "part_directive":
+            uri = next((c for c in node.named_children if c.type == "uri"), None)
+            module = self._text(uri).strip("'\"")
+            if module:
+                self.imports.append(Import(f"part {module}", module))
         elif self.grammar == "dart" and node.type == "import_or_export":
             for child in node.named_children:
                 if child.type == "library_export":

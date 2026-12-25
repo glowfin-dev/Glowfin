@@ -769,3 +769,26 @@ def test_dart_invalid_manifest_does_not_claim_local_files() -> None:
         defs.append(DefRow("lib/http.dart", "fetch", "", "function", 1, 1, None))
         table = SymbolTable(defs, [], [])
         assert table.imported_files("package:http/http.dart", "", "lib/main.dart") is None
+
+
+def test_dart_parts_are_visible_to_library_and_importers(tmp_path: Path) -> None:
+    parser = TreeSitterParser()
+    store = SymbolStore("parts", tmp_path)
+    files = {
+        "lib/todo.dart": "part 'state.dart'; void update() { emit(State()); }",
+        "lib/state.dart": "part of 'todo.dart'; class State {}",
+        "lib/api.dart": "export 'todo.dart';",
+        "main.dart": "import 'lib/api.dart'; void main() { State(); }",
+        "other.dart": "class State {} void emit() {}",
+    }
+    store.replace_files(
+        [
+            file_symbols(parser.parse_file(path, source, "dart"), [])
+            for path, source in files.items()
+        ]
+    )
+    table = store.load()
+    for caller in ("lib/todo.dart", "main.dart"):
+        assert _resolved(table, RefRow(caller, None, "State", "", 1)) == "lib/state.dart:State"
+    assert table.resolve(RefRow("lib/todo.dart", None, "emit", "", 1)) is None
+    assert table.imported_files("lib/state.dart", "", "main.dart") == {"lib/state.dart"}

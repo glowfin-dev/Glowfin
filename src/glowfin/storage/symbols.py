@@ -531,7 +531,7 @@ class SymbolTable:
                 self._dart_visible[ref.file] = {
                     file
                     for name, (uri, _) in imported.items()
-                    if name == uri or not name
+                    if name == uri or not name or name == f"part {uri}"
                     for file in self.imported_files(uri, "", ref.file) or ()
                 }
             visible = self._dart_visible[ref.file]
@@ -651,12 +651,12 @@ class SymbolTable:
                 own = self.module_files(submodule, from_file)
             found = set(own or self.module_files(module, from_file))
             if _language_family(from_file) == "dart":
-                # Walk only exports. A barrel's private imports are not visible to callers.
+                # Follow exports and library parts, never private imports.
                 pending = list(found)
                 while pending:
                     file = pending.pop()
                     for name, (uri, _) in self.imports.get(file, {}).items():
-                        if name != f"export {uri}":
+                        if name not in (f"export {uri}", f"part {uri}"):
                             continue
                         for target in self.module_files(uri, file):
                             if target not in found:
