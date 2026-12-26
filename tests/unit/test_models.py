@@ -205,3 +205,65 @@ def test_queries_get_the_prefix_the_model_wants(tokenizer_files: dict[str, Path]
     embedder = CodeEmbedder(dimension=4, model=model)
     embedder.embed_query("beta")
     assert session.feeds[-1]["input_ids"].shape[1] == 2  # "alpha beta"
+
+
+def test_download_failure_tells_the_user_how_to_retry(monkeypatch: pytest.MonkeyPatch) -> None:
+    def offline(*args: object, **kwargs: object) -> None:
+        raise OSError("network is unreachable")
+
+    monkeypatch.setattr("huggingface_hub.snapshot_download", offline)
+    with pytest.raises(store.ModelNotAvailableError, match="glowfin models pull") as info:
+        store.download(registry.RERANKER)
+    assert "OSError: network is unreachable" in str(info.value)
+
+
+def test_locate_finishes_a_half_downloaded_model(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    spec = registry.RERANKER
+    cached_names = {"tokenizer.json"}  # an earlier run stopped before the ONNX graph arrived
+
+    def cached(repo_id: str, filename: str, revision: str | None = None) -> str | None:
+        if filename not in cached_names:
+            return None
+        path = tmp_path / filename.replace("/", "_")
+        path.write_text("x", encoding="utf-8")
+        return str(path)
+
+    def fetch(repo_id: str, revision: str | None = None, allow_patterns: list[str] = []) -> None:
+        cached_names.update(allow_patterns)
+
+    monkeypatch.setattr("huggingface_hub.try_to_load_from_cache", cached)
+    monkeypatch.setattr("huggingface_hub.snapshot_download", fetch)
+    assert not store.is_cached(spec)
+    files = store.locate(spec)
+    assert spec.onnx_file in files and "tokenizer.json" in files
+    assert store.is_cached(spec)
+
+
+def test_locate_refuses_a_half_downloaded_model_when_offline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def only_tokenizer(repo_id: str, filename: str, revision: str | None = None) -> str | None:
+        return "/cache/tokenizer.json" if filename == "tokenizer.json" else None
+
+    def no_network(*args: object, **kwargs: object) -> None:
+        raise AssertionError("offline lookups must not download")
+
+    monkeypatch.setattr("huggingface_hub.try_to_load_from_cache", only_tokenizer)
+    monkeypatch.setattr("huggingface_hub.snapshot_download", no_network)
+    with pytest.raises(store.ModelNotAvailableError, match="isn't downloaded yet"):
+        store.locate(registry.RERANKER, allow_download=False)
+
+
+def test_locate_reports_a_repository_without_an_onnx_export(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def only_tokenizer(repo_id: str, filename: str, revision: str | None = None) -> str | None:
+        return "/cache/tokenizer.json" if filename == "tokenizer.json" else None
+
+    monkeypatch.setattr("huggingface_hub.try_to_load_from_cache", only_tokenizer)
+    monkeypatch.setattr("huggingface_hub.snapshot_download", lambda *a, **k: None)
+    spec = registry.RERANKER
+    with pytest.raises(store.ModelNotAvailableError, match=re.escape(f"has no {spec.onnx_file}")):
+        store.locate(spec)
