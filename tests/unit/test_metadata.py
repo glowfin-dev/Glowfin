@@ -80,6 +80,18 @@ def test_conversations_and_cascade_delete(tmp_path: Path) -> None:
     assert store.list_messages("c1") == []
 
 
+def test_only_the_first_retry_to_finish_saves_an_answer(tmp_path: Path) -> None:
+    store = MetadataStore(tmp_path)
+    store.upsert_repo("r", "r", "/src/r")
+    store.create_conversation("c1", "r", "first question")
+    question = store.add_message("c1", "user", "first question")
+
+    answer = store.save_retry("c1", question.id, "first to finish", {})
+    assert answer is not None
+    assert store.save_retry("c1", question.id, "late answer", {}) is None
+    assert store.list_messages("c1") == [question, answer]
+
+
 def test_clones_and_snapshots_follow_a_moved_data_folder(tmp_path: Path) -> None:
     import shutil
 

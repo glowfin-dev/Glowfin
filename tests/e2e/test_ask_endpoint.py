@@ -5,7 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import httpx
+import pytest
 
+from glowfin.api.ask import AskRequest, ask
 from glowfin.api.engine import AppState
 from glowfin.generation.llm.base import BaseLLMClient, Message
 from glowfin.server import create_app
@@ -86,24 +88,26 @@ async def test_ask_bad_citation_is_rejected(tmp_path: Path) -> None:
     assert error["type"] == "validation_failed"
 
 
+class _RateLimitError(Exception):
+    status_code = 429
+
+
+class _RateLimitedLLM(BaseLLMClient):
+    def __init__(self) -> None:
+        super().__init__("fake")
+
+    async def stream(self, messages, system=None):  # type: ignore[no-untyped-def]
+        raise _RateLimitError("rate limit reached")
+        yield ""  # unreachable; makes this an async generator
+
+
 async def test_ask_llm_rate_limited_emits_clean_error(tmp_path: Path) -> None:
     # Regression: when the LLM backend errors (e.g. a 429 rate limit), the ask stream must
     # emit a structured error event, not crash the request with a 500 + stack trace.
     state = make_state(tmp_path, _GROUNDED)
     repo_id = index_demo(state, tmp_path)
 
-    class _RateLimitError(Exception):
-        status_code = 429
-
-    class RateLimitedLLM(BaseLLMClient):
-        def __init__(self) -> None:
-            super().__init__("fake")
-
-        async def stream(self, messages, system=None):  # type: ignore[no-untyped-def]
-            raise _RateLimitError("rate limit reached")
-            yield ""  # unreachable; makes this an async generator
-
-    state.llm_factory = lambda: RateLimitedLLM()
+    state.llm_factory = _RateLimitedLLM
     async with client_for(create_app(state=state)) as client:
         events = await collect_sse(
             client, "POST", f"/api/repos/{repo_id}/ask", json={"query": "how does routing work"}
@@ -321,3 +325,101 @@ async def test_ask_rejects_citations_to_lines_the_model_never_saw(tmp_path: Path
     error = next(d for e, d in events if e == "error")
     assert error["type"] == "validation_failed"
     assert "wasn't retrieved" in error["message"]
+
+
+_QUERY = "how does routing work"
+_OLD_ANSWER = "Routing calls resolve with the path [router.py:1-2]."
+
+
+def _answered_conversation(
+    state: AppState, tmp_path: Path, *, earlier: tuple[tuple[str, str], ...] = ()
+) -> tuple[str, str]:
+    repo_id = index_demo(state, tmp_path)
+    conversation = state.metadata.create_conversation("retry", repo_id, _QUERY)
+    for question, answer in [*earlier, (_QUERY, _OLD_ANSWER)]:
+        state.metadata.add_message(conversation.id, "user", question)
+        state.metadata.add_message(conversation.id, "assistant", answer)
+    return repo_id, conversation.id
+
+
+async def _regenerate(
+    state: AppState, repo_id: str, conversation_id: str
+) -> list[tuple[str, dict]]:
+    async with client_for(create_app(state=state)) as client:
+        return await collect_sse(
+            client,
+            "POST",
+            f"/api/repos/{repo_id}/ask",
+            json={"query": "ignored", "conversation_id": conversation_id, "regenerate": True},
+        )
+
+
+@pytest.mark.parametrize("error_type", ["budget_exhausted", "rate_limited"])
+async def test_regenerate_keeps_old_answer_on_error(tmp_path: Path, error_type: str) -> None:
+    state = make_state(tmp_path, _GROUNDED)
+    repo_id, conversation_id = _answered_conversation(state, tmp_path)
+    before = state.metadata.list_messages(conversation_id)
+    if error_type == "budget_exhausted":
+        state.config.generation.daily_token_budget = 1000
+        state.metadata.record_usage(
+            "groq", "m", "ask", {"prompt_tokens": 900, "completion_tokens": 200, "calls": 1}
+        )
+    else:
+        state.llm_factory = _RateLimitedLLM
+
+    events = await _regenerate(state, repo_id, conversation_id)
+
+    assert next(d for e, d in events if e == "error")["type"] == error_type
+    assert state.metadata.list_messages(conversation_id) == before
+
+
+async def test_regenerate_keeps_old_answer_on_disconnect(tmp_path: Path) -> None:
+    state = make_state(
+        tmp_path, _GROUNDED + " The resolve function strips slashes [router.py:5-6]."
+    )
+    repo_id, conversation_id = _answered_conversation(state, tmp_path)
+    before = state.metadata.list_messages(conversation_id)
+    repo = state.metadata.get_repo(repo_id)
+    assert repo is not None
+    request = AskRequest(query="ignored", conversation_id=conversation_id, regenerate=True)
+
+    # HTTPX buffers the response. Close the endpoint's stream after its first answer token.
+    response = await ask(request, repo, state)
+    stream = response.body_iterator
+    try:
+        async for event in stream:
+            if event["event"] == "token":
+                break
+        else:
+            pytest.fail("The retry ended before streaming an answer token")
+    finally:
+        await stream.aclose()
+
+    assert state.metadata.list_messages(conversation_id) == before
+
+
+async def test_regenerate_replaces_old_answer_on_success(tmp_path: Path) -> None:
+    state = make_state(tmp_path, _GROUNDED)
+    repo_id, conversation_id = _answered_conversation(state, tmp_path)
+
+    events = await _regenerate(state, repo_id, conversation_id)
+
+    assert _text(events) == _GROUNDED
+    messages = state.metadata.list_messages(conversation_id)
+    assert [(m.role, m.content) for m in messages] == [("user", _QUERY), ("assistant", _GROUNDED)]
+
+
+async def test_regenerate_excludes_old_answer_from_model_history(tmp_path: Path) -> None:
+    state = make_state(tmp_path, "unused")
+    llm = _ScriptedLLM([_GROUNDED])
+    state.llm_factory = lambda: llm
+    earlier = ("What does resolve return?", "It strips slashes [router.py:5-6].")
+    repo_id, conversation_id = _answered_conversation(state, tmp_path, earlier=(earlier,))
+
+    await _regenerate(state, repo_id, conversation_id)
+
+    prompt = llm.calls[0][0]["content"]
+    assert f"Q: {earlier[0]}" in prompt
+    assert "It strips slashes" in prompt
+    assert "Routing calls resolve with the path" not in prompt
+    assert prompt.rstrip().endswith(f"Question: {_QUERY}")
