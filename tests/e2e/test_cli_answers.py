@@ -76,6 +76,18 @@ def test_guide_writes_one_section_per_question(cli_state: tuple[Any, str], tmp_p
     assert "[router.py:1-2]" in text
 
 
+def test_guide_prints_the_same_markdown_it_saves(
+    cli_state: tuple[Any, str], tmp_path: Path
+) -> None:
+    _, repo_id = cli_state
+    out = tmp_path / "GUIDE.md"
+    saved = CliRunner().invoke(cli.app, ["guide", "--repo", repo_id, "--out", str(out)])
+    assert saved.exit_code == 0, saved.output
+    printed = CliRunner().invoke(cli.app, ["guide", "--repo", repo_id])
+    assert printed.exit_code == 0, printed.output
+    assert printed.stdout == out.read_text(encoding="utf-8")
+
+
 def test_usage_reports_todays_tokens(
     cli_state: tuple[Any, str], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

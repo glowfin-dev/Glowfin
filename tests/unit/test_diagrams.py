@@ -115,6 +115,18 @@ def test_mermaid_output(table: SymbolTable) -> None:
     assert data["kind"] == "calls" and data["mermaid"].startswith("flowchart")
 
 
+def test_mermaid_escapes_backticks(tmp_path: Path) -> None:
+    source = "fun `parse the header`() {\n    read()\n}\n\nfun read() {}\n"
+    parser, chunker = TreeSitterParser(), SemanticChunker(merge_tokens=0, min_tokens=1)
+    parsed = parser.parse_file("HeaderTest.kt", source, "kotlin")
+    store = SymbolStore("repo", tmp_path)
+    store.replace_files([file_symbols(parsed, chunker.chunk_file(parsed))])
+    table = store.load()
+    text = call_flow(table, find_definition(table, "HeaderTest.kt:1")).to_mermaid()
+    assert '["#96;parse the header#96;<br/>HeaderTest.kt:1"]' in text
+    assert "`" not in text
+
+
 def test_module_map_draws_central_code_files_and_their_dependencies(table: SymbolTable) -> None:
     drawing = module_map(table, ["app/service.py", "app/store.py"], limit=10)
     files = [n.file for n in drawing.nodes]
