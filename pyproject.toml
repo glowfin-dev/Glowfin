@@ -64,6 +64,7 @@ dependencies = [
     "openai>=1.35.0",
     "python-multipart>=0.0.9",
     "aiofiles>=23.2.1",
+    "tree-sitter-perl>=2.1.4",
 ]
 
 [project.optional-dependencies]

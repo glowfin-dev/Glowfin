@@ -160,6 +160,12 @@ def test_imports_per_language(parser: TreeSitterParser) -> None:
             "class Foo {\n  int greet(String n) { return 1; }\n}\n",
             {"Foo", "Foo.greet"},
         ),
+        (
+            "perl",
+            "a.pl",
+            "package Foo;\n\nsub greet {\n    my $name = shift;\n    return helper($name);\n}\n",
+            {"Foo", "Foo.greet"},
+        ),
     ],
 )
 def test_more_languages(
@@ -167,6 +173,44 @@ def test_more_languages(
 ) -> None:
     names = set(_defs(parser.parse_file(path, source, language)))
     assert expected <= names
+
+
+def test_perl_package_subs_and_method_calls(parser: TreeSitterParser) -> None:
+    source = """\
+package Foo;
+use strict;
+use warnings;
+
+sub greet {
+    my ($self, $name) = @_;
+    return helper($name);
+}
+
+sub helper {
+    my ($name) = @_;
+    return uc($name);
+}
+
+my $obj = Foo->new;
+$obj->greet("Ada");
+Foo::helper("x");
+
+1;
+"""
+    parsed = parser.parse_file("Foo.pm", source, "perl")
+    defs = _defs(parsed)
+
+    assert defs["Foo"].kind == "module"  # type: ignore[attr-defined]
+    assert defs["Foo.greet"].kind == "function"  # type: ignore[attr-defined]
+    assert defs["Foo.greet"].parent == "Foo"  # type: ignore[attr-defined]
+    assert defs["Foo.helper"].kind == "function"  # type: ignore[attr-defined]
+
+    references = {(ref.name, ref.qualifier) for ref in parsed.references}
+    assert ("helper", "") in references
+    assert ("uc", "") in references
+    assert ("new", "Foo") in references
+    assert ("greet", "obj") in references
+    assert ("helper", "Foo") in references
 
 
 def test_objective_c_definitions_and_message_sends(parser: TreeSitterParser) -> None:

@@ -862,6 +862,7 @@ _LANGUAGE_FAMILIES = {
     ".m": "objc",
     ".sql": "sql",
     ".dart": "dart",
+    **dict.fromkeys((".pl", ".pm"), "perl"),
 }
 
 

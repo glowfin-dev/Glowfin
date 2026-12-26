@@ -66,6 +66,8 @@ EXTENSION_LANGUAGES: dict[str, str] = {
     ".mli": "ocaml",
     ".sql": "sql",
     ".dart": "dart",
+    ".pl": "perl",
+    ".pm": "perl",
 }
 
 # Docs, configuration and build files (indexed when ``[index] include_docs`` is on).
