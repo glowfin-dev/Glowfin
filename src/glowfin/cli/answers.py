@@ -517,6 +517,11 @@ def guide(
         async for event in answer_events(state, record, question):
             if event["event"] == "token":
                 text.append(json.loads(event["data"])["text"])
+            elif event["event"] == "error":
+                error = json.loads(event["data"])
+                if error.get("type") != "not_found":
+                    err.print(Text(error["message"], style="red"))
+                    raise typer.Exit(1)
         return "".join(text).strip()
 
     version = f" at commit {record.head_sha[:10]}" if record.head_sha else ""
