@@ -17,6 +17,79 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Changes waiting for the next release are in [`changelog.d/`](https://github.com/glowfin-dev/Glowfin/tree/main/changelog.d/).
 
+## [0.3.2]
+
+### Added
+
+- OCaml files (`.ml` and `.mli`) are indexed, with their functions, types, modules and calls. ([#70](https://github.com/glowfin-dev/Glowfin/issues/70))
+- `glowfin drift` now checks Windsurf rules in `.windsurf/rules/` as agent instructions, even ones
+  named like a changelog or a licence. In `trigger: glob` rules, it reports `globs` that match no
+  file. ([#133](https://github.com/glowfin-dev/Glowfin/issues/133))
+- `glowfin drift` checks Copilot's path-specific instructions
+  (`.github/instructions/**/*.instructions.md`), including `applyTo` globs that match no file. ([#134](https://github.com/glowfin-dev/Glowfin/issues/134))
+
+### Fixed
+
+- `glowfin drift --no-llm` avoids importing model and indexing dependencies when checking a local project. ([#26](https://github.com/glowfin-dev/Glowfin/issues/26))
+- Dart indexing and call diagrams now follow barrel exports and `part` directives, handle deferred and conditional imports, resolve local packages by declared pubspec names, recognise const and redirecting factory constructors and extension types, preserve docs across line comments, trace constructor/cascade/initializer calls with full expression receivers, and avoid spurious links to common Flutter members. If you have already indexed a Dart project, run `glowfin index --full` once to rebuild links in unchanged files. ([#103](https://github.com/glowfin-dev/Glowfin/issues/103))
+- `glowfin drift --ci` now fails when git refuses to read a repository because another user owns
+  it, instead of passing without checking its history. The report shows the command that fixes it. ([#124](https://github.com/glowfin-dev/Glowfin/issues/124))
+- Links to cited lines now open the right page for repositories on Codeberg and on Gitea and
+  Forgejo hosts, instead of a page that doesn't exist. ([#131](https://github.com/glowfin-dev/Glowfin/issues/131))
+- `glowfin drift` no longer reports the file types a project doesn't use (`**/*.c`) when another glob
+  of the same agent rule matches. In `globs` and in `.glowfin.toml`, each `**/` now stands for zero or
+  more folders on its own, so `**/src/**/*.ts` matches `packages/web/src/index.ts`. ([#133](https://github.com/glowfin-dev/Glowfin/issues/133))
+- In Cursor rules, `globs` written as a YAML list without an indent or over several lines are now
+  checked, and a leading `/` is read as the repository root. ([#134](https://github.com/glowfin-dev/Glowfin/issues/134))
+- `glowfin drift` skips Python files it cannot parse, such as Python 2 scripts or template files, instead of stopping with a traceback. ([#141](https://github.com/glowfin-dev/Glowfin/issues/141))
+- Rust `///` doc comments are now indexed with the code they describe, as part of its lines and
+  docstring. Indexes rebuild in full once, at the next `glowfin index`. ([#143](https://github.com/glowfin-dev/Glowfin/issues/143))
+- LLM drift checks and `glowfin check` work again with Claude models that no longer accept a
+  temperature, and with version 1.0 or later of the `anthropic` package. ([#144](https://github.com/glowfin-dev/Glowfin/issues/144))
+- Empty environment variables no longer hide saved API keys or provider URLs from `.env`.
+  Docker Compose users can now use keys saved in the web app without setting them again. ([#145](https://github.com/glowfin-dev/Glowfin/issues/145))
+- Glowfin now keeps short cited answers and recognises claims and sentence boundaries in Russian, Chinese, Japanese, Hindi and Arabic. ([#146](https://github.com/glowfin-dev/Glowfin/issues/146))
+- `glowfin diagram --mermaid` and `glowfin guide` no longer cut long lines at 80 columns, so what they
+  print matches the file `--out` saves. `glowfin list`, `glowfin models list` and `glowfin usage` show
+  folders and model names in full when their output is piped, and diagrams of functions with
+  backticks in their names now render. ([#173](https://github.com/glowfin-dev/Glowfin/issues/173))
+
+### Security
+
+- The GitHub Actions no longer import Python files from the repository they check. Before, a file such as
+  `json.py` in its root ran inside the Action, with the job's token and LLM key.
+- Nobody can make the GitHub bot post a link or mention someone any more. HTML, reference links, bare
+  addresses and some mentions passed through in answers, and in `/glowfin where`, which anyone may
+  run, through a file name in the issue. Code in answers also keeps its brackets:
+  `handlers[name](https://github.com/glowfin-dev/Glowfin/tree/main/event)` was posted as `handlersname`.
+- Files that `.gitignore` hides are no longer indexed or checked when git refuses to read a repository, for
+  example a folder mounted in Docker that another user owns. Before, Glowfin read every file there, so local
+  secrets in ignored files could end up in the index. If that applies to you, run `glowfin index --full` on
+  the repository to clear them.
+- `glowfin issue`, the web app and the MCP tool `locate_issue` send a GitHub token only to github.com and to
+  the GitHub Enterprise server you name in `GH_HOST`. Before, a link to another site that looked like a
+  GitHub issue could get the token in `GITHUB_TOKEN` or `GH_TOKEN` (without the GitHub CLI) or in
+  `GH_ENTERPRISE_TOKEN` (with it). If you opened such a link, replace the token. For an Enterprise server
+  without the GitHub CLI, now set `GH_HOST` and `GH_ENTERPRISE_TOKEN`.
+- `glowfin drift` no longer reads documentation that is a symbolic link to a file outside the repository, or
+  to one git ignores, and `--fix` no longer changes such a file.
+- The MCP tool `read_code` no longer reads files that `.gitignore` or `.glowfinignore` hides, such
+  as a local `.env` with real keys. Coding agents got them, and so did the agent's model provider.
+- A repository's own `.glowfin.toml` or `.env` can no longer send your API key and code to a server
+  you didn't choose. Glowfin stops with an explanation when these files set `base_url` or
+  `OLLAMA_BASE_URL`, until you allow the address with
+  `glowfin config set allowed_endpoints <url>`. Addresses on your own computer still work without
+  it. If your project shares a server this way, each person allows it once; in CI, set
+  `GLOWFIN_LLM_BASE_URL` or the action's `llm-base-url` input.
+- Secrets are masked in more places before code goes to the language model provider: in JSON and
+  dictionaries, typed constants, `getenv` defaults, XML, `Bearer` and `Basic` headers, passwords in
+  addresses, and hexadecimal keys. Ordinary code is no longer masked by mistake, such as
+  `api_key=settings.OPENAI_API_KEY` or everything after a mention of a private key header.
+- A repository's own files can no longer decide who may use `glowfin serve`. `allowed_hosts` and
+  `allowed_origins` are read from your own `~/.glowfin/config.toml` only, and `GLOWFIN_API_TOKEN`
+  no longer from a `.env` file in the current folder: export it, or put it in
+  `~/.glowfin/credentials.env`. Docker Compose setups don't change.
+
 ## [0.3.1]
 
 ### Added
@@ -558,7 +631,8 @@ still read when the new names are absent.
   Observatory web UI (streaming chat, grounding ring, drift report).
 - CI/CD workflows, multi-stage Docker build, documentation, and an evaluation harness.
 
-[Unreleased]: https://github.com/glowfin-dev/Glowfin/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/glowfin-dev/Glowfin/compare/v0.3.2...HEAD
+[0.3.2]: https://github.com/glowfin-dev/Glowfin/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/glowfin-dev/Glowfin/compare/v0.3.1rc1...v0.3.1
 [0.3.1rc1]: https://github.com/glowfin-dev/Glowfin/compare/v0.3.0...v0.3.1rc1
 [0.3.0]: https://github.com/glowfin-dev/Glowfin/compare/v0.2.1...v0.3.0

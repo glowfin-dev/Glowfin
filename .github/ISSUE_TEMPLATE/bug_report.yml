@@ -61,7 +61,7 @@ body:
     attributes:
       label: Glowfin version
       description: Output of `pip show glowfin`, or the commit SHA if running from source.
-      placeholder: "0.3.1"
+      placeholder: "0.3.2"
     validations:
       required: true
 
