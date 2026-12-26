@@ -78,7 +78,8 @@ _DEFINITION_TYPES: dict[str, dict[str, str]] = {
     "go": {
         "function_declaration": "function",
         "method_declaration": "method",
-        "type_declaration": "type",
+        "type_spec": "type",
+        "type_alias": "type",
     },
     "javascript": _JS_DEFINITIONS,
     "typescript": _JS_DEFINITIONS,
@@ -520,7 +521,29 @@ class _Extractor:
                 for c in node.named_children
             ):
                 kind = "constructor"
-        definition = self._make(node, node, name or "<anonymous>", kind, parent)
+        definition_node = node
+        if (
+            self.grammar == "go"
+            and node.type in {"type_spec", "type_alias"}
+            and node.parent is not None
+            and node.parent.type == "type_declaration"
+        ):
+            type_specs = [
+                child
+                for child in node.parent.named_children
+                if child.type in {"type_spec", "type_alias"}
+            ]
+
+            if len(type_specs) == 1:
+                definition_node = node.parent
+        definition = self._make(
+            definition_node,
+            node,
+            name or "<anonymous>",
+            kind,
+            parent,
+        )
+
         if node.type == "method_declaration" and self.grammar == "go":
             definition.parent = self._go_receiver(node)  # `func (c *Command) Run()`: Command.Run
         return definition, node
@@ -950,7 +973,19 @@ class _Extractor:
             path = node.child_by_field_name("path")
             alias = node.child_by_field_name("name")
             module = self._text(path).strip('"`') if path is not None else ""
-            name = self._text(alias) if alias is not None else module.rsplit("/", 1)[-1]
+
+            if alias is not None:
+                name = self._text(alias)
+            else:
+                name = module.rsplit("/", 1)[-1]
+
+                if re.fullmatch(r"v\d+", name):
+                    parts = module.rsplit("/", 2)
+                    if len(parts) >= 2:
+                        name = parts[-2]
+
+                name = re.sub(r"\.v\d+$", "", name)
+
             if module:
                 self.imports.append(Import(name, module))
         elif node.type == "import_declaration" and self.grammar == "java":

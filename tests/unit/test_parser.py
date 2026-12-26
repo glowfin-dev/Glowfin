@@ -65,6 +65,56 @@ def test_go_doc_comment_and_methods(parser: TreeSitterParser) -> None:
     assert defs["Server"].kind == "type"  # type: ignore[attr-defined]
 
 
+def test_go_grouped_type_declarations(parser: TreeSitterParser) -> None:
+    source = """\
+package main
+
+type (
+    Store struct { x int }
+    Loader interface { Load(x int) error }
+    User = string
+)
+
+type Cache struct { value int }
+"""
+    defs = _defs(parser.parse_file("types.go", source, "go"))
+
+    assert {"Store", "Loader", "User", "Cache"} <= defs.keys()
+
+    assert (defs["Store"].start_line, defs["Store"].end_line) == (4, 4)
+    assert (defs["Loader"].start_line, defs["Loader"].end_line) == (5, 5)
+    assert (defs["User"].start_line, defs["User"].end_line) == (6, 6)
+
+    assert defs["Store"].signature.startswith("Store struct")
+    assert defs["Loader"].signature.startswith("Loader interface")
+    assert defs["User"].signature.startswith("User =")
+
+    # A standalone type should retain the outer `type` declaration span.
+    assert (defs["Cache"].start_line, defs["Cache"].end_line) == (9, 9)
+    assert defs["Cache"].signature.startswith("type Cache")
+
+
+def test_go_versioned_package_imports(parser: TreeSitterParser) -> None:
+    source = """\
+package main
+
+import (
+    "github.com/org/repo/v2"
+    "gopkg.in/yaml.v3"
+    "github.com/org/repo/v2/pkg/store"
+    custom "github.com/org/other/v3"
+)
+"""
+    parsed = parser.parse_file("imports.go", source, "go")
+
+    assert {(imp.name, imp.module) for imp in parsed.imports} == {
+        ("repo", "github.com/org/repo/v2"),
+        ("yaml", "gopkg.in/yaml.v3"),
+        ("store", "github.com/org/repo/v2/pkg/store"),
+        ("custom", "github.com/org/other/v3"),
+    }
+
+
 def test_tsx_components_and_arrow_functions(parser: TreeSitterParser) -> None:
     source = (
         "/** Shows a badge. */\n"
