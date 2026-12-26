@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import AsyncExitStack
 from typing import TYPE_CHECKING, Any
 
 import anthropic
@@ -38,8 +39,21 @@ class AnthropicClient(BaseLLMClient):
         if system is not None:
             kwargs["system"] = system
         if self.temperature is not None:
-            kwargs["temperature"] = self.temperature
-        async with self._client.messages.stream(**kwargs) as stream:
+            # Not the `temperature` argument: anthropic 1.0 removed it.
+            kwargs["extra_body"] = {"temperature": self.temperature}
+        async with AsyncExitStack() as stack:
+            # Only opening the stream is retried, so no text is ever yielded twice.
+            try:
+                stream = await stack.enter_async_context(self._client.messages.stream(**kwargs))
+            except anthropic.BadRequestError as exc:
+                # What this request sent, not self.temperature: a call in flight alongside may
+                # have cleared that already.
+                if "extra_body" not in kwargs or "temperature" not in str(exc):
+                    raise
+                logger.info("%s doesn't take a temperature; using its default", self.model)
+                self.temperature = None
+                del kwargs["extra_body"]
+                stream = await stack.enter_async_context(self._client.messages.stream(**kwargs))
             async for text in stream.text_stream:
                 yield text
             usage = (await stream.get_final_message()).usage

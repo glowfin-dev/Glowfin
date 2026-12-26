@@ -15,7 +15,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / ".github" / "pilotfish"))
 
-from pilotfish import daily, issues, pulls, releases, review  # noqa: E402
+from pilotfish import daily, issues, pace, pulls, releases, review  # noqa: E402
 from pilotfish.__main__ import on_comment  # noqa: E402
 from pilotfish.config import Config, load  # noqa: E402
 from pilotfish.core import Context, parse_commands  # noqa: E402
@@ -170,7 +170,7 @@ def test_a_contributor_claims_a_free_issue() -> None:
     gh.on("POST", f"{BASE}/issues/7/assignees", {"assignees": [{"login": "ana"}]})
     outcome = issues.assign(make_ctx(gh), issue(), "ana", "")
     assert outcome.ok and "@ana, this issue is yours" in outcome.message
-    assert "Fixes #7" in outcome.message
+    assert "in your own words" in outcome.message and "Fixes #7" in outcome.message
     assert gh.sent("POST", f"{BASE}/issues/7/assignees") == [{"assignees": ["ana"]}]
 
 
@@ -465,6 +465,306 @@ def test_bot_pull_requests_are_not_checked() -> None:
     assert gh.calls == []
 
 
+# --- how fast one person may go --------------------------------------------------------------------
+
+
+def ago(hours: float) -> str:
+    return (NOW - timedelta(hours=hours)).isoformat()
+
+
+class PaceHub(FakeGitHub):
+    """Ana's pull requests by number: hours since each was opened; #40 is the newest."""
+
+    def __init__(self, **opened: float) -> None:
+        super().__init__()
+        self.threads = {
+            int(n.lstrip("n")): {
+                "number": int(n.lstrip("n")),
+                "state": "open",
+                "user": {"login": "ana", "type": "User"},
+                "labels": [],
+                "created_at": ago(hours),
+                "pull_request": {},
+            }
+            for n, hours in opened.items()
+        }
+        self.on("GET", f"{BASE}/issues", lambda body, params: list(self.threads.values()))
+
+    def let_in(self, number: int, hours: float) -> None:
+        event = {"event": "unlabeled", "label": {"name": "rate-limited"}, "created_at": ago(hours)}
+        self.on("GET", f"{BASE}/issues/{number}/events", [event])
+
+    def event(self, action: str = "opened", **extra: Any) -> dict[str, Any]:
+        thread = {**self.threads[40], **extra}
+        return {"action": action, "pull_request": thread, "sender": {"login": "ana"}}
+
+    @property
+    def closed(self) -> bool:
+        return self.sent("PATCH", f"{BASE}/issues/40") == [{"state": "closed"}]
+
+
+HELD = [{"name": "rate-limited"}]
+
+
+def test_a_third_pull_request_within_four_hours_is_closed_for_now() -> None:
+    gh = PaceHub(n38=3, n39=1.5, n40=0)
+    assert pulls.run_check(make_ctx(gh), gh.event()) == 1
+    [comment] = [b["body"] for b in gh.sent("POST", f"{BASE}/issues/40/comments")]
+    assert "explain your change in your own words" in comment and "CONTRIBUTING.md" in comment
+    assert "`/reopen` in about 1 hour (after 13:00 UTC on 13 December)" in comment
+    assert gh.sent("POST", f"{BASE}/issues/40/labels") == [{"labels": ["rate-limited"]}]
+    assert gh.closed
+
+
+def test_a_fourth_pull_request_in_a_day_is_closed_however_spread_out() -> None:
+    gh = PaceHub(n37=20, n38=12, n39=5, n40=0)
+    assert pace.hold_back(make_ctx(gh), gh.event()) and gh.closed
+    [comment] = [b["body"] for b in gh.sent("POST", f"{BASE}/issues/40/comments")]
+    assert "in about 4 hours (after 16:00 UTC" in comment
+
+
+@pytest.mark.parametrize(
+    "opened",
+    [{"n39": 1}, {"n38": 4, "n39": 1}, {"n37": 24, "n38": 12, "n39": 5}],
+    ids=["two in a row", "four hours have passed", "a day has passed"],
+)
+def test_pull_requests_within_the_limits_are_left_alone(opened: dict[str, float]) -> None:
+    gh = PaceHub(**opened, n40=0)
+    assert not pace.hold_back(make_ctx(gh), gh.event())
+    assert all(method == "GET" for method, *_ in gh.calls)
+
+
+def test_what_counts_towards_the_limit() -> None:
+    gh = PaceHub(n38=3, n39=1, n40=0, n41=0)
+    gh.threads[38]["state"] = "closed"  # merged or closed: still opened by them
+    assert pace.hold_back(make_ctx(gh), gh.event())
+    del gh.threads[38]["pull_request"]  # an issue they opened
+    assert not pace.hold_back(make_ctx(gh), gh.event())
+    gh.threads[38].update(pull_request={}, labels=HELD)  # held back itself
+    assert not pace.hold_back(make_ctx(gh), gh.event())
+    gh.threads[38].update(labels=[], created_at=ago(30))  # held back, and let in an hour ago
+    gh.let_in(38, hours=1)
+    assert pace.hold_back(make_ctx(gh), gh.event())
+
+
+def test_opened_in_the_same_second_the_first_ones_stay() -> None:
+    gh = PaceHub(n39=0, n40=0, n41=0, n42=0)
+    assert not pace.hold_back(make_ctx(gh), gh.event())
+    gh.threads[38] = {**gh.threads[39], "number": 38}
+    assert pace.hold_back(make_ctx(gh), gh.event())
+
+
+def test_maintainers_and_switched_off_limits_hold_nothing_back() -> None:
+    gh = PaceHub(n38=1, n39=1, n40=0)
+    config = Config()
+    config.pace.burst_pulls = config.pace.pulls_per_day = 0
+    assert not pace.hold_back(make_ctx(gh, config=config), gh.event())
+    config.pace.pulls_per_day = 3
+    assert not pace.hold_back(make_ctx(gh, config=config), gh.event())
+    roles(gh, ana="write")
+    assert not pace.hold_back(make_ctx(gh), gh.event())
+
+
+def test_a_check_cancelled_halfway_is_finished_by_the_next_one() -> None:
+    gh = PaceHub(n38=1, n39=1, n40=0.1)
+    assert pace.hold_back(make_ctx(gh), gh.event("edited")) and gh.closed  # before the label
+    gh = PaceHub(n38=1, n39=1, n40=0.1)
+    assert pace.hold_back(make_ctx(gh), gh.event("labeled", labels=HELD)) and gh.closed
+    gh = PaceHub(n38=1, n39=1, n40=0.1)
+    assert pace.hold_back(make_ctx(gh), gh.event("edited", labels=HELD, state="closed"))
+    assert not gh.sent("PATCH", f"{BASE}/issues/40")
+
+
+def test_reopen_waits_until_there_is_room() -> None:
+    gh = PaceHub(n38=3, n39=1.5, n40=1)
+    thread = {**gh.threads[40], "state": "closed", "labels": HELD}
+    outcome = issues.reopen(make_ctx(gh), thread, "ana", "")
+    assert not outcome.ok and "Not just yet" in outcome.message
+    assert "in about 1 hour (after 13:00 UTC" in outcome.message
+    assert not gh.sent("PATCH", f"{BASE}/issues/40")
+
+    gh.threads[38]["created_at"] = ago(4)
+    assert issues.reopen(make_ctx(gh), thread, "ana", "").ok
+    assert [c[:2] for c in gh.calls[-2:]] == [
+        ("PATCH", f"{BASE}/issues/40"),
+        ("DELETE", f"{BASE}/issues/40/labels/rate-limited"),
+    ]
+
+
+def test_a_maintainer_lets_a_pull_request_in_early() -> None:
+    gh = PaceHub(n38=1, n39=1, n40=0.5)
+    roles(gh, mia="maintain")
+    thread = {**gh.threads[40], "state": "closed", "labels": HELD}
+    assert issues.reopen(make_ctx(gh), thread, "mia", "").ok
+    gh.let_in(40, hours=0)
+    assert not pace.hold_back(make_ctx(gh), gh.event("synchronize"))  # and it stays in
+
+
+def test_the_reopen_button_works_for_maintainers_only() -> None:
+    gh = PaceHub(n38=1, n39=1, n40=0.5)
+    roles(gh, mia="maintain")
+    event = gh.event("reopened", labels=HELD)
+    assert not pace.hold_back(make_ctx(gh), {**event, "sender": {"login": "mia"}})
+    assert gh.sent("DELETE", f"{BASE}/issues/40/labels/rate-limited") == [None]
+    assert not gh.closed
+    assert pace.hold_back(make_ctx(gh), event) and gh.closed  # its author pressed it
+
+
+def test_a_held_pull_request_github_cannot_reopen_is_explained() -> None:
+    gh = PaceHub(n40=5)
+    gh.on("PATCH", f"{BASE}/issues/40", GitHubError(422, "state cannot be changed"))
+    thread = {**gh.threads[40], "state": "closed", "labels": HELD}
+    outcome = issues.reopen(make_ctx(gh), thread, "ana", "")
+    assert not outcome.ok and "force-pushed or deleted" in outcome.message
+    assert not gh.sent("DELETE", f"{BASE}/issues/40/labels/rate-limited")
+
+
+def test_claims_are_limited_per_day_finished_ones_included() -> None:
+    gh = FakeGitHub()
+    gh.on("GET", "/search/issues", search({}))
+    gh.on("POST", f"{BASE}/issues/7/assignees", {"assignees": [{"login": "ana"}]})
+    gh.on("GET", f"{BASE}/issues", [issue(n, state="closed") for n in (1, 2, 3)])
+    for number, hours in ((1, 20), (2, 3), (3, 2)):
+        taken = {"event": "assigned", "assignee": {"login": "Ana"}, "created_at": ago(hours)}
+        gh.on("GET", f"{BASE}/issues/{number}/events", [taken])
+    outcome = issues.assign(make_ctx(gh), issue(), "ana", "")
+    assert not outcome.ok and "let's give others a turn" in outcome.message
+    assert "in about 4 hours (after 16:00 UTC" in outcome.message
+    assert not gh.sent("POST", f"{BASE}/issues/7/assignees")
+
+    roles(gh, mia="maintain")  # a maintainer can still give them one
+    gh.on("GET", f"{BASE}/issues", [])
+    assert issues.assign(make_ctx(gh), issue(), "ana", "").ok
+
+
+@pytest.mark.parametrize(
+    ("wait", "text"),
+    [
+        (timedelta(seconds=20), "in 1 minute (after 12:01 UTC on 13 December)"),
+        (timedelta(minutes=45), "in 45 minutes (after 12:45 UTC on 13 December)"),
+        (timedelta(hours=2, seconds=1), "in about 2 hours (after 14:01 UTC on 13 December)"),
+        (timedelta(hours=17), "in about 17 hours (after 05:00 UTC on 14 December)"),
+    ],
+)
+def test_waits_are_written_for_people(wait: timedelta, text: str) -> None:
+    assert pace.wait_text(NOW, NOW + wait) == text
+
+
+OWN_WORDS = (
+    "Vendored folders were read like the project's own code, so the check was slow and named "
+    "files nobody here can change. I skip them while listing the files now, and I tried it on "
+    "two projects that have one."
+)
+
+
+class ExplainHub(PaceHub):
+    """Ana's #40 changes ``lines`` lines; #39 was opened ``before`` hours earlier than now."""
+
+    def __init__(self, lines: int = 300, before: float = 20, ai: bool = True) -> None:
+        super().__init__(n39=before, n40=1)
+        self.pr = {**pull(state="open"), "created_at": ago(1)}
+        self.pr["labels"] = [{"name": "ai-assisted"}, {"name": "size/L"}] if ai else []
+        self.said: list[dict[str, Any]] = []
+        self.on("GET", f"{BASE}/pulls/40/files", [
+            {"filename": "changelog.d/7.fixed.md", "status": "added", "additions": lines}
+        ])  # fmt: skip
+        self.on("GET", f"{BASE}/pulls/40/commits", [])
+        self.on("GET", f"{BASE}/issues/7", issue(assignees=[{"login": "ana"}]))
+        self.on("GET", f"{BASE}/issues/40/comments", lambda body, params: self.said)
+        self.on("GET", f"{BASE}/pulls/40", lambda body, params: self.pr)
+
+    def say(self, body: str, login: str = "ana") -> None:
+        self.said.append({"id": len(self.said) + 1, "user": {"login": login}, "body": body})
+
+    def check(self, action: str = "opened", label: str = "") -> bool:
+        """Whether the check asks for an explanation."""
+        self.calls.clear()
+        event = {"action": action, "pull_request": self.pr, "label": {"name": label}}
+        failed = pulls.run_check(make_ctx(self), event) == 1
+        asked = "in your own words" in "".join(
+            b["body"] for b in self.sent("POST", f"{BASE}/issues/40/comments")
+        )
+        assert failed == asked
+        return failed
+
+    def labelled(self) -> bool:
+        return {"labels": ["needs-info"]} in self.sent("POST", f"{BASE}/issues/40/labels")
+
+
+def test_big_ai_assisted_pull_requests_in_a_row_are_explained_in_a_comment() -> None:
+    gh = ExplainHub()
+    assert gh.check() and gh.labelled()
+    [question] = [b["body"] for b in gh.sent("POST", f"{BASE}/issues/40/comments")]
+    assert "This is a big change" in question and "in your next comment" in question
+    assert "without AI" in question
+    gh.say(question, login=BOT)
+    gh.pr["labels"].append({"name": "needs-info"})
+
+    gh.calls.clear()  # their answer takes the label off, which runs the check again
+    answer = comment_event(OWN_WORDS, pull_request={}, labels=[{"name": "needs-info"}])
+    answer["issue"].update(number=40, user={"login": "ana"})
+    on_comment(make_ctx(gh), answer)
+    assert [c[:2] for c in gh.calls] == [("DELETE", f"{BASE}/issues/40/labels/needs-info")]
+    gh.say(OWN_WORDS)
+    gh.pr["labels"].pop()
+    assert not gh.check("unlabeled", "needs-info") and not gh.labelled()
+
+
+def test_a_short_answer_is_asked_for_more() -> None:
+    gh = ExplainHub()
+    gh.say("It fixes the bug, please review")
+    assert gh.check("unlabeled", "needs-info") and gh.labelled()
+    replies = [b["body"] for b in gh.sent("POST", f"{BASE}/issues/40/comments")]
+    assert any(r.startswith("Thanks, @ana! Can you tell us a little more?") for r in replies)
+    assert gh.check("synchronize")  # another push: the question stays, without a new reply
+    replies = [b["body"] for b in gh.sent("POST", f"{BASE}/issues/40/comments")]
+    assert not any("a little more" in r for r in replies)
+
+
+@pytest.mark.parametrize(
+    "comment",
+    [
+        "\n".join(f"> {line}" for line in [OWN_WORDS] * 2) + "\nOk!",
+        f"```\n{OWN_WORDS}\n```\nDone",
+        f"<!-- {OWN_WORDS} -->",
+        "/assign " + OWN_WORDS,
+        "https://example.com/" + "a-b-" * 40,
+    ],
+    ids=["a quote", "code", "hidden", "a command", "a link"],
+)
+def test_what_is_not_an_explanation(comment: str) -> None:
+    gh = ExplainHub()
+    gh.say(comment)
+    gh.say(OWN_WORDS, login="bo")
+    assert gh.check()
+
+
+def test_who_is_not_asked_to_explain() -> None:
+    assert not ExplainHub(before=25.5).check()  # the only one that day
+    assert not ExplainHub(before=0.5).check()  # the first of two
+    assert not ExplainHub(lines=199).check()
+    assert not ExplainHub(ai=False).check()
+    gh = ExplainHub()
+    del gh.threads[39]["pull_request"]  # an issue
+    assert not gh.check()
+    gh = ExplainHub()
+    roles(gh, ana="write")
+    assert not gh.check()
+
+
+def test_a_review_does_away_with_the_question() -> None:
+    gh = ExplainHub()
+    roles(gh, mia="maintain")
+    gh.on("GET", f"{BASE}/pulls/40/reviews", [{"user": {"login": "ana"}}, {"user": None}])
+    assert gh.check()  # the author's own replies count as reviews on GitHub
+    gh.on("GET", f"{BASE}/pulls/40/reviews", [{"user": {"login": "mia"}}])
+    gh.pr["labels"].append({"name": "needs-info"})
+    label = f"{BASE}/issues/40/labels/needs-info"
+    assert not gh.check("synchronize") and not gh.sent("DELETE", label)  # someone else's label
+    gh.say(pulls._EXPLAIN, login=BOT)
+    assert not gh.check("synchronize") and gh.sent("DELETE", label) == [None]
+
+
 def test_retest_reruns_the_latest_failed_run_of_each_workflow() -> None:
     gh = FakeGitHub()
     gh.on("GET", f"{BASE}/pulls/40", pull())
@@ -515,6 +815,7 @@ def test_held_ci_blocks_the_merge_and_says_to_test() -> None:
     gh.runs.append({"id": 7, "name": "Python tests (ubuntu-latest, py3.12)",
                     "status": "completed", "conclusion": "action_required"})  # fmt: skip
     config = Config()
+    config.review.lgtms = 1
     config.review.required_checks = ["Python tests (ubuntu-latest, py3.12)"]
     review.lgtm(make_ctx(gh, config=config), PR_THREAD, "other", "")
     outcome = review.approve(make_ctx(gh, config=config), PR_THREAD, "maint", "")
@@ -999,6 +1300,7 @@ class ReviewHub(FakeGitHub):
             {"id": 2, "name": "Python lint (ruff + mypy)", "status": "completed",
              "conclusion": "success"},
         ]  # fmt: skip
+        self.on("GET", f"{BASE}/pulls/40/commits", [])
         roles(self, maint="admin", other="write", ana="read")
 
     def request(self, method: str, path: str, body: Any = None, params: Any = None) -> Any:
@@ -1040,6 +1342,7 @@ class ReviewHub(FakeGitHub):
 
 REVIEW_CONFIG = Config()
 REVIEW_CONFIG.review.required_checks = ["pull request", "Python lint (ruff + mypy)"]
+REVIEW_CONFIG.review.lgtms = 1  # the tests for two set it themselves
 PR_THREAD = issue(40, pull_request={})
 
 
@@ -1146,7 +1449,7 @@ def test_new_commits_need_a_new_lgtm() -> None:
     review.lgtm(rctx(gh), PR_THREAD, "other", "")
     gh.pr["head"]["sha"] = "head2"
     review.on_push(rctx(gh), gh.pr)
-    assert review.load(rctx(gh), 40).lgtm is None
+    assert review.load(rctx(gh), 40).lgtms == []
     assert "needs a new one" in gh.thread[0]["body"]
     outcome = review.approve(rctx(gh), PR_THREAD, "maint", "")
     assert outcome.message == "" and gh.merged() == []
@@ -1194,3 +1497,96 @@ def test_ci_finishing_merges_reviewed_pull_requests_from_forks() -> None:
     assert numbers == [40]
     review.merge_ready(rctx(gh), numbers)
     assert len(gh.merged()) == 1
+
+
+def two(gh: ReviewHub) -> Context:
+    config = copy.deepcopy(REVIEW_CONFIG)
+    config.review.lgtms = 2
+    config.review.reviewers = ["mentor"]
+    return make_ctx(gh, config=config)
+
+
+def test_the_repository_asks_for_two_lgtms() -> None:
+    rules = load(ROOT / ".github" / "pilotfish.toml").review
+    assert (rules.lgtms, rules.lgtms_for_maintainers) == (2, 1)
+
+
+def test_a_contributors_pull_request_needs_lgtm_from_two_people() -> None:
+    gh = ReviewHub()
+    roles(gh, Other="write")
+    review.approve(two(gh), PR_THREAD, "maint", "")
+    assert gh.status()["description"] == "Waiting for /lgtm (0 of 2)"
+    review.lgtm(two(gh), PR_THREAD, "other", "")
+    assert review.lgtm(two(gh), PR_THREAD, "Other", "").message == ""  # the same person again
+    assert gh.status()["description"] == "Waiting for /lgtm (1 of 2)"
+    assert "| LGTM (1 of 2) | `Other` at head1 |" in gh.thread[0]["body"]
+    assert "from 2 people other than the author" in gh.thread[0]["body"]
+    assert {"labels": ["lgtm"]} not in gh.sent("POST", f"{BASE}/issues/40/labels")
+    assert "`/lgtm` from 1 more, besides `Other`" in review.try_merge(two(gh), 40)
+    assert gh.merged() == []
+    assert review.lgtm(two(gh), PR_THREAD, "mentor", "").message == "Merged."
+    assert {"labels": ["lgtm"]} in gh.sent("POST", f"{BASE}/issues/40/labels")
+
+
+def test_merge_gives_one_of_the_two_lgtms() -> None:
+    gh = ReviewHub()
+    said = review.merge(two(gh), PR_THREAD, "maint", "").message
+    assert "`/lgtm` from 1 more, besides `maint`" in said and gh.merged() == []
+    assert review.merge(two(gh), PR_THREAD, "other", "").message == "Merged."
+
+
+@pytest.mark.parametrize("author", ["maint", BOT, "dependabot[bot]"])
+def test_maintainers_and_project_bots_need_one_lgtm(author: str) -> None:
+    gh = ReviewHub(author=author)
+    review.approve(two(gh), PR_THREAD, "maint", "")
+    assert gh.status()["description"] == "Waiting for /lgtm"
+    assert review.lgtm(two(gh), PR_THREAD, "other", "").message == "Merged."
+
+
+def test_a_coding_agents_pull_request_needs_two() -> None:
+    gh = ReviewHub(author="copilot-swe-agent[bot]")
+    review.merge(two(gh), PR_THREAD, "maint", "")
+    assert gh.status()["description"] == "Waiting for /lgtm (1 of 2)" and gh.merged() == []
+
+
+def test_new_commits_clear_both_lgtms() -> None:
+    gh = ReviewHub()
+    review.lgtm(two(gh), PR_THREAD, "other", "")
+    review.lgtm(two(gh), PR_THREAD, "mentor", "")
+    gh.pr["head"]["sha"] = "head2"
+    review.lgtm(two(gh), PR_THREAD, "mentor", "")  # before the check has seen the push
+    assert [m.by for m in review.load(two(gh), 40).lgtms] == ["mentor"]
+    review.on_push(two(gh), gh.pr)
+    assert gh.status()["description"] == "Waiting for /lgtm (1 of 2) and /approve"
+
+
+def test_people_cancel_their_own_lgtm_and_maintainers_any() -> None:
+    gh = ReviewHub()
+    for person in ("other", "mentor"):
+        review.lgtm(two(gh), PR_THREAD, person, "")
+    refused = review.lgtm(two(gh), PR_THREAD, "ana", "cancel")
+    assert not refused.ok and "`other`, `mentor`" in refused.message
+    assert review.lgtm(two(gh), PR_THREAD, "mentor", "cancel").ok
+    assert [m.by for m in review.load(two(gh), 40).lgtms] == ["other"]
+    assert review.lgtm(two(gh), PR_THREAD, "maint", "cancel").ok
+    assert not review.lgtm(two(gh), PR_THREAD, "maint", "cancel").ok  # none left
+
+
+def test_a_review_recorded_before_two_were_needed_still_counts() -> None:
+    gh = ReviewHub()
+    old = '<!-- pilotfish:review-state {"lgtm":{"by":"other","sha":"head1"},"approved":{"by":"maint","sha":""},"hold":null} -->'
+    gh.thread.append({"id": 1, "user": {"login": BOT}, "body": f"{review.REVIEW_MARKER}\n{old}"})
+    assert "from 1 more, besides `other`" in review.try_merge(two(gh), 40)
+    assert review.try_merge(rctx(gh), 40) == "Merged."
+
+
+def test_ai_tools_are_left_out_of_the_merged_commit() -> None:
+    gh = ReviewHub()
+    message = "fix: skip vendored folders\n\nThey are huge.\n\nAssisted-by: Codex (GPT-5)"
+    gh.on("GET", f"{BASE}/pulls/40/commits", [
+        {"author": {"login": "ana"}, "commit": {"message": message, "author": {}}}
+    ])  # fmt: skip
+    review.lgtm(rctx(gh), PR_THREAD, "other", "")
+    review.approve(rctx(gh), PR_THREAD, "maint", "")
+    [merged] = gh.merged()
+    assert merged["commit_message"] == "They are huge."

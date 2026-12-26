@@ -266,8 +266,8 @@ export function SettingsPage() {
               >
                 {!settings.data.llm_ready && (
                   <p className="mb-4 rounded-xl border border-warning/30 bg-warning/5 px-3.5 py-2.5 text-sm">
-                    The model isn't ready to answer yet: add an API key (or an
-                    endpoint) below.
+                    {settings.data.llm_refused ??
+                      "The model isn't ready to answer yet: add an API key (or an endpoint) below."}
                   </p>
                 )}
                 <ProviderForm settings={settings.data} />

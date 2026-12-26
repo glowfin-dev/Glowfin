@@ -432,7 +432,7 @@ class ValueIndex:
                 for binding in scanner(rel, text):
                     if norm(binding.name) in wanted:
                         index.by_name.setdefault(norm(binding.name), []).append(binding)
-            except (RecursionError, ValueError) as exc:  # a pathological file: skip it
+            except (RecursionError, ValueError, SyntaxError) as exc:  # a pathological file: skip it
                 logger.debug("Couldn't scan %s: %s", rel, exc)
         index._resolve(root, tree)
         chart_dirs = {

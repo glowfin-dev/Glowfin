@@ -385,6 +385,67 @@ def test_ocaml_calls_to_local_names_are_left_out(
     assert ("run" in {r.name for r in parsed.references}) is called
 
 
+def test_dart_object_creation_and_cascades(parser: TreeSitterParser) -> None:
+    source = """void build() {
+  const Text('x');
+  new Foo();
+  Foo<int>.named();
+  const ui.Card<String>.small();
+  widget.controller..addListener(cb)..dispose();
+}
+"""
+    parsed = parser.parse_file("widget.dart", source, "dart")
+    assert [(r.name, r.qualifier) for r in parsed.references] == [
+        ("Text", ""),
+        ("Foo", ""),
+        ("named", "Foo"),
+        ("small", "ui.Card"),
+        ("addListener", "widget.controller"),
+        ("dispose", "widget.controller"),
+    ]
+
+
+def test_dart_initializer_calls(parser: TreeSitterParser) -> None:
+    source = """class Foo extends Base {
+  Foo() : _c = Controller(), super(key: k);
+  Foo.named() : _c = Other(), super.named() { run(); }
+}
+"""
+    parsed = parser.parse_file("foo.dart", source, "dart")
+    assert [(r.name, r.qualifier) for r in parsed.references] == [
+        ("Controller", ""),
+        ("super", ""),
+        ("Other", ""),
+        ("named", "super"),
+        ("run", ""),
+    ]
+
+
+def test_dart_receiver_preserves_string_whitespace(parser: TreeSitterParser) -> None:
+    source = """void f() {
+  'hello world'.split(' ');
+  (value ?? "a  b").trim();
+  'a b'..toUpperCase();
+}
+"""
+    parsed = parser.parse_file("foo.dart", source, "dart")
+    assert [(r.name, r.qualifier) for r in parsed.references] == [
+        ("split", "'hello world'"),
+        ("trim", '(value ?? "a  b")'),
+        ("toUpperCase", "'a b'"),
+    ]
+
+
+def test_dart_expression_receivers(parser: TreeSitterParser) -> None:
+    source = "void f() { 'a,b'.split(','); this.refresh(); (a ?? b).start(); }"
+    parsed = parser.parse_file("foo.dart", source, "dart")
+    assert [(r.name, r.qualifier) for r in parsed.references] == [
+        ("split", "'a,b'"),
+        ("refresh", "this"),
+        ("start", "(a??b)"),
+    ]
+
+
 def test_dart_definitions_and_calls(parser: TreeSitterParser) -> None:
     source = """\
 class MyWidget {
@@ -429,6 +490,66 @@ class Foo {
         "Foo.make",
         "Foo.operator+",
     } <= defs
+
+
+def test_dart_const_and_redirecting_constructors(parser: TreeSitterParser) -> None:
+    source = """class Foo {
+  const Foo({super.key});
+  const Foo.named();
+  factory Foo.make() = _Foo.other;
+}
+class Bar {
+  factory Bar() = _Bar;
+}
+"""
+    parsed = parser.parse_file("foo.dart", source, "dart")
+    assert [(d.name, d.kind) for cls in parsed.definitions for d in cls.children] == [
+        ("Foo", "constructor"),
+        ("named", "constructor"),
+        ("make", "constructor"),
+        ("Bar", "constructor"),
+    ]
+
+
+def test_dart_extension_type_parent(parser: TreeSitterParser) -> None:
+    source = "extension type UserId(int value) { int getValue() => value; }"
+    parsed = parser.parse_file("id.dart", source, "dart")
+    assert set(_defs(parsed)) == {"UserId", "UserId.getValue"}
+    assert parsed.definitions[0].children[0].parent == "UserId"
+
+
+@pytest.mark.parametrize("signature", ["const Foo();", "factory Foo() = _Foo;", "Foo();"])
+def test_dart_constructor_metadata(parser: TreeSitterParser, signature: str) -> None:
+    source = f"""class Foo {{
+  /// Creates a Foo.
+  @deprecated
+  // ignore: test
+  {signature}
+}}
+"""
+    parsed = parser.parse_file("foo.dart", source, "dart")
+    constructor = parsed.definitions[0].children[0]
+    assert constructor.start_line == 2
+    assert constructor.docstring == "Creates a Foo."
+
+
+def test_dart_line_comments_between_metadata(parser: TreeSitterParser) -> None:
+    source = """class Foo {
+  /// Builds a widget.
+  // ignore: unnecessary_overrides
+  @override
+  // ignore: other
+  void build() {}
+  @override
+  // ignore: other
+  void unrelated() {}
+}
+"""
+    parsed = parser.parse_file("foo.dart", source, "dart")
+    build, unrelated = parsed.definitions[0].children
+    assert build.start_line == 2
+    assert build.docstring == "Builds a widget."
+    assert unrelated.start_line == 7
 
 
 def test_dart_chained_call_receiver(parser: TreeSitterParser) -> None:
@@ -500,3 +621,88 @@ def test_dart_method_doc_comment_and_override() -> None:
     assert method.kind == "method"
     assert method.start_line == 2
     assert "Builds the widget tree." in method.docstring
+
+
+def test_dart_export_conditional_and_deferred_imports(parser: TreeSitterParser) -> None:
+    source = """export 'src/widget.dart';
+import 'a.dart' if (dart.library.io) 'b.dart' as platform;
+import 'lazy.dart' deferred as lazy;
+"""
+    parsed = parser.parse_file("app.dart", source, "dart")
+    assert [(i.name, i.module) for i in parsed.imports] == [
+        ("export src/widget.dart", "src/widget.dart"),
+        ("platform", "a.dart"),
+        ("lazy", "lazy.dart"),
+    ]
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
+@pytest.mark.parametrize(
+    ("attribute", "item"),
+    [("#[derive(Debug, Clone)]", "pub struct Retry;"), ("#[inline]", "pub fn retry() {}")],
+    ids=["derive", "inline"],
+)
+def test_rust_line_doc_comments_belong_to_the_definition(
+    parser: TreeSitterParser, newline: str, attribute: str, item: str
+) -> None:
+    lines = ["use a::b;", "", "/// Retries.", "///", "/// Backs off.", attribute, item, ""]
+    (retry,) = parser.parse_file("a.rs", newline.join(lines), "rust").definitions
+    assert (retry.start_line, retry.end_line) == (3, 7)
+    assert retry.docstring == "/// Retries.\n///\n/// Backs off."
+
+
+def test_rust_doc_comments_on_functions_and_methods(parser: TreeSitterParser) -> None:
+    source = """\
+use std::time::Duration;
+
+/// Retries a request with backoff.
+///
+/// Gives up after `max` tries.
+pub fn retry(max: u32) -> u32 { max }
+
+struct Client;
+
+impl Client {
+    /// Sends one request.
+    #[must_use]
+    pub fn send(&self) -> u32 { 1 }
+}
+"""
+    defs = _defs(parser.parse_file("a.rs", source, "rust"))
+    retry, send = defs["retry"], defs["Client.send"]
+    assert (retry.start_line, retry.end_line) == (3, 6)  # type: ignore[attr-defined]
+    assert retry.docstring.startswith("/// Retries a request with backoff.")  # type: ignore[attr-defined]
+    assert (send.start_line, send.end_line) == (11, 13)  # type: ignore[attr-defined]
+    assert send.docstring == "/// Sends one request."  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize(
+    "comment", ["//! About this.", "/*! About this. */"], ids=["line", "block"]
+)
+@pytest.mark.parametrize(
+    "template", ["{}\nfn f() {{}}\n", "mod x {{\n{}\nfn f() {{}}\n}}\n"], ids=["file", "mod"]
+)
+def test_rust_inner_doc_comments_are_never_attached(
+    parser: TreeSitterParser, template: str, comment: str
+) -> None:
+    source = template.format(comment)
+    f = next(d for d in parser.parse_file("a.rs", source, "rust").walk() if d.name == "f")
+    assert f.start_line == source.splitlines().index("fn f() {}") + 1
+    assert f.docstring == ""
+
+
+def test_rust_inner_doc_comment_above_an_item_doc(parser: TreeSitterParser) -> None:
+    source = "//! About the file.\n/// About f.\nfn f() {}\n"
+    (f,) = parser.parse_file("a.rs", source, "rust").definitions
+    assert (f.start_line, f.docstring) == (2, "/// About f.")
+
+
+def test_rust_blank_line_detaches_a_line_doc_comment(parser: TreeSitterParser) -> None:
+    (f,) = parser.parse_file("a.rs", "/// Stray.\n\nfn f() {}\n", "rust").definitions
+    assert (f.start_line, f.docstring) == (3, "")
+
+
+@pytest.mark.parametrize("comment", ["// Note.", "/** Note. */"], ids=["plain", "block"])
+def test_rust_other_comments_stay_attached(parser: TreeSitterParser, comment: str) -> None:
+    (f,) = parser.parse_file("a.rs", f"{comment}\nfn f() {{}}\n", "rust").definitions
+    assert (f.start_line, f.docstring) == (1, comment)

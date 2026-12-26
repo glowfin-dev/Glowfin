@@ -8,9 +8,11 @@ from pathlib import Path
 
 import httpx
 
+from glowfin.generation.llm.anthropic import AnthropicClient
 from glowfin.generation.llm.base import Message
 from glowfin.server import create_app
 from tests.e2e.conftest import FakeLLM, collect_sse, make_state
+from tests.unit.test_llm_clients import _NO_TEMPERATURE, _USAGE, _bad_request, _install_anthropic
 
 # The fake LLM's verdict for the one statement the zero-token checks leave open.
 _VERDICTS = json.dumps(
@@ -186,3 +188,30 @@ async def test_llm_failure_keeps_the_zero_token_findings(tmp_path: Path) -> None
     report = events[-1][1]
     assert sorted(f["status"] for f in report["findings"]) == ["contradicted", "stale"]
     assert "1 statement wasn't checked" in report["notice"]
+
+
+def _claude_that_refuses_a_temperature() -> AnthropicClient:
+    llm = AnthropicClient("sk-ant-test", "claude-sonnet-5-5")
+    _install_anthropic(llm, [_VERDICTS], _USAGE, [_bad_request(_NO_TEMPERATURE)])
+    return llm
+
+
+async def test_drift_works_with_a_model_that_refuses_a_temperature(tmp_path: Path) -> None:
+    state = make_state(tmp_path, "unused")
+    state.llm_factory = _claude_that_refuses_a_temperature
+    repo_id = index_drift_demo(state, tmp_path)
+    async with client_for(create_app(state=state)) as client:
+        report = (await client.post(f"/api/repos/{repo_id}/drift")).json()
+    assert "notice" not in report, report["notice"]
+    assert [f["kind"] for f in _by_status(report)["supported"]] == ["claim"]
+
+
+async def test_check_works_with_a_model_that_refuses_a_temperature(tmp_path: Path) -> None:
+    state = make_state(tmp_path, "unused")
+    state.llm_factory = _claude_that_refuses_a_temperature
+    repo_id = index_drift_demo(state, tmp_path)
+    statement = 'The `handle_route` function strips the leading and trailing "/" characters.'
+    async with client_for(create_app(state=state)) as client:
+        resp = await client.post(f"/api/repos/{repo_id}/check", json={"text": statement})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["status"] == "supported"

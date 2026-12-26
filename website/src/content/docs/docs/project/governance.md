@@ -33,8 +33,8 @@ Both are code owners of the repository, so every pull request asks both for a re
 
 ## How decisions are made
 
-- **Everyday changes** are decided in pull requests: one `/lgtm` from someone other than the
-  author and one `/approve` from a maintainer.
+- **Everyday changes** are decided in pull requests: `/lgtm` from two people other than the
+  author (one for a maintainer's own pull request) and `/approve` from one maintainer.
 - **Larger changes** (new features, changes to the CLI, configuration or HTTP API, new
   dependencies, anything breaking) start as an issue. While the approach is open the issue is
   labelled `needs-decision`, and nobody can claim it.

@@ -213,6 +213,25 @@ def test_doctor_reports_a_missing_key_and_the_index(indexed: tuple[Any, str]) ->
     assert "ready (not checked online)" in text.stdout
 
 
+def test_a_projects_server_is_refused_until_allowed(
+    indexed: tuple[Any, str], tmp_path: Path
+) -> None:
+    url = "https://llm.example/v1"
+    (tmp_path / ".glowfin.toml").write_text(
+        f'[generation]\nllm_backend = "openai-compatible"\nbase_url = "{url}"\n'
+    )
+    get_config.cache_clear()
+    checks = json.loads(run("doctor", "--offline", "--json").stdout)
+    refused = next(c for c in checks if "haven't allowed" in c["message"])
+    assert refused["status"] == "fail"
+    assert f"glowfin config set allowed_endpoints {url}" in refused["hint"]
+    assert "haven't allowed" in run("config", "show").output
+
+    assert run("config", "set", "allowed_endpoints", url).exit_code == 0
+    assert "haven't allowed" not in run("config", "show").output
+    assert get_config().generation.base_url == url
+
+
 def test_doctor_checks_the_key_against_the_providers_model_list(
     indexed: tuple[Any, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

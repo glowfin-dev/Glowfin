@@ -49,7 +49,8 @@ Comment `/assign` on an issue to work on it. Pilotfish assigns it to you unless:
 - you hold two open issues already;
 - it's labelled `good first issue` and you hold another `good first issue` already (one at a
   time, so others can start too);
-- it's labelled `needs-decision`: the approach isn't agreed yet, so discuss it on the issue first.
+- it's labelled `needs-decision`: the approach isn't agreed yet, so discuss it on the issue first;
+- you've taken three issues in the last 24 hours, finished ones included.
 
 When an issue is assigned to a contributor, Glowfin's own bot replies with where the issue lives
 in the code and which tests cover it, as a place to start.
@@ -74,11 +75,30 @@ anything to fix and is updated as you push or edit the description:
 - **AI use:** the section of the pull request template is filled in, as the
   [AI policy](https://github.com/glowfin-dev/Glowfin/blob/main/AI_POLICY.md) asks. Pull requests
   that used AI tools are labelled `ai-assisted`.
+- **An explanation:** someone who opens several pull requests in a day explains the big
+  AI-assisted ones (`size/L` and up, from the second one in 24 hours on) in a comment, in their
+  own words and without AI: what was wrong, how the change fixes it and what they checked. The
+  pull request is labelled `needs-info` until they do, and their comment runs the check again.
+  Once a maintainer or reviewer has reviewed it, it's no longer asked for.
 
 It labels the pull request by area (`area/drift`, `area/website`, ...) and size, counted in
 changed lines outside lock files and generated pages: `size/XS` under 10, `size/S` under 50,
 `size/M` under 200, `size/L` under 500 and `size/XL` above. A first pull request to Glowfin gets
 a welcome with what to expect.
+
+## How many pull requests at once
+
+One person can open **2 pull requests in any 4 hours, and 3 in any 24 hours**, so that people
+have time to understand what they send, each one gets a proper review, and there's room for
+everyone. Drafts count, and so do pull requests that are
+merged or closed by now.
+
+Pilotfish closes a pull request over the limit, labels it `rate-limited` and says when there's
+room again. Comment `/reopen` after that, and it opens it again. You can push to the branch in the
+meantime, but don't force-push or delete it: GitHub can't reopen a pull request after that.
+
+Maintainers have no limit, and can comment `/reopen` to let someone's pull request in early. The
+numbers are under `[pace]` in `.github/pilotfish.toml`.
 
 ## Tests
 
@@ -97,20 +117,24 @@ Two different yeses, as in Kubernetes:
 
 - **`/lgtm`** ("looks good to me") is about the code: someone read this exact change and found it
   right. Maintainers and the people listed under `[review] reviewers` give it, never the pull
-  request's author. New commits clear it, since they haven't been reviewed.
+  request's author. A contributor's pull request needs it from two people; one is enough for a
+  maintainer's own, and for those by Dependabot and Pilotfish. New commits clear it, since they
+  haven't been reviewed.
 - **`/approve`** is about the project: a maintainer says the change is wanted. It stays when new
   commits arrive.
 
-Pilotfish squash-merges the pull request, at the commit that was reviewed, as soon as it has one
-`/lgtm` and one `/approve`, nobody has put it on `/hold`, and every check on its latest commit
+Pilotfish squash-merges the pull request, at the commit that was reviewed, as soon as it has
+its `/lgtm`s and one `/approve`, nobody has put it on `/hold`, and every check on its latest commit
 has passed (including the ones under `[review] required_checks`, so it can't merge before CI has
-started). If the checks are still running, it merges when they finish.
+started). If the checks are still running, it merges when they finish. The commit message keeps
+the contributor's words and co-authors, without the lines AI tools add about themselves (see the
+[AI policy](https://github.com/glowfin-dev/Glowfin/blob/main/AI_POLICY.md)).
 
-A maintainer reviewing someone else's pull request can comment **`/merge`**: that's `/lgtm` and
-`/approve` at once. CI that hasn't run blocks the merge, so for a contributor's pull request the
+A maintainer reviewing someone else's pull request can comment **`/merge`**: that's their `/lgtm`
+and `/approve` at once; a contributor's still needs the second `/lgtm`. CI that hasn't run blocks the merge, so for a contributor's pull request the
 usual comment is `/test` and `/merge` on two lines: CI runs, and Pilotfish merges when it passes. A maintainer's own pull request still needs a `/lgtm` from someone else.
 
-The **Pilotfish / review** status shows what's missing ("Waiting for /lgtm and /approve"). With
+The **Pilotfish / review** status shows what's missing ("Waiting for /lgtm (1 of 2) and /approve"). With
 that status required by the branch rules, the merge button stays locked until the review is
 done, too. Labels (`lgtm`, `approved`, `hold`) mirror the state for filtering; Pilotfish keeps
 the real record in its own review comment, so adding a label by hand changes nothing.

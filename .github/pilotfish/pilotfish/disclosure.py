@@ -9,6 +9,9 @@ it was added by mistake.
 The check reports a problem when the section is not filled in, when "I have read and understood
 every line" is not ticked, when AI use is ticked without naming the tools, or when "I did not use
 AI tools" is ticked but the commits show an AI tool's marks.
+
+AI use is disclosed in the pull request, not in commits: ``merge_message`` leaves the AI tools'
+lines out of the commit that lands on ``main``, so nobody has to rewrite theirs.
 """
 
 from __future__ import annotations
@@ -42,6 +45,13 @@ _AI_NAMES = (
 _AI_NAME_RE = re.compile(rf"\b({_AI_NAMES})\b", re.IGNORECASE)
 _TRAILER_RE = re.compile(r"^\s*(co-authored-by|assisted-by|generated-by):(.*)$", re.I | re.M)
 _GENERATED_RE = re.compile(r"generated (with|by) \[?(claude|copilot|cursor|codex|gemini)", re.I)
+# A co-author that is a tool, not a person called Claude, Devin or Jules: its address says so.
+_AI_ADDRESS_RE = re.compile(
+    r"<[^>]*(@([\w-]+\.)*(anthropic|openai|cursor|aider|all-hands|ampcode|devin|cognition|windsurf"
+    rf"|codeium|cline|coderabbit)\.\w+|\b({_AI_NAMES})[\w-]*\[bot\]@[^>]*|\+copilot@[^>]*)>",
+    re.IGNORECASE,
+)
+_CO_AUTHOR_RE = re.compile(r"^\s*co-authored-by:\s*(.+?)\s*$", re.IGNORECASE)
 _AGENT_BRANCH_RE = re.compile(r"^(copilot|claude|codex|cursor|devin|jules|openhands)[/-]", re.I)
 _AGENT_LOGIN_RE = re.compile(r"(copilot|claude|codex|cursor|devin|jules|openhands|sweep)", re.I)
 
@@ -121,3 +131,51 @@ def decide(disclosure: Disclosure, marks: list[str]) -> Verdict:
             'below). Please tick "I used AI tools" and say what they did.'
         )
     return verdict
+
+
+def _is_tool_line(line: str) -> bool:
+    trailer = _TRAILER_RE.match(line)
+    if trailer:
+        by_name = trailer.group(1).lower() != "co-authored-by"
+        return by_name or bool(_AI_ADDRESS_RE.search(line))
+    return bool(re.match(r"^\W*generated (with|by)\b", line, re.I) and _GENERATED_RE.search(line))
+
+
+def merge_message(commits: list[dict[str, Any]], author: str) -> str:
+    """The message for the squashed commit without the lines AI tools add about themselves, or ""
+    when there are none and GitHub's own will do. Laid out like GitHub's: a single commit's text,
+    or a list of them, without merges of the base branch, and the co-authors at the end."""
+    texts: list[str] = []
+    people: dict[str, str] = {}  # address -> co-author
+    found = False
+    for entry in commits:
+        commit = entry.get("commit") or {}
+        kept = []
+        for line in str(commit.get("message") or "").splitlines():
+            person = _CO_AUTHOR_RE.match(line)
+            if _is_tool_line(line):
+                found = True
+            elif person:
+                people.setdefault(person.group(1).rpartition("<")[2].lower(), person.group(1))
+            else:
+                kept.append(line)
+        if len(entry.get("parents") or []) < 2:
+            texts.append(re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).strip())
+        by = commit.get("author") or {}
+        if str((entry.get("author") or {}).get("login") or "").lower() != author.lower():
+            person_line = f"{by.get('name')} <{by.get('email')}>"
+            if _AI_ADDRESS_RE.search(person_line):
+                found = True
+            elif by.get("email"):
+                people.setdefault(f"{by['email']}>".lower(), person_line)
+    if not found:
+        return ""
+    if len(texts) == 1:
+        subject, _, body = texts[0].partition("\n")
+        parts = [body.strip() or subject]  # never empty: GitHub would write its own
+    else:
+        parts = [f"* {text}" for text in texts]
+    if people:
+        parts += ["---------"] if len(texts) > 1 else []
+        parts.append("\n".join(f"Co-authored-by: {person}" for person in people.values()))
+    return "\n\n".join(parts)

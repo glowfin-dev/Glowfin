@@ -11,6 +11,7 @@ from glowfin.drift.docset import (
     DocRules,
     Tree,
     classify,
+    glob_matches,
     is_agent_file,
     is_doc_path,
     repo_dismissals,
@@ -136,6 +137,19 @@ AGENT_FILES = (
     ".windsurfrules",
     ".clinerules",
     ".clinerules/01-style.md",
+    ".github/instructions/api.instructions.md",
+    ".github/instructions/frontend/react.instructions.md",
+    "packages/x/.github/instructions/api.instructions.md",
+    ".github/instructions/changelog.instructions.md",  # named like a changelog or a licence
+    ".github/instructions/license.instructions.md",
+    ".github/instructions/security.instructions.md",
+    ".windsurf/rules/style.md",
+    ".windsurf/rules/python/naming.md",
+    "packages/web/.windsurf/rules/ui.md",
+    ".windsurf/rules/changelog.md",
+    ".windsurf/rules/license.md",
+    ".windsurf/rules/roadmap.md",
+    ".windsurf/rules/security.md",
 )
 
 
@@ -158,7 +172,12 @@ def test_agent_instruction_files_have_their_own_role(path: str) -> None:
         ".github/workflows/ci.yml",
         ".cursor/mcp.json",
         ".cursor/rules.md",
+        ".windsurf/rules.md",
+        ".windsurf/workflows/deploy.md",
         "src/agents/AGENTS.py",
+        ".github/instructions/README.md",
+        ".github/ISSUE_TEMPLATE/x.instructions.md",
+        "docs/x.instructions.md",
     ],
 )
 def test_other_files_are_not_agent_files(path: str) -> None:
@@ -202,3 +221,38 @@ def test_an_agent_file_in_an_old_or_translated_folder_is_not_checked(
     doc = classify(path, Tree.of(["docs/en/AGENTS.md", path]))
     assert doc.role == role
     assert not doc.checked
+
+
+@pytest.mark.parametrize("folder", ["testing", "design", "templates", "archive", "vendor", "1.0"])
+def test_a_folder_of_copilot_instructions_is_a_topic(folder: str) -> None:
+    # GitHub's docs suggest subfolders to organise them, so the name says nothing about their age.
+    path = f".github/instructions/{folder}/x.instructions.md"
+    assert classify(path).role == DocRole.AGENT
+
+
+@pytest.mark.parametrize(
+    ("path", "role"),
+    [
+        ("tests/fixtures/repo/.github/instructions/x.instructions.md", DocRole.FIXTURE),
+        ("vendor/lib/.github/instructions/x.instructions.md", DocRole.VENDORED),
+        (".cursor/rules/testing/x.md", DocRole.FIXTURE),  # other rule files: as before
+    ],
+)
+def test_folders_above_the_instructions_still_count(path: str, role: DocRole) -> None:
+    assert classify(path).role == role
+
+
+@pytest.mark.parametrize(
+    ("pattern", "path", "matches"),
+    [
+        ("**/src/**/*.ts", "packages/web/src/index.ts", True),
+        ("**/src/**/*.ts", "packages/web/src/ui/button.ts", True),
+        ("**/src/**/*.ts", "src/index.ts", True),
+        ("**/src/**/*.ts", "packages/web/lib/index.ts", False),
+        ("**/src/**/*.ts", "packages/web/mysrc/index.ts", False),
+        ("a/**/b/**/*.ts", "a/x/b/c.ts", True),
+        ("**/" * 40 + "*.zz", "src/index.ts", False),  # must not try 2^40 patterns
+    ],
+)
+def test_each_double_star_is_zero_or_more_folders(pattern: str, path: str, matches: bool) -> None:
+    assert glob_matches(path, pattern) is matches

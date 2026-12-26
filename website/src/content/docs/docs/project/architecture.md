@@ -534,7 +534,7 @@ Protocol: JSON-RPC 2.0 on stdin/stdout, one message per line. Guide: [mcp.md](/d
   citations; `check_statement` and `drift_report` use the drift engine
 - Results are Markdown for the model plus structured content (from 2025-06-18), with numbered
   lines, permalinks, and a note when a file changed after it was indexed
-- `read_code` is confined to the repository folder (no `..`, no `.git`, no binaries, 2 MB)
+- `read_code` is confined to the repository folder (no `..`, no `.git`, no ignored files, no binaries, 2 MB)
 
 ---
 
