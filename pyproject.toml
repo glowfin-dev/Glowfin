@@ -2,7 +2,7 @@
 # Formerly published as `repolens-rag`. The distribution, import package and CLI command are
 # all `glowfin`; the old `repolens` command remains as a deprecated alias (see [project.scripts]).
 name = "glowfin"
-version = "0.3.1"
+version = "0.3.2"
 description = "A local-first RAG engine that answers questions about any repository, grounded exclusively in the checked-out code with verifiable file:line citations."
 readme = "README.md"
 requires-python = ">=3.11"
