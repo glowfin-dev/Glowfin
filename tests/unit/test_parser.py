@@ -360,6 +360,43 @@ let () = print_int @@ even limit
     assert interface.module_names == [(1, "save")]
 
 
+@pytest.mark.parametrize("declaration", ["let[@inline] f x = x", "let%lwt f x = x"])
+def test_ocaml_annotated_let_keeps_its_doc_and_signature(
+    parser: TreeSitterParser, declaration: str
+) -> None:
+    parsed = parser.parse_file("a.ml", "(** Description. *)\n" + declaration + "\n", "ocaml")
+    (definition,) = parsed.walk()
+    assert (definition.start_line, definition.code_line, definition.docstring) == (
+        1,
+        2,
+        "(** Description. *)",
+    )
+    assert definition.signature == declaration.rsplit(" =", 1)[0]
+
+
+def test_ocaml_interface_module_types_and_classes(parser: TreeSitterParser) -> None:
+    source = "module type S = sig class c : object method f : int end end\nclass d : object method f : int end\n"
+    parsed = parser.parse_file("a.mli", source, "ocaml")
+    assert [(d.qualified_name, d.kind) for d in parsed.walk()] == [
+        ("S", "interface"),
+        ("S.c", "class"),
+        ("d", "class"),
+    ]
+
+
+def test_ocaml_zero_argument_and_applied_methods_are_each_recorded_once(
+    parser: TreeSitterParser,
+) -> None:
+    source = "let close store = store#close\nlet save store x = store#save x\nlet a store x = store#save @@ x\nlet b store x = x |> store#save\n"
+    parsed = parser.parse_file("a.ml", source, "ocaml")
+    assert [(r.qualifier, r.name, r.line) for r in parsed.references] == [
+        ("store", "close", 1),
+        ("store", "save", 2),
+        ("store", "save", 3),
+        ("store", "save", 4),
+    ]
+
+
 @pytest.mark.parametrize(
     ("source", "called"),
     [

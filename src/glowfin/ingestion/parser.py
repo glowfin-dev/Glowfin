@@ -177,7 +177,12 @@ _DEFINITION_TYPES: dict[str, dict[str, str]] = {
         "class_binding": "class",
         "method_definition": "method",
     },
-    "ocaml_interface": {"type_binding": "type", "module_binding": "module"},
+    "ocaml_interface": {
+        "type_binding": "type",
+        "module_binding": "module",
+        "module_type_definition": "interface",
+        "class_binding": "class",
+    },
     "dart": {
         "class_definition": "class",
         "mixin_declaration": "class",
@@ -215,7 +220,7 @@ _CALL_TYPES: dict[str, set[str]] = {
     "swift": {"call_expression"},
     "objc": {"call_expression", "message_expression"},
     "bash": {"command"},
-    "ocaml": {"application_expression", "infix_expression"},
+    "ocaml": {"application_expression", "infix_expression", "method_invocation"},
     "dart": {
         "selector",
         "const_object_expression",
@@ -266,6 +271,20 @@ class Reference:
     name: str
     qualifier: str
     line: int
+    offset: int = -1
+
+
+@dataclass(frozen=True)
+class OcamlBinding:
+    """A binding visible within a byte range of an OCaml source file."""
+
+    kind: str
+    name: str
+    parent: str
+    scope_start: int
+    scope_end: int
+    visible_from: int
+    line: int
 
 
 @dataclass(frozen=True)
@@ -296,6 +315,7 @@ class ParsedFile:
     # Index the lines between definitions too (module code, text before the first heading).
     # Off for notebooks, where those lines are cell outputs and JSON metadata.
     index_gaps: bool = True
+    ocaml_bindings: list[OcamlBinding] = field(default_factory=list)
 
     def walk(self) -> Iterator[Definition]:
         """Every definition, depth first, in source order."""
@@ -368,6 +388,7 @@ class _Extractor:
             self.references,
             self.imports,
             module_names=self._module_names(root),
+            ocaml_bindings=self._ocaml_bindings(root) if self.grammar == "ocaml" else [],
         )
 
     def _module_names(self, root: Node) -> list[tuple[int, str]]:
@@ -379,6 +400,85 @@ class _Extractor:
             for name_node in self._declared(node):
                 names.append((name_node.start_point[0] + 1, self._text(name_node)))
         return names
+
+    def _ocaml_bindings(self, root: Node) -> list[OcamlBinding]:
+        bindings: list[OcamlBinding] = [OcamlBinding("file", "", "", 0, root.end_byte, 0, 0)]
+
+        def visit(node: Node, scope: Node, parent: str, exportable: bool) -> None:
+            if node.type in {"compilation_unit", "structure"}:
+                scope = node
+            if node.type == "value_definition" and node.parent == scope:
+                recursive = any(c.type == "rec" for c in node.children)
+                for binding in node.named_children:
+                    if binding.type != "let_binding":
+                        continue
+                    pattern = binding.child_by_field_name("pattern")
+                    if pattern is None:
+                        continue
+                    function = any(c.type in _OCAML_FUNCTION_PARTS for c in binding.named_children)
+                    for bound_name in _ocaml_names(pattern):
+                        bindings.append(
+                            OcamlBinding(
+                                ("function" if function else "value")
+                                if exportable
+                                else "local_value",
+                                self._text(bound_name),
+                                parent,
+                                scope.start_byte,
+                                scope.end_byte,
+                                node.start_byte if recursive else node.end_byte,
+                                binding.start_point[0] + 1,
+                            )
+                        )
+            if (
+                node.type == "module_binding"
+                and node.parent is not None
+                and node.parent.parent == scope
+            ):
+                name = next((c for c in node.named_children if c.type == "module_name"), None)
+                if name is not None:
+                    body = node.child_by_field_name("body")
+                    bindings.append(
+                        OcamlBinding(
+                            "module" if body is not None and body.type == "structure" else "alias",
+                            self._text(name),
+                            parent,
+                            scope.start_byte,
+                            scope.end_byte,
+                            node.parent.end_byte,
+                            node.start_point[0] + 1,
+                        )
+                    )
+            if node.type in {"open_module", "include_module", "local_open_expression"}:
+                module = next((c for c in node.named_children if c.type == "module_path"), None)
+                if module is not None and not self._ocaml_local(
+                    node, self._text(module).split(".")[0]
+                ):
+                    container = (
+                        node if node.type == "local_open_expression" else node.parent or scope
+                    )
+                    bindings.append(
+                        OcamlBinding(
+                            "open",
+                            self._text(module),
+                            parent,
+                            container.start_byte,
+                            container.end_byte,
+                            node.start_byte,
+                            node.start_point[0] + 1,
+                        )
+                    )
+            child_parent = parent
+            if node.type == "module_binding":
+                name = next((c for c in node.named_children if c.type == "module_name"), None)
+                if name is not None:
+                    child_parent = f"{parent}.{self._text(name)}".strip(".")
+                exportable = exportable and node.parent is not None and node.parent.parent == scope
+            for child in node.named_children:
+                visit(child, scope, child_parent, exportable)
+
+        visit(root, root, "", True)
+        return bindings
 
     def _declared(self, node: Node) -> list[Node]:
         """The identifier nodes a top-level declaration ``node`` binds (none for other nodes)."""
@@ -540,7 +640,10 @@ class _Extractor:
         ):
             return None
         # `let f = ... and g = ...` is one node: the first binding takes `let` and its comment.
-        first = node.type.endswith("_binding") and holder.named_children[0] == node
+        first = (
+            node.type.endswith("_binding")
+            and next((c for c in holder.named_children if c.type == node.type), None) == node
+        )
         definition = self._make(holder if first else node, node, self._text(name), kind, parent)
         definition.end_line = node.end_point[0] + 1
         return definition, node
@@ -828,9 +931,18 @@ class _Extractor:
 
     def _ocaml_reference(self, node: Node) -> None:
         """``f x``, ``Foo.f x``, ``obj#f x``, ``x |> f`` and ``f @@ x``."""
-        operator = self._text(node.child_by_field_name("operator"))
-        side = {"": "function", "|>": "right", "@@": "left"}.get(operator, "")
-        callee = node.child_by_field_name(side)
+        callee: Node | None
+        if node.type == "method_invocation":
+            if node.parent is not None:
+                operator = self._text(node.parent.child_by_field_name("operator"))
+                side = {"": "function", "|>": "right", "@@": "left"}.get(operator, "")
+                if node.parent.child_by_field_name(side) == node:
+                    return
+            callee = node
+        else:
+            operator = self._text(node.child_by_field_name("operator"))
+            side = {"": "function", "|>": "right", "@@": "left"}.get(operator, "")
+            callee = node.child_by_field_name(side)
         if callee is None or callee.type not in {"value_path", "method_invocation"}:
             return
         if callee.type == "method_invocation":
@@ -842,7 +954,9 @@ class _Extractor:
             qualifier, _, name = self._text(callee).rpartition(".")
             if self._ocaml_local(node, qualifier.split(".")[0] or name):
                 return  # a parameter or a local name, so not a definition the table knows
-        self.references.append(Reference(name, qualifier[:80], callee.start_point[0] + 1))
+        self.references.append(
+            Reference(name, qualifier[:80], callee.start_point[0] + 1, callee.start_byte)
+        )
 
     def _ocaml_self(self, node: Node) -> str:
         """What the object around ``node`` calls itself: ``this`` in ``object (this) ... end``."""
@@ -859,6 +973,14 @@ class _Extractor:
             binders: list[Node | None] = []
             if scope.type == "match_case":
                 binders = [scope.child_by_field_name("pattern")]
+            elif scope.type == "object_expression":
+                binders = [
+                    c
+                    for declaration in scope.named_children
+                    if declaration.type == "instance_variable_definition"
+                    for c in declaration.named_children
+                    if c.type == "instance_variable_name"
+                ]
             elif scope.type == "let_expression":
                 let = scope.named_children[0]
                 # `let f = f x in`: the second `f` is the one outside, unless it's `let rec`.
@@ -1053,7 +1175,7 @@ class _Extractor:
 def _ocaml_names(pattern: Node) -> Iterator[Node]:
     """The names an OCaml pattern or parameter binds, without its types, labels and defaults."""
     inner = pattern.child_by_field_name("pattern")
-    if pattern.type in {"value_name", "value_pattern"}:
+    if pattern.type in {"value_name", "value_pattern", "instance_variable_name"}:
         yield pattern
     elif pattern.type in {"module_parameter", "package_pattern", "module_binding"}:
         yield from pattern.named_children[:1]  # none in `module F () = ...`

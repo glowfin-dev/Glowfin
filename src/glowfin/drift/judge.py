@@ -49,7 +49,7 @@ if TYPE_CHECKING:
 
 logger = get_logger("drift.judge")
 
-JUDGE_VERSION = 7
+JUDGE_VERSION = 8
 BATCH_STATEMENTS = 5
 BATCH_EXCERPTS = 8
 
@@ -474,8 +474,10 @@ def _only_documentation(found: list[int], excerpts: list[ContextExcerpt]) -> boo
     return bool(written) and all(prose[n] for n in written)
 
 
-# OCaml's "..." on one line, and {|...|} or {id|...|id} over any number.
-_STRING_RE = re.compile(r'"(?:\\.|[^"\\\n])*"|\{([a-z_]*)\|[\s\S]*?\|\1\}')
+# OCaml strings, quoted strings and character literals, including multiline strings.
+_STRING_RE = re.compile(
+    r"'(?:\\.|[^'\\])'|\"(?:\\[\s\S]|[^\"\\])*\"|\{(?:%[\w.]+\s*)?([a-z_]*)\|[\s\S]*?\|\1\}"
+)
 _CLOSED_COMMENT_RE = re.compile(r"\(\*(?:(?!\(\*|\*\)).)*\*\)")
 _TRIPLE_QUOTES = ('"""', "'''")
 # Code that opens a string literal: `x = """`, `f("""`, `return """`.

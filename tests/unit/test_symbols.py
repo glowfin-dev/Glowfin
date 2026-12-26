@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 
+from glowfin.explore.diagrams import find_definition
 from glowfin.ingestion.chunker import SemanticChunker
 from glowfin.ingestion.documents import parse_document
 from glowfin.ingestion.parser import TreeSitterParser
@@ -252,6 +254,28 @@ def test_store_replaces_and_deletes_per_file(tmp_path: Path) -> None:
     table = store.load()
     assert not table.lookup("helper")
     assert table.lookup("serve")
+
+
+def test_ocaml_legacy_store_migrates_and_replaces_metadata(tmp_path: Path) -> None:
+    store = SymbolStore("legacy", tmp_path)
+    with sqlite3.connect(store.db_path) as conn:
+        conn.execute("DROP TABLE refs")
+        conn.execute(
+            "CREATE TABLE refs (file TEXT, chunk_id TEXT, name TEXT, qualifier TEXT, line INTEGER)"
+        )
+        conn.execute("INSERT INTO defs VALUES ('a.ml', 'run', '', 'function', 1, 1, NULL, '')")
+        conn.execute("INSERT INTO refs VALUES ('a.ml', NULL, 'run', '', 2)")
+    store = SymbolStore("legacy", tmp_path)
+    table = store.load()
+    assert table.resolve(table.refs[0]) == table.defs[0]
+
+    parser, chunker = TreeSitterParser(), SemanticChunker(merge_tokens=0, min_tokens=1)
+    parsed = parser.parse_file("a.ml", "let f x = run x\nlet run x = x\n", "ocaml")
+    store.replace_files([file_symbols(parsed, chunker.chunk_file(parsed))])
+    table = store.load()
+    assert table.resolve(table.refs[0]) is None
+    store.delete_files(["a.ml"])
+    assert not store.load().refs
 
 
 def test_repo_map_ranks_files_others_depend_on(tmp_path: Path) -> None:
@@ -593,6 +617,163 @@ def _ocaml_calls(tmp_path: Path, files: dict[str, str]) -> dict[str, list[str]]:
     store.replace_files([file_symbols(p, chunker.chunk_file(p)) for p in parsed])
     table = store.load()
     return {d.name: [c.qualified_name for _, c in table.calls_in(d)] for d in table.defs}
+
+
+def test_ocaml_resolves_bindings_in_source_order(tmp_path: Path) -> None:
+    parser, chunker = TreeSitterParser(), SemanticChunker(merge_tokens=0, min_tokens=1)
+    files = {
+        "lib/files.ml": "let save x = x\nlet save x = x + 1\n",
+        "lib/main.ml": (
+            "let clamp x = max x 1\n"
+            "let max x y = x\n"
+            "let save x = x\n"
+            "open Files\n"
+            "let use x = save x\n"
+            "let save x = save (x + 1)\n"
+            "let external_ x = Files.save x\n"
+        ),
+    }
+    parsed = [parser.parse_file(path, source, "ocaml") for path, source in files.items()]
+    store = SymbolStore("ocaml-order", tmp_path)
+    store.replace_files([file_symbols(p, chunker.chunk_file(p)) for p in parsed])
+    table = store.load()
+    resolved = [
+        (r.line, (d.file, d.start) if (d := table.resolve(r)) else None) for r in table.refs
+    ]
+    assert resolved == [
+        (1, None),
+        (5, ("lib/files.ml", 2)),
+        (6, ("lib/files.ml", 2)),
+        (7, ("lib/files.ml", 2)),
+    ]
+
+
+def test_ocaml_shadowing_and_recursive_groups(tmp_path: Path) -> None:
+    parser, chunker = TreeSitterParser(), SemanticChunker(merge_tokens=0, min_tokens=1)
+    files = {
+        "lib/files.ml": "let save x = x\nlet save = Base.memo1\n",
+        "lib/main.ml": (
+            "let later x = x\nlet before x = later x\n"
+            "let later = Base.memo1\nlet blocked x = later x\n"
+            "let first x = x\nlet same x = first x let first x = x\n"
+            "let rec a x = b x and b x = a x\n"
+            "module Inner = struct let run x = x let call x = run x end\n"
+            "module Files = Other.Files\nlet alias x = Files.save x\n"
+            "let run x = x\nclass c = object val run = 1 method go x = run x end\n"
+        ),
+        "lib/client.ml": "let call x = Files.save x\n",
+    }
+    parsed = [parser.parse_file(path, source, "ocaml") for path, source in files.items()]
+    store = SymbolStore("ocaml-shadow", tmp_path)
+    store.replace_files([file_symbols(p, chunker.chunk_file(p)) for p in parsed])
+    table = store.load()
+    resolved = [
+        (r.file, r.line, r.name, (d.file, d.start) if (d := table.resolve(r)) else None)
+        for r in table.refs
+    ]
+    assert resolved == [
+        ("lib/main.ml", 2, "later", ("lib/main.ml", 1)),
+        ("lib/main.ml", 4, "later", None),
+        ("lib/main.ml", 6, "first", ("lib/main.ml", 5)),
+        ("lib/main.ml", 7, "b", ("lib/main.ml", 7)),
+        ("lib/main.ml", 7, "a", ("lib/main.ml", 7)),
+        ("lib/main.ml", 8, "run", ("lib/main.ml", 8)),
+        ("lib/main.ml", 10, "save", None),
+        ("lib/client.ml", 1, "save", None),
+    ]
+
+
+def test_ocaml_local_module_open_and_scope_order(tmp_path: Path) -> None:
+    calls = _ocaml_calls(
+        tmp_path,
+        {
+            "lib/main.ml": (
+                "module M = struct let run x = x end\n"
+                "let before x = M.run x\n"
+                "let opened x = let open M in run x\n"
+                "module M = struct let other x = x end\n"
+                "let hidden x = M.run x\n"
+            ),
+        },
+    )
+    assert calls["before"] == ["M.run"]
+    assert calls["opened"] == ["M.run"]
+    assert calls["hidden"] == []
+
+
+def test_ocaml_local_modules_are_not_exported(tmp_path: Path) -> None:
+    calls = _ocaml_calls(
+        tmp_path,
+        {
+            "lib/main.ml": "let f x = let module Hidden = struct let run x = x end in Hidden.run x\n",
+            "lib/client.ml": "let client x = Main.Hidden.run x\n",
+        },
+    )
+    assert calls["client"] == []
+
+
+def test_ocaml_nested_modules_do_not_export_shadowed_or_future_names(tmp_path: Path) -> None:
+    calls = _ocaml_calls(
+        tmp_path,
+        {
+            "lib/main.ml": (
+                "module M = struct let run x = x end\n"
+                "module M = struct let early x = run x let run x = x end\n"
+                "module M = struct let other x = x end\n"
+            ),
+            "lib/client.ml": "let client x = Main.M.run x\n",
+        },
+    )
+    assert calls["early"] == []
+    assert calls["client"] == []
+
+
+def test_ocaml_resolution_with_many_unrelated_functions(tmp_path: Path) -> None:
+    source = "".join(f"let unrelated_{i} x = x\n" for i in range(200))
+    source += "let target x = x\nlet use x = target x\n"
+    calls = _ocaml_calls(tmp_path, {"lib/main.ml": source})
+    assert calls["use"] == ["target"]
+
+
+def test_ocaml_qualified_lookup_and_diagram_use_file_modules(tmp_path: Path) -> None:
+    parser, chunker = TreeSitterParser(), SemanticChunker(merge_tokens=0, min_tokens=1)
+    files = {
+        "lib/files.ml": "let save x = x\nlet save x = x + 1\nmodule Sub = struct let save x = x end\n",
+        "lib/other.ml": "let save x = x\n",
+    }
+    parsed = [parser.parse_file(path, source, "ocaml") for path, source in files.items()]
+    store = SymbolStore("ocaml-lookup", tmp_path)
+    store.replace_files([file_symbols(p, chunker.chunk_file(p)) for p in parsed])
+    table = store.load()
+    assert [(d.file, d.start) for d in table.lookup("Files.save")] == [("lib/files.ml", 2)]
+    assert (
+        find_definition(table, "Files.save").file,
+        find_definition(table, "Files.save").start,
+    ) == ("lib/files.ml", 2)
+    assert [(d.file, d.start) for d in table.lookup("Lib.Files.Sub.save")] == [("lib/files.ml", 3)]
+    assert table.lookup("Unknown.save") == []
+
+
+def test_qualified_lookup_keeps_interface_and_other_language_fallbacks() -> None:
+    table = SymbolTable(
+        [
+            _d("lib/files.ml", "save"),
+            _d("lib/files.mli", "save"),
+            _d("lib/other.ml", "save"),
+            _d("service.py", "work"),
+        ],
+        [],
+        [],
+    )
+    assert {d.file for d in table.lookup("Files.save")} == {"lib/files.ml", "lib/files.mli"}
+    assert table.lookup("Unknown.save") == []
+    assert [d.file for d in table.lookup("Unknown.work")] == ["service.py"]
+
+
+def test_ocaml_qualified_lookup_does_not_broaden_to_other_languages() -> None:
+    table = SymbolTable([_d("lib/files.ml", "save"), _d("service.py", "save")], [], [])
+    assert [d.file for d in table.lookup("Files.save")] == ["lib/files.ml"]
+    assert find_definition(table, "Files.save").file == "lib/files.ml"
 
 
 def test_ocaml_calls_resolve_through_modules(tmp_path: Path) -> None:

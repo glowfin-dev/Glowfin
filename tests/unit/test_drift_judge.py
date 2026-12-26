@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from glowfin.drift.judge import (
     _DEFEND_SYSTEM,
     Item,
@@ -409,6 +411,27 @@ async def test_a_contradiction_quoting_only_a_docstring_is_dropped() -> None:
     item = Item(Statement("streaming.rst", 67, "The request is not active."), [cut])
     (judged,) = await judge.judge([item])
     assert judged.verdict == "unverifiable" and "docstring" in judged.reason
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'let s = "a\n(*\nb"\nlet f x = x',
+        "let s = {%html|\n(*\n|}\nlet f x = x",
+        'let q = \'"\' and s = "(*"\nlet f x = x',
+    ],
+)
+def test_ocaml_strings_do_not_open_comments(source: str) -> None:
+    from glowfin.drift.judge import documentation_lines
+
+    assert documentation_lines(source.splitlines(), "ocaml") == [False] * len(source.splitlines())
+
+
+def test_ocaml_quoted_comment_delimiter_inside_comment_is_text() -> None:
+    from glowfin.drift.judge import documentation_lines
+
+    lines = ['(* string "(*"', "is text *)", "let x = 1"]
+    assert documentation_lines(lines, "ocaml") == [True, True, False]
 
 
 def test_documentation_lines() -> None:

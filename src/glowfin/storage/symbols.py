@@ -17,6 +17,7 @@ its in-memory form, used to:
 
 from __future__ import annotations
 
+import heapq
 import posixpath
 import re
 import sqlite3
@@ -26,6 +27,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from glowfin.ingestion.parser import OcamlBinding
 from glowfin.storage.paths import symbols_db_path
 
 _SCHEMA = """
@@ -47,6 +49,12 @@ CREATE TABLE IF NOT EXISTS opens (
     file TEXT NOT NULL, module TEXT NOT NULL, start INTEGER NOT NULL, end_line INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_opens_file ON opens(file);
+CREATE TABLE IF NOT EXISTS ocaml_bindings (
+    file TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, parent TEXT NOT NULL,
+    scope_start INTEGER NOT NULL, scope_end INTEGER NOT NULL, visible_from INTEGER NOT NULL,
+    line INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ocaml_bindings_file ON ocaml_bindings(file);
 """
 
 _SELF_NAMES = frozenset({"self", "this", "cls", "super", "static", "Self"})
@@ -170,6 +178,7 @@ class RefRow:
     name: str
     qualifier: str
     line: int
+    offset: int = -1
 
 
 @dataclass
@@ -182,6 +191,7 @@ class FileSymbols:
     refs: list[RefRow] = field(default_factory=list)
     imports: list[tuple[str, str, str]] = field(default_factory=list)  # (name, module, original)
     opens: list[tuple[str, int, int]] = field(default_factory=list)  # OCaml: (module, start, end)
+    ocaml_bindings: list[OcamlBinding] = field(default_factory=list)
 
 
 def normalise(name: str) -> str:
@@ -197,6 +207,8 @@ class SymbolStore:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as conn:
             conn.executescript(_SCHEMA)
+            if "offset" not in {row[1] for row in conn.execute("PRAGMA table_info(refs)")}:
+                conn.execute("ALTER TABLE refs ADD COLUMN offset INTEGER NOT NULL DEFAULT -1")
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -209,13 +221,13 @@ class SymbolStore:
 
     def reset(self) -> None:
         with self._connect() as conn:
-            for table in ("defs", "refs", "imports", "opens"):
+            for table in ("defs", "refs", "imports", "opens", "ocaml_bindings"):
                 conn.execute(f"DELETE FROM {table}")  # noqa: S608
 
     def delete_files(self, paths: Iterable[str]) -> None:
         rows = [(p,) for p in paths]
         with self._connect() as conn:
-            for table in ("defs", "refs", "imports", "opens"):
+            for table in ("defs", "refs", "imports", "opens", "ocaml_bindings"):
                 conn.executemany(f"DELETE FROM {table} WHERE file = ?", rows)  # noqa: S608
 
     def replace_files(self, files: list[FileSymbols]) -> None:
@@ -231,8 +243,12 @@ class SymbolStore:
                 ],
             )
             conn.executemany(
-                "INSERT INTO refs VALUES (?, ?, ?, ?, ?)",
-                [(r.file, r.chunk_id, r.name, r.qualifier, r.line) for f in files for r in f.refs],
+                "INSERT INTO refs VALUES (?, ?, ?, ?, ?, ?)",
+                [
+                    (r.file, r.chunk_id, r.name, r.qualifier, r.line, r.offset)
+                    for f in files
+                    for r in f.refs
+                ],
             )
             conn.executemany(
                 "INSERT INTO imports VALUES (?, ?, ?, ?)",
@@ -242,6 +258,23 @@ class SymbolStore:
                 "INSERT INTO opens VALUES (?, ?, ?, ?)",
                 [(f.path, *opened) for f in files for opened in f.opens],
             )
+            conn.executemany(
+                "INSERT INTO ocaml_bindings VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                [
+                    (
+                        f.path,
+                        b.kind,
+                        b.name,
+                        b.parent,
+                        b.scope_start,
+                        b.scope_end,
+                        b.visible_from,
+                        b.line,
+                    )
+                    for f in files
+                    for b in f.ocaml_bindings
+                ],
+            )
 
     def load(self) -> SymbolTable:
         with self._connect() as conn:
@@ -249,7 +282,8 @@ class SymbolStore:
             refs = [RefRow(*row) for row in conn.execute("SELECT * FROM refs")]
             imports = list(conn.execute("SELECT file, name, module, original FROM imports"))
             opens = list(conn.execute("SELECT * FROM opens"))
-        return SymbolTable(defs, refs, imports, opens)
+            bindings = list(conn.execute("SELECT * FROM ocaml_bindings"))
+        return SymbolTable(defs, refs, imports, opens, bindings)
 
 
 class SymbolTable:
@@ -261,6 +295,7 @@ class SymbolTable:
         refs: list[RefRow],
         imports: Iterable[tuple[str, str, str, str]],
         opens: Iterable[tuple[str, str, int, int]] = (),
+        bindings: Iterable[tuple[str, str, str, str, int, int, int, int]] = (),
     ) -> None:
         self.defs = defs
         self.refs = refs
@@ -298,6 +333,74 @@ class SymbolTable:
         self._opens: dict[str, list[tuple[str, int, int]]] = defaultdict(list)
         for file, module, start, end in opens:
             self._opens[file].append((module, start, end))
+        self._ocaml_bindings: dict[str, list[OcamlBinding]] = defaultdict(list)
+        for file, kind, name, parent, start, end, visible, line in bindings:
+            self._ocaml_bindings[file].append(
+                OcamlBinding(kind, name, parent, start, end, visible, line)
+            )
+        self._ocaml_exports: dict[tuple[str | None, ...], list[tuple[str, OcamlBinding]]] = (
+            defaultdict(list)
+        )
+        self._ocaml_events_by_name: dict[tuple[str, str], list[OcamlBinding]] = defaultdict(list)
+        self._ocaml_opens: dict[str, list[OcamlBinding]] = defaultdict(list)
+        self._ocaml_event_defs: dict[tuple[str, OcamlBinding], DefRow] = {}
+        self._ocaml_final: dict[tuple[str, str, str], OcamlBinding] = {}
+        ocaml_defs: dict[tuple[str, str, str], list[DefRow]] = defaultdict(list)
+        for d in defs:
+            if d.kind == "function" and _language_family(d.file) == "ocaml":
+                ocaml_defs[(d.file, d.parent, d.name)].append(d)
+        for file, events in self._ocaml_bindings.items():
+            for event in events:
+                if event.kind == "open":
+                    self._ocaml_opens[file].append(event)
+                else:
+                    self._ocaml_events_by_name[(file, event.name)].append(event)
+                if event.kind == "function":
+                    found = [
+                        d
+                        for d in ocaml_defs.get((file, event.parent, event.name), ())
+                        if d.start <= event.line <= d.end
+                    ]
+                    if found:
+                        self._ocaml_event_defs[(file, event)] = max(found, key=lambda d: d.start)
+        for file, events in self._ocaml_bindings.items():
+            for event in events:
+                if event.kind not in {"function", "value", "module", "alias"}:
+                    continue
+                parent, lower, upper = "", 0, float("inf")
+                for part in event.parent.split(".") if event.parent else ():
+                    module_events = sorted(
+                        (
+                            e
+                            for e in self._ocaml_events_by_name.get((file, part), ())
+                            if e.parent == parent
+                            and e.kind in {"module", "alias"}
+                            and lower <= e.scope_start
+                            and e.scope_end <= upper
+                        ),
+                        key=lambda e: e.visible_from,
+                    )
+                    if not module_events or module_events[-1].kind == "alias":
+                        break
+                    lower = module_events[-2].visible_from if len(module_events) > 1 else lower
+                    upper = module_events[-1].visible_from
+                    parent = ".".join(filter(None, (parent, part)))
+                if parent != event.parent or not (
+                    lower <= event.scope_start and event.scope_end <= upper
+                ):
+                    continue
+                key = (file, event.parent, event.name)
+                if (
+                    key not in self._ocaml_final
+                    or self._ocaml_final[key].visible_from < event.visible_from
+                ):
+                    self._ocaml_final[key] = event
+                folder, *modules = _ocaml_path(file, event.parent)
+                library = normalise(posixpath.basename(folder))
+                self._ocaml_exports[(folder, *modules, event.name)].append((file, event))
+                self._ocaml_exports[(None, library, *modules, event.name)].append((file, event))
+        for events in (*self._ocaml_events_by_name.values(), *self._ocaml_opens.values()):
+            events.sort(key=lambda e: (e.scope_start, e.visible_from), reverse=True)
         self.files = {d.file for d in defs} | {r.file for r in refs} | set(self.imports)
         self._dirs: dict[str, list[str]] = defaultdict(list)
         for f in self.files:
@@ -333,8 +436,23 @@ class SymbolTable:
         found = self.by_norm.get(normalise(name), [])
         if container:
             wanted = normalise(container.rsplit(".", 1)[-1])
-            scoped = [d for d in found if normalise(d.parent.rsplit(".", 1)[-1]) == wanted]
-            return scoped or found
+            other = [d for d in found if _language_family(d.file) != "ocaml"]
+            scoped = [d for d in other if normalise(d.parent.rsplit(".", 1)[-1]) == wanted]
+            parts = [normalise(p) for p in container.split(".")]
+            ocaml = []
+            for d in found:
+                if _language_family(d.file) != "ocaml":
+                    continue
+                folder, *modules = _ocaml_path(d.file, d.parent)
+                path = [normalise(p) for p in folder.split("/") if p] + modules
+                if len(parts) > len(path) or path[-len(parts) :] != parts:
+                    continue
+                if d.file in self._ocaml_bindings and d.kind == "function":
+                    event = self._ocaml_final.get((d.file, d.parent, d.name))
+                    if event is None or self._ocaml_binding_definition(d.file, event) != d:
+                        continue
+                ocaml.append(d)
+            return [*scoped, *ocaml] or other
         return found
 
     def defs_in(self, file: str) -> list[DefRow]:
@@ -581,6 +699,12 @@ class SymbolTable:
         """What `run x`, `Foo.run x` or `obj#run` reaches. A function is looked for in the modules
         around the call, from the inside out, then in those open there, last one first. A file is
         a module, in one named after its folder."""
+        if (
+            ref.offset >= 0
+            and ref.file in self._ocaml_bindings
+            and (not ref.qualifier or ref.qualifier[0].isupper())
+        ):
+            return self._ocaml_ordered_resolve(ref)
         around = self.enclosing(ref.file, ref.line)
         inside = around.qualified_name if around else ""
         if ref.qualifier and not ref.qualifier[0].isupper():  # an object: only a method, if its
@@ -608,6 +732,94 @@ class SymbolTable:
                 if functions:
                     functions = first_overloads(functions)
                     return functions[0] if len(functions) == 1 else None
+        return None
+
+    def _ocaml_binding_definition(self, file: str, event: OcamlBinding) -> DefRow | None:
+        return self._ocaml_event_defs.get((file, event))
+
+    def _ocaml_ordered_resolve(self, ref: RefRow) -> DefRow | None:
+        name = ref.qualifier.split(".")[0] if ref.qualifier else ref.name
+        candidates = self._ocaml_events_by_name.get((ref.file, name), [])
+        opens = self._ocaml_opens.get(ref.file, ()) if not ref.qualifier else ()
+        events = [
+            e
+            for e in heapq.merge(
+                candidates, opens, key=lambda e: (e.scope_start, e.visible_from), reverse=True
+            )
+            if e.scope_start <= ref.offset < e.scope_end and e.visible_from <= ref.offset
+        ]
+        around = self.enclosing(ref.file, ref.line)
+        inside = around.qualified_name if around else ""
+        here = _ocaml_path(ref.file, inside)
+
+        def exported(path: str) -> tuple[bool, DefRow | None]:
+            parts = [normalise(p) for p in path.split(".") if p]
+            places: list[list[str | None]] = [[*here[:n]] for n in range(len(here), 0, -1)]
+            places.append([None])
+            for place in places:
+                found = self._ocaml_exports.get((*place, *parts, ref.name), [])
+                if not found:
+                    continue
+                files = {f for f, _ in found}
+                if len(files) != 1:
+                    return True, None
+                file = next(iter(files))
+                if file == ref.file:
+                    continue
+                event = max((e for _, e in found), key=lambda e: e.visible_from)
+                return True, self._ocaml_binding_definition(file, event)
+            return False, None
+
+        def local_module(path: str, position: int) -> tuple[bool, DefRow | None]:
+            root = path.split(".")[0]
+            modules = [
+                e
+                for e in self._ocaml_events_by_name.get((ref.file, root), ())
+                if e.kind in {"module", "alias"}
+                and e.scope_start <= position < e.scope_end
+                and e.visible_from <= position
+            ]
+            if not modules:
+                return False, None
+            event = modules[0]
+            if event.kind == "alias":
+                return True, None
+            previous = max(
+                (
+                    e.visible_from
+                    for e in modules[1:]
+                    if e.parent == event.parent and e.scope_start == event.scope_start
+                ),
+                default=0,
+            )
+            parent = ".".join(filter(None, (event.parent, path)))
+            matches = [
+                e
+                for e in self._ocaml_events_by_name.get((ref.file, ref.name), ())
+                if e.parent == parent
+                and e.kind in {"function", "value"}
+                and previous <= e.scope_start
+                and e.scope_end <= event.visible_from
+            ]
+            return True, self._ocaml_binding_definition(
+                ref.file, max(matches, key=lambda e: e.visible_from)
+            ) if matches else None
+
+        if ref.qualifier:
+            found, target = local_module(ref.qualifier, ref.offset)
+            if found:
+                return target
+            return exported(ref.qualifier)[1]
+
+        for event in events:
+            if event.kind in {"function", "value", "local_value"} and event.name == ref.name:
+                return self._ocaml_binding_definition(ref.file, event)
+            if event.kind == "open":
+                found, target = local_module(event.name, event.visible_from)
+                if not found:
+                    found, target = exported(event.name)
+                if found:
+                    return target
         return None
 
     def _go_reaches(self, from_file: str, def_file: str) -> bool:

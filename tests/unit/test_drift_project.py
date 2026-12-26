@@ -28,6 +28,22 @@ def _read(root: Path, files: dict[str, str], newline: str = "\n") -> Project:
     return Project.read(root, Tree.of(list(files)))
 
 
+def test_dune_executable_public_names_are_programs(tmp_path: Path) -> None:
+    project = _read(
+        tmp_path,
+        {
+            "bin/dune": """\
+; (executable (public_name commented))
+(library (name lib) (public_name library))
+(executable (name main) (public_name tool))
+(executables (names a b c) (public_names worker - %{dynamic}))
+(executable (name main) (public_name "quoted"))
+"""
+        },
+    )
+    assert project.programs == {"tool", "worker", "quoted"}
+
+
 # --- C and C++ -----------------------------------------------------------------------------
 
 

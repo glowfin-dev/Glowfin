@@ -68,7 +68,7 @@ logger = get_logger("storage.pipeline")
 # the implementing type (not the trait, not <anonymous> when generic), Java enum constants with
 # bodies own their methods. 4: Rust `///` doc comments kept with the definition they describe,
 # definitions linked to the chunk with their code, not one with only their doc comment.
-_CHUNKER_VERSION = 4
+_CHUNKER_VERSION = 5
 # Chunks embedded between writes to the vector table (and progress saves).
 _VECTOR_BATCH = 256
 _FETCH_BATCH = 500
@@ -536,9 +536,11 @@ def file_symbols(parsed: ParsedFile, chunks: list[IndexChunk]) -> FileSymbols:
         for d in parsed.walk()
     ]
     refs = [
-        RefRow(parsed.path, chunk_at(r.line), r.name, r.qualifier, r.line)
+        RefRow(parsed.path, chunk_at(r.line), r.name, r.qualifier, r.line, r.offset)
         for r in parsed.references
     ]
     imports = [(i.name, i.module, i.original) for i in parsed.imports]
     opens = [(i.module, i.start, i.end) for i in parsed.imports if i.end]
-    return FileSymbols(parsed.path, parsed.language, defs, refs, imports, opens)
+    return FileSymbols(
+        parsed.path, parsed.language, defs, refs, imports, opens, parsed.ocaml_bindings
+    )

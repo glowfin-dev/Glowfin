@@ -117,6 +117,32 @@ def test_removed_flag_and_env_var(workspace: Workspace) -> None:
     assert (kind, name, confidence) == ("env", "TOOL_CACHE", "high")
 
 
+def test_ocaml_record_separator_does_not_hide_environment_read(tmp_path: Path) -> None:
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "tool").write_text("")
+    source = tmp_path / "config.ml"
+    source.write_text('let timeout = Sys.getenv "TOOL_TIMEOUT"\n')
+    _git(tmp_path, "init", "-q")
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-qm", "Initial")
+    source.write_text('let config = {\n port = 1\n ; timeout = Sys.getenv "TOOL_TIMEOUT"\n}\n')
+    _git(tmp_path, "commit", "-qam", "Format")
+    assert _stale(Workspace.open(tmp_path), "Set `TOOL_TIMEOUT` to a value.") == []
+    source.write_text("let config = { port = 1 }\n")
+    _git(tmp_path, "commit", "-qam", "Remove")
+    assert [
+        (k, n) for k, n, _, _ in _stale(Workspace.open(tmp_path), "Set `TOOL_TIMEOUT` to a value.")
+    ] == [("env", "TOOL_TIMEOUT")]
+
+
+@pytest.mark.parametrize("path", ["config.ml", "config.mli"])
+def test_ocaml_code_after_a_closed_comment_is_read(path: str) -> None:
+    from glowfin.drift.references import _reads_env
+
+    assert _reads_env("TOOL_TIMEOUT", path, ['(* note *) let x = Sys.getenv "TOOL_TIMEOUT"'])
+    assert not _reads_env("TOOL_TIMEOUT", path, ['(* Sys.getenv "TOOL_TIMEOUT" *)'])
+
+
 def test_renamed_file_suggests_the_new_path(workspace: Workspace) -> None:
     assert _stale(workspace, "Run `scripts/run.sh`.") == [
         ("path", "scripts/run.sh", "scripts/start.sh", "high")

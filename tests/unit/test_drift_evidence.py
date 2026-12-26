@@ -87,3 +87,15 @@ def test_file_chunks_returns_one_files_chunks_in_line_order(tmp_path: Path) -> N
     assert [c.start_line for c in store.file_chunks("a.py")] == [5, 12, 30]
     assert store.file_chunks("missing.py") == []
     assert ChunkStore("empty", tmp_path).file_chunks("a.py") == []
+
+
+def test_ocaml_type_variables_do_not_hide_code_anchors() -> None:
+    from dataclasses import replace
+
+    from glowfin.drift.evidence import rank_anchor_hits
+
+    code = replace(
+        _chunk("code.ml", 1), language="ocaml", body="let compute (a : 'a) timeout (b : 'b) = a"
+    )
+    message = replace(_chunk("log.ml", 1), language="ocaml", body='let x = "timeout"')
+    assert rank_anchor_hits([message, code], ["timeout"], {"timeout": 2}) == [code, message]

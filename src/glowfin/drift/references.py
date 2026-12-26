@@ -550,6 +550,16 @@ _SHELL_FILE_RE = re.compile(r"\.(sh|bash|zsh)$")
 _COMMENT_RE = re.compile(
     r"^\s*(?:#(?!\s*(?:if|ifdef|ifndef|elif|define|undef)\b)|//|/\*|\*|--|;|\(\*+(?:\s|$))"
 )
+
+
+def _comment_line(path: str, text: str) -> bool:
+    if path.endswith((".ml", ".mli")):
+        from glowfin.drift.judge import documentation_lines
+
+        return documentation_lines([text], "ocaml")[0]
+    return bool(_COMMENT_RE.match(text))
+
+
 _COMMAND_DIRS = frozenset({"cmd", "cmds", "command", "commands", "cli", "subcommands", "bin"})
 # The most lines of today's code read for one name; a word used more than this is too common
 # to tell, and counts as still defined.
@@ -657,7 +667,7 @@ def _command_maybe_defined(
     )
     declared = re.compile(rf"\b(?:{_DEF_KEYWORDS})\s+(?:\([^)]*\)\s*)?\*?([A-Za-z_]\w*)")
     for path, _, text, _ in lines:
-        if _is_test_path(path) or _COMMENT_RE.match(text):
+        if _is_test_path(path) or _comment_line(path, text):
             continue
         if program and re.search(rf"(?<![\w-]){re.escape(program)}(?![\w-])", text):
             continue  # a command line that runs it ("glowfin serve" in a script)
@@ -702,7 +712,7 @@ def _env_maybe_read(m: Mention, lines: list[tuple[str, int, str, list[str]]]) ->
         for _, _, text, _ in lines
     )
     for path, _, text, _ in lines:
-        if _COMMENT_RE.match(text):
+        if _comment_line(path, text):
             continue
         if _is_test_path(path):
             if _ENV_READ_RE.search(text):
@@ -881,7 +891,7 @@ def _reads_env(name: str, path: str, lines: list[str]) -> bool:
     named = re.compile(rf"(?<![\w.]){n}\s*(?::[^=\n]+)?=\s*[\"']{n}[\"']")
     shell = _SHELL_FILE_RE.search(path)
     for i, line in enumerate(lines):
-        if name not in line or _COMMENT_RE.match(line):
+        if name not in line or _comment_line(path, line):
             continue
         if shell and re.search(rf"\$\{{?{n}\b", line):
             return True

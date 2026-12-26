@@ -262,7 +262,7 @@ def rank_anchor_hits(
 
 def _without_strings(code: str, language: str) -> str:
     code = _DOUBLE_QUOTED_RE.sub('""', code)
-    return code if language == "rust" else _SINGLE_QUOTED_RE.sub("''", code)
+    return code if language in {"rust", "ocaml"} else _SINGLE_QUOTED_RE.sub("''", code)
 
 
 def code_lines(lines: Sequence[str], language: str = "") -> list[str]:

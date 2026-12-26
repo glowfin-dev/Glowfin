@@ -20,6 +20,7 @@ from glowfin.storage.chunks import ChunkStore
 from glowfin.storage.metadata import MetadataStore
 from glowfin.storage.paths import lancedb_path, repomap_path, symbols_db_path
 from glowfin.storage.pipeline import IndexingPipeline, IndexProgress
+from glowfin.storage import pipeline as pipeline_module
 from glowfin.storage.symbols import SymbolStore
 
 _DIM = 16
@@ -161,6 +162,17 @@ def test_changed_chunk_settings_force_a_rebuild(
     )
     assert resized.index(repo).full_rebuild
     assert pipeline.index(repo, full=True).full_rebuild
+
+
+def test_changed_parser_version_rebuilds_once(
+    pipeline: IndexingPipeline, repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    version = pipeline_module._CHUNKER_VERSION
+    with monkeypatch.context() as old:
+        old.setattr(pipeline_module, "_CHUNKER_VERSION", version - 1)
+        pipeline.index(repo)
+    assert pipeline.index(repo).full_rebuild
+    assert not pipeline.index(repo).full_rebuild
 
 
 def test_tests_are_searchable_by_words_but_embedded_only_when_asked(
