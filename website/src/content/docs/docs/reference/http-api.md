@@ -108,7 +108,7 @@ event: grounding    data: {"score": 0.94, "verdict": "high", "below_threshold": 
 event: usage        data: {"prompt_tokens": 2310, "cached_tokens": 1024, "completion_tokens": 140, "calls": 1, "cached_answer": false}
 event: done         data: {"total_citations": 3, "dropped_sentences": 0, "cached": false}
 event: message      data: {"id": 42}
-event: error        data: {"message": "...", "type": "not_found" | "validation_failed" | "budget_exhausted" | "reindex_required" | "rate_limited" | "llm_unconfigured" | "llm_model_unavailable" | "llm_error"}
+event: error        data: {"message": "...", "type": "not_found" | "token_limit" | "validation_failed" | "budget_exhausted" | "reindex_required" | "rate_limited" | "llm_unconfigured" | "llm_model_unavailable" | "llm_error"}
 ```
 
 The same question about the same code is answered from a local cache (`cached: true`, no tokens).

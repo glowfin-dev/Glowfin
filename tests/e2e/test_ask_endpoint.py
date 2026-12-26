@@ -321,3 +321,106 @@ async def test_ask_rejects_citations_to_lines_the_model_never_saw(tmp_path: Path
     error = next(d for e, d in events if e == "error")
     assert error["type"] == "validation_failed"
     assert "wasn't retrieved" in error["message"]
+
+
+async def test_cut_off_answer_warns_and_is_not_cached(tmp_path: Path) -> None:
+    state = make_state(tmp_path, "unused")
+    llm = _ScriptedLLM([_GROUNDED + " It also calls resolve [router.py:1] and"])
+    llm.stop_reason = "length"
+    for _ in range(2):
+        events = await _ask(tmp_path, llm, state=state)
+        assert _text(events) == _GROUNDED
+        notice = next(d["message"] for e, d in events if e == "notice")
+        assert "max_answer_tokens" in notice and "reasoning_effort" in notice
+        assert not next(d for e, d in events if e == "done")["cached"]
+    assert len(llm.calls) == 2
+
+
+async def test_reasoning_exhausts_budget_without_retry(tmp_path: Path) -> None:
+    llm = _ScriptedLLM([""])
+    llm.stop_reason = "max_tokens"
+    events = await _ask(tmp_path, llm)
+    assert len(llm.calls) == 1
+    error = next(d for e, d in events if e == "error")
+    assert error["type"] == "token_limit"
+    assert "max_answer_tokens" in error["message"] and "reasoning_effort" in error["message"]
+    assert not _text(events)
+
+
+async def test_token_limit_keeps_a_complete_final_sentence(tmp_path: Path) -> None:
+    llm = _ScriptedLLM([_GROUNDED])
+    llm.stop_reason = "length"
+    events = await _ask(tmp_path, llm)
+    assert _text(events) == _GROUNDED
+    assert any(e == "notice" for e, _ in events)
+
+
+async def test_token_limit_keeps_completed_quotation(tmp_path: Path) -> None:
+    answer = 'The router returns "Route found." [router.py:1-2]'
+    llm = _ScriptedLLM([answer])
+    llm.stop_reason = "length"
+    events = await _ask(tmp_path, llm)
+    assert _text(events) == answer
+    assert any(e == "notice" for e, _ in events)
+
+
+async def test_fallback_and_cutoff_share_one_notice(tmp_path: Path) -> None:
+    llm = _ScriptedLLM([_GROUNDED])
+    llm.notice = "Using a fallback model."
+    llm.stop_reason = "length"
+    events = await _ask(tmp_path, llm)
+    (notice,) = [d["message"] for e, d in events if e == "notice"]
+    assert "fallback model" in notice and "token limit" in notice
+    assert llm.notice is None
+
+
+async def test_ollama_token_limit_omits_unsupported_settings(tmp_path: Path) -> None:
+    state = make_state(tmp_path, "unused")
+    state.config.generation.llm_backend = "ollama"
+    for answer, kind in [(_GROUNDED, "notice"), ("", "error")]:
+        llm = _ScriptedLLM([answer])
+        llm.stop_reason = "length"
+        events = await _ask(tmp_path, llm, state=state)
+        assert (
+            next(d["message"] for e, d in events if e == kind)
+            == "The answer was cut off at the token limit."
+        )
+
+
+async def test_truncated_not_found_still_searches_for_names(tmp_path: Path) -> None:
+    class LimitedFirstCall(_ScriptedLLM):
+        async def stream(self, messages: list[Message], system: str | None = None):
+            self.stop_reason = "length" if not self.calls else "stop"
+            async for token in super().stream(messages, system):
+                yield token
+
+    llm = LimitedFirstCall(["NOT_FOUND_IN_CODEBASE\nLook for: handle_route", _GROUNDED])
+    events = await _ask(tmp_path, llm)
+    assert len(llm.calls) == 2
+    assert _text(events) == _GROUNDED
+    assert not any(e in {"notice", "error"} for e, _ in events)
+
+
+async def test_fallback_notice_precedes_not_found_error(tmp_path: Path) -> None:
+    llm = _ScriptedLLM(["NOT_FOUND_IN_CODEBASE"])
+    llm.notice = "Using a smaller model."
+    events = await _ask(tmp_path, llm)
+    assert [(e, d["message"]) for e, d in events if e in {"notice", "error"}] == [
+        ("notice", "Using a smaller model."),
+        ("error", "Not found in this codebase."),
+    ]
+
+
+async def test_fallback_notice_survives_failed_retry(tmp_path: Path) -> None:
+    class FailedRetry(_ScriptedLLM):
+        async def stream(self, messages: list[Message], system: str | None = None):
+            if self.calls:
+                raise RuntimeError("provider unavailable")
+            async for token in super().stream(messages, system):
+                yield token
+
+    llm = FailedRetry([_BAD_CITATION])
+    llm.notice = "Using a smaller model."
+    events = await _ask(tmp_path, llm)
+    assert [e for e, _ in events if e in {"notice", "error"}] == ["notice", "error"]
+    assert next(d["message"] for e, d in events if e == "notice") == "Using a smaller model."

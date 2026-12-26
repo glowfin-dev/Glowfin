@@ -68,6 +68,7 @@ export interface Usage {
 
 export type AskErrorType =
   | "not_found"
+  | "token_limit"
   | "validation_failed"
   | "llm_error"
   | "rate_limited"

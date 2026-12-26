@@ -331,3 +331,15 @@ async def test_an_answer_links_only_to_the_code(monkeypatch: pytest.MonkeyPatch)
     shown = reply.replace(link, "").replace("`handlers[name](event)`", "").split("<sub>")[0]
     assert "](" not in shown.replace("\\](", "") and "://" not in shown and "<a" not in shown
     assert "@octocat" not in shown
+
+
+async def test_ask_reply_includes_truncation_notice(monkeypatch: pytest.MonkeyPatch) -> None:
+    import glowfin.api.engine
+
+    async def events(*args: Any) -> Any:
+        yield {"event": "token", "data": json.dumps({"text": "Verified answer."})}
+        yield {"event": "notice", "data": json.dumps({"message": "Cut off at the token limit."})}
+
+    monkeypatch.setattr(glowfin.api.engine, "answer_events", events)
+    reply = await bot.ask_reply(None, RECORD, "How?")  # type: ignore[arg-type]
+    assert "Verified answer." in reply and "Cut off at the token limit." in reply
