@@ -403,3 +403,11 @@ def test_a_served_url_is_the_commands_port_default(tmp_path: Path) -> None:
         ("8000", True, "8000", "high"),
         ("8080", False, "8000", "high"),
     ]
+
+
+def test_python_file_with_utf8_bom_is_read(tmp_path: Path) -> None:
+    path = tmp_path / "pkg/config.py"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\ufeff" + CONFIG_PY, encoding="utf-8")
+    doc = "## Generation\n\n`max_retries` defaults to 9.\n"
+    assert _verdicts(tmp_path, doc) == [("max_retries", "9", False, "2")]
