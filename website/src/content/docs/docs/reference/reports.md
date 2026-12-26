@@ -262,7 +262,7 @@ reports, and then:
 | `llm-model` | | Model name for the backend. Empty keeps the default. |
 | `llm-base-url` | | Base URL for an OpenAI-compatible server. |
 | `llm-api-key` | | API key for the backend. Pass it from a secret. |
-| `changed-since` | `auto` | Report only drift the change caused since this git ref. `auto` uses the pull request's base commit on pull requests and checks everything on other events; `previous-release` uses the newest tag before the checked-out commit; empty always checks everything. |
+| `changed-since` | `auto` | Report only drift the change caused since this git ref. `auto` compares a pull request with the branch it merges into and checks everything on other events; `previous-release` uses the newest tag before the checked-out commit; empty always checks everything. |
 | `baseline` | | A JSON report whose findings are already known. |
 | `dismiss-comments` | `true` | Honour `/glowfin dismiss <ID> <reason>` and `/glowfin restore <ID>` comments by maintainers, on the pull request or, outside pull requests, on the tracking issue. |
 | `annotations` | `true` | Annotate each problem on its documentation line. |

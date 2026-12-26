@@ -6,7 +6,8 @@ statements cost nothing), and the report keeps the findings the change is respon
 
 * in a documentation file the change edited;
 * pointing at code the change edited;
-* a stale reference whose name the change removed from the code;
+* a stale reference or broken link whose name, file or heading one of its commits removed. A merge
+  that only brings in the base branch isn't one of them: what it removed, the base branch removed;
 * a broken link whose target (a file, or the page whose heading went) the change touched.
 
 ``previous-release`` stands for the newest tag before ``HEAD`` (the release before the one at
@@ -34,7 +35,9 @@ class ChangeError(ValueError):
 @dataclass(frozen=True)
 class Change:
     files: frozenset[str]
-    removed: str  # the text of every line the change removed
+    # Full shas on the first-parent history from the base (not included) to HEAD, which is where
+    # drift.history looks for the commit that removed a name. Merges of the base are left out.
+    commits: frozenset[str]
 
     def caused(self, finding: DriftFinding) -> bool:
         if finding.doc_file in self.files:
@@ -44,9 +47,15 @@ class Change:
         target = (finding.evidence or {}).get("target")
         if target and target in self.files:
             return True
-        return bool(
-            finding.kind == "reference" and finding.subject and finding.subject in self.removed
-        )
+        return finding.kind == "reference" and self._removed(finding)
+
+    def _removed(self, finding: DriftFinding) -> bool:
+        """Whether the change removed the name, file or heading that a finding is about."""
+        evidence = finding.evidence or {}
+        if "commit" not in evidence:  # a glob: only its target counts
+            return False
+        commit = evidence["commit"]  # None: removed in uncommitted changes
+        return commit is None or commit in self.commits
 
 
 def changes_since(root: str | Path, ref: str) -> Change:
@@ -75,11 +84,13 @@ def changes_since(root: str | Path, ref: str) -> Change:
     base = git("merge-base", ref, "HEAD").strip() or ref
     # Without rename detection a moved file is listed under both names, so a link to its old
     # name counts as touched.
-    files = set(git("diff", "--name-only", "--no-renames", base).split())
-    files |= set(git("ls-files", "--others", "--exclude-standard").split())
-    removed = "\n".join(
-        line[1:]
-        for line in git("diff", "-U0", base).splitlines()
-        if line.startswith("-") and not line.startswith("---")
-    )
-    return Change(frozenset(files), removed)
+    files = set(git("diff", "--name-only", "--no-renames", "-z", base).split("\0"))
+    files |= set(git("ls-files", "--others", "--exclude-standard", "-z").split("\0"))
+    new = set(git("rev-list", f"{base}..HEAD").split())
+    commits = set()
+    for line in git("rev-list", "--first-parent", "--parents", f"{base}..HEAD").splitlines():
+        commit, *parents = line.split()
+        merged = parents[1:]
+        if not merged or new.intersection(merged):  # else it only merges what the base has
+            commits.add(commit)
+    return Change(frozenset(files - {""}), frozenset(commits))
