@@ -219,6 +219,10 @@ def blockers(
         found.append(f"`/lgtm` from {needed - len(reviewed)} more, besides {people}")
     if state.approved is None:
         found.append("`/approve` from a maintainer")
+    asking = [who for who in change_requests(ctx, int(pr["number"])) if ctx.is_maintainer(who)]
+    if asking:
+        people = ", ".join(quiet(who) for who in asking)
+        found.append(f"changes requested by {people} (their own `/lgtm` takes that back)")
     if pr.get("mergeable") is False:
         found.append(f"conflicts with `{pr['base']['ref']}` (`/update` can't fix them; rebase)")
     failed, running, missing = checks(ctx, head, ignore)
@@ -230,9 +234,21 @@ def blockers(
         found.append(
             "checks that haven't run yet: "
             + ", ".join(f"`{n}`" for n in missing)
-            + " (a maintainer comments `/test` to run them)"
+            + " (a maintainer or reviewer comments `/test` to run them)"
         )
     return found
+
+
+def change_requests(ctx: Context, number: int) -> dict[str, int]:
+    """Who asks for changes in a GitHub review, with that review's id. A person's newest review
+    counts, apart from plain comments."""
+    newest: dict[str, dict[str, Any]] = {}
+    for given in ctx.gh.paginate(f"{ctx.gh.base}/pulls/{number}/reviews"):  # oldest first
+        login = str((given.get("user") or {}).get("login") or "")
+        if login and given.get("state") in ("APPROVED", "CHANGES_REQUESTED", "DISMISSED"):
+            newest[login] = given
+    asking = {who: x for who, x in newest.items() if x["state"] == "CHANGES_REQUESTED"}
+    return {who: int(given["id"]) for who, given in asking.items()}
 
 
 _MERGE_ATTEMPTS = 3
@@ -373,9 +389,22 @@ def _after(ctx: Context, pr: dict[str, Any], state: State, said: str) -> Outcome
     return Outcome(message=result if result == "Merged." else f"{said} {result}".strip())
 
 
-def _add_lgtm(state: State, actor: str, head: str) -> None:
+def _add_lgtm(ctx: Context, pr: dict[str, Any], state: State, actor: str) -> None:
+    """Record the ``/lgtm``, and dismiss the same person's review if it still requests changes:
+    GitHub refuses to merge while a maintainer's does, whatever they commented since."""
+    number, head = int(pr["number"]), str(pr["head"]["sha"])
     others = [mark for mark in state.reviewed(head) if mark.by.lower() != actor.lower()]
     state.lgtms = [*others, Mark(actor, head)]
+    for who, review_id in change_requests(ctx, number).items():
+        if who.lower() != actor.lower():
+            continue
+        try:
+            ctx.gh.put(
+                f"{ctx.gh.base}/pulls/{number}/reviews/{review_id}/dismissals",
+                {"message": f"{actor} gave `/lgtm` on {head[:7]}.", "event": "DISMISS"},
+            )
+        except GitHubError as exc:  # blockers() still lists it
+            print(f"::warning::Couldn't dismiss the review of {who}: {exc}")
 
 
 def lgtm(ctx: Context, thread: dict[str, Any], actor: str, args: str) -> Outcome:
@@ -400,7 +429,7 @@ def lgtm(ctx: Context, thread: dict[str, Any], actor: str, args: str) -> Outcome
         return fail("Only maintainers and the project's reviewers can give `/lgtm`.")
     if actor.lower() == str(pr["user"]["login"]).lower():
         return fail("Authors can't `/lgtm` their own pull request; someone else reviews it.")
-    _add_lgtm(state, actor, str(pr["head"]["sha"]))
+    _add_lgtm(ctx, pr, state, actor)
     return _after(ctx, pr, state, "")
 
 
@@ -450,7 +479,7 @@ def merge(ctx: Context, thread: dict[str, Any], actor: str, args: str) -> Outcom
     state = load(ctx, int(pr["number"]))
     state.approved = Mark(actor)
     if actor.lower() != str(pr["user"]["login"]).lower():
-        _add_lgtm(state, actor, str(pr["head"]["sha"]))
+        _add_lgtm(ctx, pr, state, actor)
     save(ctx, pr, state)
     result = try_merge(ctx, int(pr["number"]))
     return Outcome(ok=result == "Merged." or result.startswith("I'll merge"), message=result)

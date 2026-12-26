@@ -272,23 +272,23 @@ def duplicate(ctx: Context, thread: dict[str, Any], actor: str, args: str) -> Ou
 
 
 _HELP = [
-    # (command, who, what), who: everyone, author, maintainers
+    # (command, who, what), who: a key of ``who`` in help_text
     ("/assign", "everyone", "Take this issue"),
     ("/unassign", "everyone", "Give this issue back"),
     ("/assign @user, /unassign @user", "maintainers", "Assign or unassign someone else"),
     ("/label name, /remove-label name", "maintainers", "Add or remove labels (commas between)"),
     ("/close, /reopen", "author", "Close or reopen (`/close not planned` for issues)"),
     ("/duplicate #12", "maintainers", "Close as a duplicate of #12"),
-    ("/retest", "author", "Run the failed checks of a pull request again"),
+    ("/retest", "author or reviewers", "Run the failed checks of a pull request again"),
     ("/update", "author", "Bring a pull request's branch up to date with its base"),
-    ("/test", "maintainers", "Run CI on a contributor's latest commit, after looking at it"),
+    ("/test", "reviewers", "Run CI on a contributor's latest commit, after looking at it"),
     (
         "/lgtm, /lgtm cancel",
         "reviewers",
         "The code looks right (not the author; new commits clear it)",
     ),
     ("/approve, /approve cancel", "maintainers", "The change is wanted"),
-    ("/hold, /unhold", "author", "Stop or allow merging"),
+    ("/hold, /unhold", "author or reviewers", "Stop or allow merging"),
     ("/merge", "maintainers", "/lgtm and /approve in one; merges once checks pass"),
     ("/backport 0.2", "maintainers", "Copy a merged fix to the 0.2 release branch"),
     ("/release, /release 0.3.0, /release refresh", "maintainers", "Prepare the release PR"),
@@ -303,6 +303,7 @@ def help_text(ctx: Context, actor: str) -> str:
     who = {
         "everyone": "anyone",
         "author": "author, maintainers",
+        "author or reviewers": "author, reviewers, maintainers",
         "reviewers": "reviewers, maintainers",
         "maintainers": "maintainers",
     }

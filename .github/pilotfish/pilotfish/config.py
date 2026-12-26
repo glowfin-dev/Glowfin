@@ -68,7 +68,7 @@ class Releases:
 
 @dataclass
 class Review:
-    reviewers: list[str] = field(default_factory=list)  # may /lgtm without write access
+    reviewers: list[str] = field(default_factory=list)  # may /lgtm and /test without write access
     lgtms: int = 2  # how many different people must /lgtm a contributor's pull request
     lgtms_for_maintainers: int = 1  # and one by a maintainer, Dependabot or Pilotfish
     lgtm_label: str = "lgtm"
@@ -79,6 +79,8 @@ class Review:
     # Checks that must have run (and passed) before a merge, so a pull request whose CI hasn't
     # started yet isn't merged. Every other check on the commit must pass too.
     required_checks: list[str] = field(default_factory=list)
+    # Workflows that run on every pull request: /test says so when GitHub shows no run of one.
+    workflows: list[str] = field(default_factory=list)
 
 
 @dataclass

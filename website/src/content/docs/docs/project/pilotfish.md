@@ -27,9 +27,9 @@ Write a command on a line of its own in an issue or pull request comment. Pilotf
 | `/label name`, `/remove-label name` | maintainers | Add or remove labels; separate several with commas |
 | `/close`, `/reopen` | the author, maintainers | Close or reopen; `/close not planned` for an issue that won't be done |
 | `/duplicate #12` | maintainers | Close as a duplicate of #12 |
-| `/retest` | the author, maintainers | Run a pull request's failed checks again |
+| `/retest` | the author, maintainers, reviewers | Run a pull request's failed checks again |
 | `/update` | the author, maintainers | Bring a pull request's branch up to date with its base |
-| `/test` (or `/ok-to-test`) | maintainers | Run CI on a contributor's latest commit ([Tests](#tests)) |
+| `/test` (or `/ok-to-test`) | maintainers and reviewers | Run CI on a contributor's latest commit ([Tests](#tests)) |
 | `/lgtm`, `/lgtm cancel` | maintainers and reviewers, not the author | The code looks right ([Review and merging](#review-and-merging)) |
 | `/approve`, `/approve cancel` | maintainers | The change is wanted |
 | `/hold`, `/unhold` | the author, maintainers, reviewers | Stop Pilotfish merging, or let it go ahead |
@@ -62,8 +62,9 @@ still free.
 
 ## The pull request check
 
-Every pull request gets the **Pilotfish / pull request** check, and one comment that lists
-anything to fix and is updated as you push or edit the description:
+Every pull request gets the **Pilotfish / pull request** check. A contributor's also gets one
+comment, which says that all is in order and what happens next, or lists what to fix. It is
+updated as you push or edit the description. The check looks at:
 
 - **Title:** a [Conventional Commit](https://www.conventionalcommits.org/) such as
   `fix(drift): skip vendored folders`, since it becomes the commit message on `main`.
@@ -83,8 +84,8 @@ anything to fix and is updated as you push or edit the description:
 
 It labels the pull request by area (`area/drift`, `area/website`, ...) and size, counted in
 changed lines outside lock files and generated pages: `size/XS` under 10, `size/S` under 50,
-`size/M` under 200, `size/L` under 500 and `size/XL` above. A first pull request to Glowfin gets
-a welcome with what to expect.
+`size/M` under 200, `size/L` under 500 and `size/XL` above. On a first pull request to Glowfin,
+the comment also welcomes its author and links the guides.
 
 ## How many pull requests at once
 
@@ -104,10 +105,14 @@ numbers are under `[pace]` in `.github/pilotfish.toml`.
 
 CI doesn't start by itself on pull requests from people outside the organisation: GitHub holds
 the runs (the repository's Actions setting "Require approval for all external contributors")
-until a maintainer has looked at the changes and comments **`/test`**, which approves them. The
-runs are ordinary pull request runs: the contributor's code gets a read-only token and no
+until a maintainer or reviewer has looked at the changes and comments **`/test`**, which approves
+them. The runs are ordinary pull request runs: the contributor's code gets a read-only token and no
 secrets. Each new push is held again, so new code is always looked at before it runs. Pull
 requests from maintainers, and from Dependabot and Pilotfish, run CI straight away.
+
+GitHub sometimes doesn't show a run it holds, and then Pilotfish can't start it. `/test` says so
+for the workflows under `[review] workflows`. If a second `/test` doesn't help, close and reopen
+the pull request, which makes new runs and keeps every `/lgtm`, and comment `/test` once more.
 
 `/retest` reruns checks that failed on code that already ran; it needs no new `/test`.
 
@@ -124,11 +129,15 @@ Two different yeses, as in Kubernetes:
   commits arrive.
 
 Pilotfish squash-merges the pull request, at the commit that was reviewed, as soon as it has
-its `/lgtm`s and one `/approve`, nobody has put it on `/hold`, and every check on its latest commit
-has passed (including the ones under `[review] required_checks`, so it can't merge before CI has
-started). If the checks are still running, it merges when they finish. The commit message keeps
-the contributor's words and co-authors, without the lines AI tools add about themselves (see the
+its `/lgtm`s and one `/approve`, nobody has put it on `/hold`, no maintainer's GitHub review still
+requests changes, and every check on its latest commit has passed (including the ones under
+`[review] required_checks`, so it can't merge before CI has started). If the checks are still
+running, it merges when they finish. The commit message keeps the contributor's words and
+co-authors, without the lines AI tools add about themselves (see the
 [AI policy](https://github.com/glowfin-dev/Glowfin/blob/main/AI_POLICY.md)).
+
+If you requested changes in a GitHub review, your own `/lgtm` (or `/merge`) later dismisses that
+review, so it doesn't block the merge. Someone else's request stays until they take it back.
 
 A maintainer reviewing someone else's pull request can comment **`/merge`**: that's their `/lgtm`
 and `/approve` at once; a contributor's still needs the second `/lgtm`. CI that hasn't run blocks the merge, so for a contributor's pull request the
