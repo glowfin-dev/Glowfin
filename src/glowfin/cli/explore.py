@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -143,7 +144,7 @@ def diagram(
         err.print(f"Wrote {escape(str(out))}")
         return
     if mermaid:
-        console.print(Text(drawing.to_mermaid(node_link)), end="")
+        sys.stdout.write(drawing.to_mermaid(node_link))
         return
     link = _location_link(record, config.ui.editor)
     if drawing.kind == "calls":

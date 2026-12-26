@@ -16,6 +16,7 @@ from typer.testing import CliRunner
 from glowfin import __version__, cli
 from glowfin import config as config_module
 from glowfin.cli import _common, warm
+from glowfin.cli._common import configured_models, display_path
 from glowfin.config import credentials_path, get_config
 from glowfin.server import create_app
 from glowfin.storage.paths import data_fingerprint
@@ -79,6 +80,33 @@ def test_list_and_status(indexed: tuple[Any, str]) -> None:
     assert "Conversations" in shown.output and "never (run: glowfin drift" in shown.output
     status = json.loads(run("status", repo_id[:6], "--json").stdout)
     assert status["name"] == "demo" and status["conversations"] == 0
+
+
+def test_piped_tables_keep_long_names_whole(indexed: tuple[Any, str], tmp_path: Path) -> None:
+    state, repo_id = indexed
+    folder = tmp_path / "a-long-folder-name" / "another-long-folder-name" / "online-shop-backend"
+    state.metadata.upsert_repo(repo_id, "online-shop-backend-service", str(folder), status="ready")
+    listed = run("list")
+    assert listed.exit_code == 0, listed.output
+    assert "online-shop-backend-service" in listed.stdout
+    assert display_path(folder) in listed.stdout
+    assert "…" not in listed.stdout
+
+    models = run("models", "list")
+    assert models.exit_code == 0, models.output
+    assert all(spec.name in models.stdout for spec in configured_models())
+    assert "…" not in models.stdout
+
+    model = "accounts/fireworks/models/" + "a-long-model-name-" * 4
+    state.metadata.record_usage(
+        "openai",
+        model,
+        "ask",
+        {"prompt_tokens": 30, "cached_tokens": 10, "completion_tokens": 20, "calls": 1},
+    )
+    usage = run("usage")
+    assert usage.exit_code == 0, usage.output
+    assert model in usage.stdout
 
 
 def test_commands_find_the_repository_from_the_current_folder(

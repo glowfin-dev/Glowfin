@@ -9,7 +9,7 @@ must carry at least one citation. Any failure invalidates the answer, and the ge
 regenerates it with the reasons as feedback.
 
 :func:`split_answer` is the single sentence splitter used here and by the grounding scorer. It
-only ends a sentence at terminal punctuation followed by whitespace (or at a line break), so the
+requires whitespace after ASCII sentence punctuation, but not after Unicode endings, so the
 dots in ``validator.py``, ``os.path`` or ``0.5`` never split a sentence, and it attaches a
 citation that follows the full stop to the sentence before it.
 """
@@ -17,6 +17,7 @@ citation that follows the full stop to the sentence before it.
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -29,16 +30,17 @@ CITATION_RE = re.compile(r"\[([^\[\]\s:]+):(\d+)(?:-(\d+))?\]")
 _WORD_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _FENCE_RE = re.compile(r"```.*?(?:```|$)", re.S)
 _LIST_MARKER_RE = re.compile(r"^(?:[-*+]|\d+[.)])\s+")
-_LEADING_CITES_RE = re.compile(r"^(?:\s*\[[^\[\]\s:]+:\d+(?:-\d+)?\][\s,;.]*)+")
-# Terminal punctuation that ends a sentence only when whitespace follows it.
-_BOUNDARY_RE = re.compile(r"[.!?](?=\s)")
+_LEADING_CITES_RE = re.compile(r"^(?:\s*\[[^\[\]\s:]+:\d+(?:-\d+)?\][\s,;.、，；،؛。！？।॥؟۔｡]*)+")
+# Keep punctuation runs together so a following citation attaches to the whole sentence.
+SENTENCE_ENDS = ".!?。！？।॥؟۔｡"
+_BOUNDARY_RE = re.compile(r"[.!?](?=\s|[*）」』”»«“\"])|[。！？।॥؟۔｡][!?。！？।॥؟۔｡]*")
 _ABBREVIATIONS = ("e.g.", "i.e.", "etc.", "vs.", "cf.", "approx.")
-# Fewer words than this (after removing citations) is a label or fragment, not a claim.
+# Only uncited text needs a minimum length to distinguish claims from fragments.
 _MIN_CLAIM_WORDS = 3
 # How an answer says which part of the question the code it read doesn't show. Such a sentence
 # claims nothing about the code, so it needs no citation and isn't scored.
 GAP_PREFIX = "Not shown:"
-_GAP_RE = re.compile(r"^\W*not shown\s*:", re.IGNORECASE)
+_GAP_RE = re.compile(r"^\W*not shown\s*[:：]", re.IGNORECASE)
 
 
 def is_gap(text: str) -> bool:
@@ -62,21 +64,71 @@ class AnswerSentence:
     @property
     def is_claim(self) -> bool:
         """Whether this sentence asserts something (and therefore needs a citation)."""
-        words = _WORD_RE.findall(self.text)
-        return (
-            len(words) >= _MIN_CLAIM_WORDS
-            and not self.text.rstrip().endswith(":")
-            and not self.is_gap
+        if self.is_gap or self.text.rstrip().endswith((":", "：")):
+            return False
+        if self.citations:
+            words = re.findall(r"\w+", self.text.casefold())
+            return any(
+                word not in {"and", "or", "see", "also"} and any(c.isalnum() for c in word)
+                for word in words
+            )
+        return _has_claim_words(self.text)
+
+
+def is_han_or_kana(ch: str) -> bool:
+    """These letters can border other words without intervening spaces."""
+    return unicodedata.name(ch, "").startswith(
+        (
+            "CJK UNIFIED IDEOGRAPH",
+            "CJK COMPATIBILITY IDEOGRAPH",
+            "HIRAGANA LETTER",
+            "KATAKANA LETTER",
         )
+    )
+
+
+def _has_claim_words(text: str) -> bool:
+    """Count Han and kana letters individually and keep combining marks with their word."""
+    count = 0
+    in_word = False
+    for ch in text:
+        if ch.isalpha() or ch == "_":
+            separate = is_han_or_kana(ch)
+            if separate or not in_word:
+                count += 1
+                if count >= _MIN_CLAIM_WORDS:
+                    return True
+            in_word = not separate
+        elif not ch.isdigit() and not unicodedata.category(ch).startswith("M"):
+            in_word = False
+    return False
+
+
+_QUOTES = {'"': '"', "“": "”", "„": '“”"', "»": "«»", "（": "）", "「": "」", "『": "』", "«": "»"}
 
 
 def _inside_quote(prefix: str) -> bool:
-    """Whether ``prefix`` ends inside a quotation or inline code span."""
-    return (
-        prefix.count("\u201c") > prefix.count("\u201d")
-        or prefix.count('"') % 2 == 1
-        or prefix.count("`") % 2 == 1
-    )
+    """Ignore quote marks inside code and recognise “ as either opener or closer."""
+    closing: list[str] = []
+    in_code = False
+    for index, char in enumerate(prefix):
+        if char == "`":
+            in_code = not in_code
+        elif not in_code:
+            if closing and char in closing[-1]:
+                closing.pop()
+            elif char == "»" and (
+                (index > 0 and prefix[index - 1].isalpha())
+                or prefix[index + 1 : index + 2].isspace()
+            ):
+                continue  # Menu breadcrumb, as in File » Open.
+            elif char in _QUOTES:
+                closing.append(_QUOTES[char])
+    return in_code or bool(closing)
+
+
+_CLOSERS = re.compile(r'[）」』”»«“"]+')
+_EMPHASIS = re.compile(r"\*{1,3}")
 
 
 def _split_line(line: str) -> list[str]:
@@ -84,8 +136,23 @@ def _split_line(line: str) -> list[str]:
     start = 0
     for match in _BOUNDARY_RE.finditer(line):
         end = match.end()
+        # Only consume a quote if it closes an existing pair. An opening quote
+        # may instead start the next sentence with its own citation.
+        closer = _CLOSERS.match(line, end)
+        if closer and _inside_quote(line[start:end]):
+            after = line[closer.end() :].lstrip()
+            if after.startswith("[") or (match.group() == "。" and closer.group().endswith("）")):
+                end = closer.end()
+        emphasis = _EMPHASIS.match(line, end)
+        if emphasis and emphasis.group() in line[start:end]:
+            # An asterisk can also be part of a glob such as src/*.*.
+            after = line[emphasis.end() :].lstrip()
+            if match.group() not in ".!?" or not after or CITATION_RE.match(after):
+                end = emphasis.end()
+        if end == match.end() and match.group() in ".!?" and not line[end : end + 1].isspace():
+            continue
         candidate = line[start:end]
-        if candidate.lower().endswith(_ABBREVIATIONS) or _inside_quote(line[:end]):
+        if candidate.lower().endswith(_ABBREVIATIONS) or _inside_quote(candidate):
             continue
         pieces.append(candidate.strip())
         start = end
@@ -128,7 +195,7 @@ def normalize_citations(text: str) -> str:
 def strip_citations(text: str) -> str:
     """Remove citation spans and markdown emphasis, leaving the plain sentence."""
     text = CITATION_RE.sub("", text).replace("`", "").replace("**", "")
-    text = re.sub(r"\s+([.,;:!?])", r"\1", text)
+    text = re.sub(r"\s+([.,;:!?。！？।॥؟۔｡،؛、，；])", r"\1", text)
     return re.sub(r"\s{2,}", " ", text).strip()
 
 

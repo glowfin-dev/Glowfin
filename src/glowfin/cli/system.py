@@ -13,7 +13,7 @@ from rich.table import Table
 
 from glowfin.cli import _common
 from glowfin.cli._app import INTEGRATIONS, SETUP, app, config_app, console, err, models_app
-from glowfin.cli._common import display_path, emit_json
+from glowfin.cli._common import display_path, emit_json, print_table
 from glowfin.cli.doctor import doctor
 
 app.add_typer(models_app, name="models", rich_help_panel=SETUP)
@@ -132,7 +132,7 @@ def models_list() -> None:
             "[green]downloaded[/green]" if ready else "[yellow]not downloaded[/yellow]",
             f"{size:,.0f} MB" if ready else "-",
         )
-    console.print(table)
+    print_table(table)
 
 
 # --- config ------------------------------------------------------------------------------------
