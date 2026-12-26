@@ -53,6 +53,7 @@ _GRAMMAR_MODULES: dict[str, tuple[str, str]] = {
     "ocaml": ("tree_sitter_ocaml", "language_ocaml"),
     "ocaml_interface": ("tree_sitter_ocaml", "language_ocaml_interface"),
     "dart": ("tree_sitter_dart", "language"),
+    "julia": ("tree_sitter_julia", "language"),
 }
 
 _JS_DEFINITIONS = {
@@ -190,6 +191,14 @@ _DEFINITION_TYPES: dict[str, dict[str, str]] = {
         "constant_constructor_signature": "constructor",
         "redirecting_factory_constructor_signature": "constructor",
     },
+    "julia": {
+        "function_definition": "function",
+        "macro_definition": "macro",
+        "struct_definition": "struct",
+        "abstract_definition": "interface",
+        "primitive_definition": "type",
+        "module_definition": "module",
+    },
 }
 
 # Call-site node types per grammar.
@@ -224,6 +233,7 @@ _CALL_TYPES: dict[str, set[str]] = {
         "initializer_list_entry",
         "redirection",
     },
+    "julia": {"call_expression"},
 }
 
 # Kinds that hold other definitions; a function directly inside a class-like one is a method.
@@ -487,6 +497,8 @@ class _Extractor:
         """The definition ``node`` starts, with the node holding its nested code."""
         kind = self.definition_types.get(node.type)
         if kind is None:
+            if self.grammar == "julia" and node.type == "assignment":
+                return self._julia_short_form(node, parent)
             return self._function_variable(node, parent)
         if self.language == "ocaml":
             return self._ocaml_definition(node, kind, parent)
@@ -544,6 +556,51 @@ class _Extractor:
         definition = self._make(holder if first else node, node, self._text(name), kind, parent)
         definition.end_line = node.end_point[0] + 1
         return definition, node
+
+    def _julia_short_form(
+        self, node: Node, parent: Definition | None
+    ) -> tuple[Definition, Node] | None:
+        """``helper(name) = uppercase(name)``: an assignment whose left side is a call."""
+        if not node.named_children:
+            return None  # a plain assignment of a value, not a definition
+        call = self._julia_call_of(node.named_children[0])
+        if call is None:
+            return None
+        name = self._julia_callee_name(call)
+        if not name:
+            return None
+        return self._make(node, node, name, "function", parent), node
+
+    @staticmethod
+    def _julia_call_of(node: Node) -> Node | None:
+        """The call at the head of ``node``, unwrapping a ``where`` clause."""
+        if node.type == "where_expression" and node.named_children:
+            node = node.named_children[0]
+        return node if node.type == "call_expression" else None
+
+    def _julia_callee_name(self, call: Node) -> str:
+        """The name a Julia call or signature call refers to: ``helper`` for
+        ``helper(x)``, ``helper`` for ``Demo.helper(x)``, ``+`` for ``+(a, b)``."""
+        if not call.named_children:
+            return ""
+        callee = call.named_children[0]
+        if callee.type == "field_expression":
+            parts = [self._text(c) for c in callee.named_children if c.type == "identifier"]
+            return parts[-1] if parts else ""
+        if callee.type in {"identifier", "operator"}:
+            return self._text(callee)
+        return ""
+
+    @staticmethod
+    def _first_identifier(node: Node) -> Node | None:
+        """The first identifier in ``node``, reading depth-first."""
+        for child in node.named_children:
+            if child.type == "identifier":
+                return child
+            found = _Extractor._first_identifier(child)
+            if found is not None:
+                return found
+        return None
 
     def _go_receiver(self, node: Node) -> str:
         """The type a Go method is declared on: `Command` for `(c *Command)`, `List` for
@@ -659,6 +716,23 @@ class _Extractor:
                 } or c.type.endswith("_operator"):
                     return f"operator{self._text(c)}"
             return "operator"
+        if self.grammar == "julia" and node.type in {"function_definition", "macro_definition"}:
+            signature = next((c for c in node.named_children if c.type == "signature"), None)
+            call = (
+                self._julia_call_of(signature.named_children[0])
+                if signature is not None and signature.named_children
+                else None
+            )
+            return self._julia_callee_name(call) or None if call is not None else None
+        if self.grammar == "julia" and node.type in {
+            "struct_definition",
+            "abstract_definition",
+            "primitive_definition",
+        }:
+            # The name heads the type head: `struct Foo{T} <: Bar` is Foo.
+            head = next((c for c in node.named_children if c.type == "type_head"), None)
+            ident = self._first_identifier(head) if head is not None else None
+            return self._text(ident) if ident is not None else None
         if self.grammar == "objc" and node.type in {"method_declaration", "method_definition"}:
             parts: list[str] = []
             for child in node.named_children:
@@ -799,6 +873,26 @@ class _Extractor:
             self.references.append(Reference(name, qualifier[:80], node.start_point[0] + 1))
 
     def _reference(self, node: Node) -> None:
+        if self.grammar == "julia":
+            parent = node.parent
+            if parent is not None and parent.type == "signature":
+                return  # the name in `function greet(...)`, not a call
+            # The name in `greet(x) = ...`, possibly under a `where` clause.
+            head: Node | None = node
+            while (
+                head is not None
+                and head.parent is not None
+                and head.parent.type == "where_expression"
+            ):
+                head = head.parent
+            if (
+                head is not None
+                and head.parent is not None
+                and head.parent.type == "assignment"
+                and head.parent.named_children
+                and head.parent.named_children[0] == head
+            ):
+                return  # a name being defined, not a call
         if self.language == "ocaml":
             return self._ocaml_reference(node)
         if self.grammar == "dart":
