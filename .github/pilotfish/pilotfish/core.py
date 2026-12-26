@@ -83,6 +83,7 @@ class Context:
     token_kind: str = "app"  # "app" (a GitHub App token) or "actions" (the workflow's token)
     root: Path = field(default_factory=Path.cwd)  # a checkout of the branch being acted on
     now: datetime = field(default_factory=lambda: datetime.now(UTC))
+    said_at: datetime | None = None  # when the comment whose commands are run was written
     _roles: dict[str, str] = field(default_factory=dict)
 
     @property

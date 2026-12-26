@@ -39,6 +39,8 @@ class Pulls:
     # sizes that used AI tools in a comment, in their own words; 0 never asks.
     explain_from: int = 2
     explain_sizes: list[str] = field(default_factory=lambda: ["L", "XL"])
+    remind_after_days: int = 7  # that a pull request waits for its author; 0 never reminds
+    first_merge_text: str = ""  # posted on someone's first merged pull request; "" posts nothing
 
 
 @dataclass
@@ -69,11 +71,14 @@ class Releases:
 @dataclass
 class Review:
     reviewers: list[str] = field(default_factory=list)  # may /lgtm and /test without write access
+    ask: list[str] = field(default_factory=list)  # who to ask for the next /lgtm after one
     lgtms: int = 2  # how many different people must /lgtm a contributor's pull request
     lgtms_for_maintainers: int = 1  # and one by a maintainer, Dependabot or Pilotfish
     lgtm_label: str = "lgtm"
     approved_label: str = "approved"
     hold_label: str = "hold"
+    needs_review_label: str = "needs-review"  # a maintainer or reviewer is next
+    waiting_label: str = "waiting-for-author"
     status: str = "Pilotfish / review"  # commit status: success once reviewed and approved
     merge_method: str = "squash"
     # Checks that must have run (and passed) before a merge, so a pull request whose CI hasn't

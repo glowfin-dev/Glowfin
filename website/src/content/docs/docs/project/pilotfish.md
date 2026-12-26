@@ -87,6 +87,18 @@ changed lines outside lock files and generated pages: `size/XS` under 10, `size/
 `size/M` under 200, `size/L` under 500 and `size/XL` above. On a first pull request to Glowfin,
 the comment also welcomes its author and links the guides.
 
+## Whose turn it is
+
+A contributor's pull request carries one of two labels:
+
+- **`waiting-for-author`** after a review by a maintainer or reviewer, and while a check fails or
+  the branch has conflicts.
+- **`needs-review`** when a maintainer or reviewer is next: it's new, or its author has pushed
+  since the last review. Pilotfish then asks whoever reviewed it to look again.
+
+An answer in a comment takes `waiting-for-author` off. GitHub doesn't tell Pilotfish when someone
+reviews a pull request from a fork, so the label can take up to an hour to follow a review.
+
 ## How many pull requests at once
 
 One person can open **2 pull requests in any 4 hours, and 3 in any 24 hours**, so that people
@@ -114,7 +126,14 @@ GitHub sometimes doesn't show a run it holds, and then Pilotfish can't start it.
 for the workflows under `[review] workflows`. If a second `/test` doesn't help, close and reopen
 the pull request, which makes new runs and keeps every `/lgtm`, and comment `/test` once more.
 
-`/retest` reruns checks that failed on code that already ran; it needs no new `/test`.
+A `/test`, `/lgtm` or `/merge` doesn't count for commits that were pushed after the comment was
+written, and a reviewer can't use `/test` on their own pull request.
+
+When tests fail, Pilotfish tells the author which ones, with a link to each log. `/retest` reruns
+checks that failed on code that already ran; it needs no new `/test`.
+
+After an update from `main` alone ("Update branch" or `/update`), the tests start by themselves if
+they ran before.
 
 ## Review and merging
 
@@ -124,7 +143,9 @@ Two different yeses, as in Kubernetes:
   right. Maintainers and the people listed under `[review] reviewers` give it, never the pull
   request's author. A contributor's pull request needs it from two people; one is enough for a
   maintainer's own, and for those by Dependabot and Pilotfish. New commits clear it, since they
-  haven't been reviewed.
+  haven't been reviewed. An update from `main` alone keeps it: Pilotfish checks with git that
+  nothing else came in, so a merge with conflicts solved by hand counts as new code. After the
+  first `/lgtm` it asks the others under `[review] ask` for the next.
 - **`/approve`** is about the project: a maintainer says the change is wanted. It stays when new
   commits arrive.
 
@@ -148,8 +169,23 @@ that status required by the branch rules, the merge button stays locked until th
 done, too. Labels (`lgtm`, `approved`, `hold`) mirror the state for filtering; Pilotfish keeps
 the real record in its own review comment, so adding a label by hand changes nothing.
 
+## After the merge
+
+Someone's first merged pull request gets a thank-you with where to go next, unless a maintainer has
+commented there already. The text is `first_merge_text` in `.github/pilotfish.toml`.
+
+## Every hour
+
+Pilotfish looks at the open pull requests for what GitHub doesn't tell it about:
+
+- it tells the author when the branch gets conflicts with `main`, and says when they're fixed;
+- it brings the labels above up to date;
+- it merges a pull request that only waited for a maintainer to approve in a GitHub review.
+
 ## Every day
 
+- **Quiet pull requests:** the author gets one reminder after a week of `waiting-for-author`.
+  Pilotfish never closes a pull request for being quiet.
 - **Quiet claims** get the reminder, and later the unassignment, described above.
 - **Issues labelled `needs-info`** are closed after 14 days without an answer from their author;
   the label comes off as soon as the author comments, and an answer after the issue closed

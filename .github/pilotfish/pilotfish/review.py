@@ -5,7 +5,8 @@ Two different yeses, as in Kubernetes:
 - ``/lgtm`` ("looks good to me") is about the code: a reviewer read this exact change and found
   it right. Maintainers and the configured reviewers give it, never the pull request's author. A
   contributor's pull request needs it from two people (``lgtms``), a maintainer's own from one.
-  New commits clear it, since they haven't been reviewed.
+  New commits clear it, since they haven't been reviewed; bringing the branch up to date with
+  its base doesn't (branch.py). After the first one Pilotfish asks others for the next.
 - ``/approve`` is about the project: a maintainer says the change is wanted. It survives pushes.
 
 Pilotfish squash-merges a pull request once it has both, no ``/hold``, and every check on its
@@ -23,11 +24,12 @@ from __future__ import annotations
 import json
 import re
 import time
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from . import disclosure
-from .core import Context, label_path, quiet
+from .core import Context, label_path, parse_time, quiet
 from .github import GitHubError
 from .issues import Outcome, fail
 
@@ -222,7 +224,9 @@ def blockers(
     asking = [who for who in change_requests(ctx, int(pr["number"])) if ctx.is_maintainer(who)]
     if asking:
         people = ", ".join(quiet(who) for who in asking)
-        found.append(f"changes requested by {people} (their own `/lgtm` takes that back)")
+        found.append(
+            f"changes requested by {people} (their own `/lgtm` or approving review takes that back)"
+        )
     if pr.get("mergeable") is False:
         found.append(f"conflicts with `{pr['base']['ref']}` (`/update` can't fix them; rebase)")
     failed, running, missing = checks(ctx, head, ignore)
@@ -332,7 +336,10 @@ def merge_ready(ctx: Context, numbers: list[int], ignore: frozenset[str] = froze
             continue
         said = try_merge(ctx, number, ignore)
         print(f"#{number}: {said.splitlines()[0]}")
-        if said.startswith("GitHub didn't"):
+        if said.startswith("GitHub didn't") and not any(
+            ctx.mine(comment) and said in str(comment.get("body"))
+            for comment in ctx.comments(number)
+        ):
             ctx.comment(number, said)
 
 
@@ -349,13 +356,19 @@ def pulls_for_run(ctx: Context, run: dict[str, Any]) -> list[int]:
     return numbers
 
 
-def on_push(ctx: Context, pr: dict[str, Any]) -> None:
-    """New commits on a pull request: an earlier /lgtm no longer covers the code."""
+def on_push(ctx: Context, pr: dict[str, Any], same: Sequence[str] = ()) -> None:
+    """New commits on a pull request: an earlier /lgtm no longer covers the code, unless it was
+    for one of the ``same`` heads, which only lacked what is new on the base (branch.py)."""
     state = load(ctx, int(pr["number"]))
     head = str(pr["head"]["sha"])
     if state.reviewed(head) != state.lgtms:
-        state.lgtms = state.reviewed(head)
-        save(ctx, pr, state, note="New commits arrived after the `/lgtm`: it needs a new one.")
+        note = "New commits arrived after the `/lgtm`: it needs a new one."
+        if all(mark.sha in [head, *same] for mark in state.lgtms):
+            note = (
+                f"Only `{pr['base']['ref']}` was merged in since the `/lgtm`, so it still counts."
+            )
+        state.lgtms = [Mark(m.by, head) for m in state.lgtms if m.sha in [head, *same]]
+        save(ctx, pr, state, note=note)
     else:
         set_status(ctx, head, summary(state, head, lgtms_needed(ctx, pr)))
 
@@ -377,6 +390,50 @@ def may_review(ctx: Context, actor: str) -> bool:
     return ctx.is_maintainer(actor) or actor.lower() in reviewers  # triage rights aren't enough
 
 
+def newer_than_comment(ctx: Context, sha: str) -> str:
+    """Why a command can't count for ``sha``: it was pushed after the comment was written, so
+    whoever wrote it hasn't seen it. "" when it can. A commit's first workflow run tells when it
+    arrived; its own date is whatever its author's computer says."""
+    if ctx.said_at is None:
+        return ""
+    runs = ctx.gh.paginate(f"{ctx.gh.base}/actions/runs", key="workflow_runs", head_sha=sha)
+    arrived = [when for when in (parse_time(run.get("created_at")) for run in runs) if when]
+    if not arrived or min(arrived) <= ctx.said_at:
+        return ""
+    return (
+        f"New commits arrived just after your comment (the latest is {sha[:7]} now). Please look "
+        "at them, then comment again."
+    )
+
+
+def ask_for_review(ctx: Context, pr: dict[str, Any], people: list[str]) -> None:
+    """Request a GitHub review from those of ``people`` who aren't asked already."""
+    asked = {str(who.get("login")).lower() for who in pr.get("requested_reviewers") or []}
+    for login in people:
+        if login.lower() in asked:
+            continue
+        try:
+            ctx.gh.post(
+                f"{ctx.gh.base}/pulls/{pr['number']}/requested_reviewers", {"reviewers": [login]}
+            )
+        except GitHubError as exc:  # GitHub only takes people with access to the repository
+            print(f"::warning::Couldn't ask {login} for a review: {exc}")
+
+
+def _ask_next(ctx: Context, pr: dict[str, Any], state: State) -> str:
+    """Ask others for the ``/lgtm`` that is still missing after one, or ""."""
+    given = state.reviewed(str(pr["head"]["sha"]))
+    more = lgtms_needed(ctx, pr) - len(given)
+    done = {str(pr["user"]["login"]).lower(), *(mark.by.lower() for mark in given)}
+    people = [who for who in ctx.config.review.ask if who.lower() not in done]
+    if more <= 0 or state.hold is not None or pr.get("draft") or not people:
+        return ""
+    ask_for_review(ctx, pr, people)
+    who = "could one of you" if len(people) > 1 else "could you"
+    names = ", ".join(f"@{login}" for login in people)
+    return f"This needs {more} more `/lgtm`. {names}, {who} review it?"
+
+
 def _cancel(args: str) -> bool:
     return args.split()[:1] == ["cancel"]
 
@@ -386,12 +443,13 @@ def _after(ctx: Context, pr: dict[str, Any], state: State, said: str) -> Outcome
     if summary(state, str(pr["head"]["sha"]), lgtms_needed(ctx, pr)):
         return Outcome(message=said)
     result = try_merge(ctx, int(pr["number"]))
-    return Outcome(message=result if result == "Merged." else f"{said} {result}".strip())
+    return Outcome(message=result if result == "Merged." else f"{said}\n\n{result}".strip())
 
 
-def _add_lgtm(ctx: Context, pr: dict[str, Any], state: State, actor: str) -> None:
+def _add_lgtm(ctx: Context, pr: dict[str, Any], state: State, actor: str) -> str:
     """Record the ``/lgtm``, and dismiss the same person's review if it still requests changes:
-    GitHub refuses to merge while a maintainer's does, whatever they commented since."""
+    GitHub refuses to merge while a maintainer's does, whatever they commented since. Returns
+    what went wrong with that, or ""."""
     number, head = int(pr["number"]), str(pr["head"]["sha"])
     others = [mark for mark in state.reviewed(head) if mark.by.lower() != actor.lower()]
     state.lgtms = [*others, Mark(actor, head)]
@@ -403,8 +461,12 @@ def _add_lgtm(ctx: Context, pr: dict[str, Any], state: State, actor: str) -> Non
                 f"{ctx.gh.base}/pulls/{number}/reviews/{review_id}/dismissals",
                 {"message": f"{actor} gave `/lgtm` on {head[:7]}.", "event": "DISMISS"},
             )
-        except GitHubError as exc:  # blockers() still lists it
-            print(f"::warning::Couldn't dismiss the review of {who}: {exc}")
+        except GitHubError as exc:
+            return (
+                "Your review still requests changes, and GitHub didn't let me take it back "
+                f"({exc.message}). Please dismiss it yourself, or approve on GitHub."
+            )
+    return ""
 
 
 def lgtm(ctx: Context, thread: dict[str, Any], actor: str, args: str) -> Outcome:
@@ -429,8 +491,13 @@ def lgtm(ctx: Context, thread: dict[str, Any], actor: str, args: str) -> Outcome
         return fail("Only maintainers and the project's reviewers can give `/lgtm`.")
     if actor.lower() == str(pr["user"]["login"]).lower():
         return fail("Authors can't `/lgtm` their own pull request; someone else reviews it.")
-    _add_lgtm(ctx, pr, state, actor)
-    return _after(ctx, pr, state, "")
+    head = str(pr["head"]["sha"])
+    unseen = newer_than_comment(ctx, head)
+    if unseen:
+        return fail(unseen)
+    again = actor.lower() in {mark.by.lower() for mark in state.reviewed(head)}
+    said = [_add_lgtm(ctx, pr, state, actor), "" if again else _ask_next(ctx, pr, state)]
+    return _after(ctx, pr, state, "\n\n".join(text for text in said if text))
 
 
 def approve(ctx: Context, thread: dict[str, Any], actor: str, args: str) -> Outcome:
@@ -476,10 +543,19 @@ def merge(ctx: Context, thread: dict[str, Any], actor: str, args: str) -> Outcom
         return pr
     if not ctx.is_maintainer(actor):
         return fail("Only maintainers can `/merge`.")
+    unseen = newer_than_comment(ctx, str(pr["head"]["sha"]))
+    if unseen:
+        return fail(unseen)
     state = load(ctx, int(pr["number"]))
     state.approved = Mark(actor)
+    said = ""
     if actor.lower() != str(pr["user"]["login"]).lower():
-        _add_lgtm(ctx, pr, state, actor)
+        said = _add_lgtm(ctx, pr, state, actor)
     save(ctx, pr, state)
     result = try_merge(ctx, int(pr["number"]))
-    return Outcome(ok=result == "Merged." or result.startswith("I'll merge"), message=result)
+    if result == "Merged.":
+        return Outcome(message=result)
+    parts = [said, result, _ask_next(ctx, pr, state)]
+    return Outcome(
+        ok=result.startswith("I'll merge"), message="\n\n".join(text for text in parts if text)
+    )

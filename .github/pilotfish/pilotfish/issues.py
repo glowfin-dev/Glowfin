@@ -24,7 +24,7 @@ def _labels(thread: dict[str, Any]) -> list[str]:
     return [str(label.get("name")) for label in thread.get("labels") or []]
 
 
-def _search(ctx: Context, query: str) -> tuple[int, list[int]]:
+def search(ctx: Context, query: str) -> tuple[int, list[int]]:
     data = ctx.gh.get("/search/issues", q=f"repo:{ctx.gh.repo} {query}", per_page=20)
     return int(data.get("total_count") or 0), [int(i["number"]) for i in data.get("items") or []]
 
@@ -46,7 +46,7 @@ def _claim_problem(ctx: Context, thread: dict[str, Any], target: str) -> str:
             f"This issue isn't open for claiming yet (it's labelled `{blocked[0]}`): the "
             "approach still needs agreeing. Comment on the issue with what you'd do."
         )
-    count, numbers = _search(ctx, f"is:issue is:open assignee:{target}")
+    count, numbers = search(ctx, f"is:issue is:open assignee:{target}")
     if count >= rules.max_open:
         held = ", ".join(f"#{n}" for n in numbers[: rules.max_open])
         return (
@@ -56,7 +56,7 @@ def _claim_problem(ctx: Context, thread: dict[str, Any], target: str) -> str:
     first_timer = [n for n in rules.first_timer_labels if n.lower() in labels]
     if first_timer:
         label_query = " ".join(f'label:"{n}"' for n in first_timer)
-        holding, _ = _search(ctx, f"is:issue is:open assignee:{target} {label_query}")
+        holding, _ = search(ctx, f"is:issue is:open assignee:{target} {label_query}")
         if holding >= rules.first_timer_max_open:
             return (
                 f"You already hold a `{first_timer[0]}` issue. Finish that one first, so "

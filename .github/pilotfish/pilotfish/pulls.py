@@ -21,13 +21,16 @@ from __future__ import annotations
 
 import os
 import re
+import time
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Any
 
 from . import disclosure, pace
 from . import review as reviews
+from .branch import earlier_heads
 from .core import Context, is_bot, label_path, parse_time, quiet
+from .follow import follow
 from .github import GitHubError
 from .issues import Outcome, fail
 from .releases import FRAGMENT_RE, FRAGMENTS_README
@@ -35,6 +38,9 @@ from .releases import FRAGMENT_RE, FRAGMENTS_README
 PR_MARKER = "<!-- pilotfish:pull-request -->"
 _FIRST_TIMERS = frozenset({"FIRST_TIME_CONTRIBUTOR", "FIRST_TIMER"})
 _FAILED = frozenset({"failure", "cancelled", "timed_out", "startup_failure"})
+_RAN = frozenset({"success", "failure", "timed_out"})  # a cancelled run may never have started
+_RUNS_TRIES = 3
+_RUNS_SECONDS = 5.0  # a push's runs appear a moment after it
 
 
 _EXPLAIN = (
@@ -348,7 +354,9 @@ def run_check(ctx: Context, event: dict[str, Any]) -> int:
         return 1
     report = review(ctx, pr)
     _apply_labels(ctx, pr, report)
-    reviews.on_push(ctx, pr)  # a new head commit: clear a stale /lgtm, set the review status
+    same = earlier_heads(ctx, pr) if pr.get("state") != "closed" else []
+    reviews.on_push(ctx, pr, same)  # a new head: clear a stale /lgtm, set the review status
+    _start_again(ctx, pr, same)
     _wait_for_answer(ctx, event, report.explain)
     unseen = _unseen(ctx, pr)
     text = comment_text(report, unseen)
@@ -362,10 +370,12 @@ def run_check(ctx: Context, event: dict[str, Any]) -> int:
         with open(summary, "a", encoding="utf-8") as handle:
             handle.write(text + "\n")
     print(text)
+    own = frozenset({"pull request"})  # this check, still running
+    follow(ctx, pr, broken=bool(report.problems), ignore=own, ask=True)
     if report.problems:
         return 1
     # This check passes: if CI finished first, nothing else will try the merge.
-    reviews.merge_ready(ctx, [int(pr["number"])], ignore=frozenset({"pull request"}))
+    reviews.merge_ready(ctx, [int(pr["number"])], ignore=own)
     return 0
 
 
@@ -373,6 +383,46 @@ def _pull(ctx: Context, thread: dict[str, Any]) -> dict[str, Any] | None:
     if "pull_request" not in thread:
         return None
     return dict(ctx.gh.get(f"{ctx.gh.base}/pulls/{thread['number']}"))
+
+
+def _runs(ctx: Context, sha: str) -> list[dict[str, Any]]:
+    """The runs of the pull request's own workflows on a commit."""
+    runs = ctx.gh.paginate(f"{ctx.gh.base}/actions/runs", key="workflow_runs", head_sha=sha)
+    return [run for run in runs if run.get("event") == "pull_request"]
+
+
+def _start_held(ctx: Context, runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Approve the runs GitHub holds until someone has looked at the code; returns them."""
+    held = [run for run in runs if "action_required" in (run.get("status"), run.get("conclusion"))]
+    for run in held:
+        ctx.gh.post(f"{ctx.gh.base}/actions/runs/{run['id']}/approve", None)
+    return held
+
+
+def _start_again(ctx: Context, pr: dict[str, Any], same: list[str]) -> None:
+    """Start the tests after an update from the base alone, if they ran on one of the ``same``
+    heads: someone looked at this code then, and no other code came in."""
+    expected = set(ctx.config.review.workflows)
+    if not any(
+        run.get("name") in expected
+        and (run.get("conclusion") in _RAN or run.get("status") == "in_progress")
+        for sha in same
+        for run in _runs(ctx, sha)
+    ):
+        return
+    runs: list[dict[str, Any]] = []
+    for attempt in range(_RUNS_TRIES):
+        if attempt:
+            time.sleep(_RUNS_SECONDS)
+        runs = _runs(ctx, str(pr["head"]["sha"]))
+        if expected <= {run.get("name") for run in runs}:
+            break
+    try:
+        started = _start_held(ctx, runs)
+    except GitHubError as exc:  # /test still works
+        print(f"::warning::Couldn't start the tests again: {exc}")
+        return
+    print("Started again:", ", ".join(str(run.get("name")) for run in started) or "nothing")
 
 
 def test(ctx: Context, thread: dict[str, Any], actor: str, args: str) -> Outcome:
@@ -387,19 +437,17 @@ def test(ctx: Context, thread: dict[str, Any], actor: str, args: str) -> Outcome
             "Only maintainers and the project's reviewers can start the tests, once they've "
             "looked at the changes."
         )
+    if actor.lower() == str(pr["user"]["login"]).lower() and not ctx.is_maintainer(actor):
+        return fail("Someone else looks at your changes first, and then starts the tests.")
     if pr.get("state") != "open":
         return fail("This pull request isn't open.")
     sha = str(pr["head"]["sha"])
-    runs = ctx.gh.paginate(f"{ctx.gh.base}/actions/runs", key="workflow_runs", head_sha=sha)
-    waiting = [
-        run
-        for run in runs
-        if "action_required" in (run.get("status"), run.get("conclusion"))
-        and run.get("event") == "pull_request"
-    ]
-    for run in waiting:
-        ctx.gh.post(f"{ctx.gh.base}/actions/runs/{run['id']}/approve", None)
-    present = {str(run.get("name")) for run in runs if run.get("event") == "pull_request"}
+    unseen = reviews.newer_than_comment(ctx, sha)
+    if unseen:
+        return fail(unseen)
+    runs = _runs(ctx, sha)
+    waiting = _start_held(ctx, runs)
+    present = {str(run.get("name")) for run in runs}
     absent = [f"`{name}`" for name in ctx.config.review.workflows if name not in present]
     if present and absent:  # GitHub's list can leave a run out, and then its checks never finish
         return fail(

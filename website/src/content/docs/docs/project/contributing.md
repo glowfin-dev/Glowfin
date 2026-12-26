@@ -195,7 +195,9 @@ The **Pilotfish / pull request** check runs on every pull request and says in on
   comment: a few lines in your own words, written without AI, on what was wrong and how you
   fixed it.
 
-It also labels the pull request by area and size.
+It also labels the pull request by area and size, and says whose turn it is: `needs-review` or
+`waiting-for-author`. When a test fails or your branch gets conflicts, Pilotfish tells you in a
+comment.
 
 ## Review and merging
 
@@ -207,7 +209,7 @@ Pilotfish squash-merges a pull request once it has:
 
 1. **`/lgtm`** ("looks good to me") from two people other than its author: maintainers or the
    project's reviewers who read the code and found it right. Pushing new commits clears both,
-   since the new code hasn't been reviewed;
+   since the new code hasn't been reviewed. GitHub's "Update branch" button doesn't;
 2. **`/approve`** from one maintainer: the project wants the change;
 3. no **`/hold`**, no review by a maintainer that still requests changes, and every check
    passing. Your `/lgtm` also takes back your own request for changes.

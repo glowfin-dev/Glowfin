@@ -7,7 +7,8 @@ branch (never a pull request's code), with:
 - ``PILOTFISH_LOGIN``: the account that token posts as;
 - ``PILOTFISH_TOKEN_KIND``: ``app`` or ``actions``;
 - ``PILOTFISH_TASK``: ``pull-request`` for the pull request check, else ``bot``;
-- ``PILOTFISH_DISPATCH``: for a manual run, ``daily`` or ``release``;
+- ``PILOTFISH_DISPATCH``: what a scheduled or manual run does: ``daily``, ``sweep`` or
+  ``release``;
 - the usual ``GITHUB_EVENT_NAME``, ``GITHUB_EVENT_PATH``, ``GITHUB_REPOSITORY``, ``GITHUB_REF_NAME``.
 
 ``python -m pilotfish notes 0.3.0`` prints that version's changelog section (for the release).
@@ -23,9 +24,9 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from . import daily, issues, pulls, releases, review
+from . import daily, follow, issues, pulls, releases, review
 from .config import load
-from .core import MARKER, Context, is_bot, label_path, parse_commands
+from .core import MARKER, Context, is_bot, label_path, parse_commands, parse_time
 from .github import GitHub, GitHubError
 from .issues import Outcome, fail
 
@@ -71,6 +72,7 @@ def on_comment(ctx: Context, event: dict[str, Any]) -> int:
         if thread.get("state") == "closed" and "pull_request" not in thread:
             # closed for want of an answer, which has now come
             ctx.gh.patch(f"{ctx.gh.base}/issues/{number}", {"state": "open"})
+    ctx.said_at = parse_time(comment.get("created_at"))
     commands = parse_commands(body)[:10]
     if not commands:
         return 0
@@ -103,21 +105,30 @@ def run(ctx: Context, event_name: str, event: dict[str, Any]) -> int:
         print(releases.tag_release(ctx, event["pull_request"]))
     elif event_name == "push":
         branch = os.environ.get("GITHUB_REF_NAME", "")
+        if branch == "main":
+            print("\n".join(follow.thank(ctx)))
         if branch == "main" or branch.startswith("release/"):
             print(releases.sync_release_pr(ctx, branch)[1])
     elif event_name == "workflow_run":
         run_info = event.get("workflow_run") or {}
-        if run_info.get("conclusion") != "success":
-            return 0
+        passed = run_info.get("conclusion") == "success"
         if run_info.get("name") == "Release":
             tag = str(run_info.get("head_branch") or "")
-            if tag.startswith("v"):
+            if passed and tag.startswith("v"):
                 print("Announced on", releases.announce(ctx, tag))
-        elif run_info.get("event") == "pull_request":  # CI passed: merge what's reviewed
-            review.merge_ready(ctx, review.pulls_for_run(ctx, run_info))
+        elif run_info.get("event") == "pull_request":
+            numbers = review.pulls_for_run(ctx, run_info)
+            follow.tests_finished(ctx, run_info, numbers)
+            if passed:  # merge what's reviewed
+                review.merge_ready(ctx, numbers)
+            for number in numbers:
+                follow.follow(ctx, dict(ctx.gh.get(f"{ctx.gh.base}/pulls/{number}")))
     elif event_name in ("schedule", "workflow_dispatch"):
-        if os.environ.get("PILOTFISH_DISPATCH") == "release":
+        chosen = os.environ.get("PILOTFISH_DISPATCH")
+        if chosen == "release":
             print(releases.sync_release_pr(ctx, "main", force=True)[1])
+        elif chosen == "sweep":
+            print("\n".join(follow.sweep(ctx)))
         else:
             print("\n".join(daily.run(ctx)))
     return 0
