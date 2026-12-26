@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import difflib
 import functools
+import json
 import re
 import subprocess
 import threading
@@ -200,19 +201,70 @@ def _evidence(path: str) -> bool:
     )
 
 
+def _is_drift_report(data: bytes) -> bool:
+    """Whether ``data`` is a JSON or SARIF drift report written by Glowfin."""
+    if not data.lstrip()[:1] == b"{":
+        return False
+    if b'"findings"' not in data and b'"Glowfin"' not in data:
+        return False
+    try:
+        parsed = json.loads(data)
+    except (ValueError, UnicodeDecodeError):
+        return False
+    if not isinstance(parsed, dict):
+        return False
+    findings = parsed.get("findings")
+    counts = parsed.get("counts")
+    if (
+        isinstance(findings, list)
+        and isinstance(counts, dict)
+        and isinstance(parsed.get("has_contradictions"), bool)
+        and isinstance(parsed.get("min_confidence"), str)
+        and all(isinstance(v, int) and not isinstance(v, bool) for v in counts.values())
+        and all(isinstance(f, dict) for f in findings)
+    ):
+        return True
+    runs = parsed.get("runs")
+    if isinstance(runs, list) and isinstance(parsed.get("version"), str):
+        for run in runs:
+            if not isinstance(run, dict):
+                continue
+            tool = run.get("tool")
+            driver = tool.get("driver") if isinstance(tool, dict) else None
+            if isinstance(driver, dict) and driver.get("name") == "Glowfin":
+                return True
+    return False
+
+
+def _normalize_exclude(root: Path, exclude: Iterable[str | Path]) -> frozenset[str]:
+    """Turn ``exclude`` entries into repo-relative POSIX paths, ignoring ones outside ``root``."""
+    out: set[str] = set()
+    for item in exclude:
+        path = Path(item)
+        resolved = path.resolve() if path.is_absolute() else (root / path).resolve()
+        try:
+            out.add(resolved.relative_to(root).as_posix())
+        except ValueError:
+            continue
+    return frozenset(out)
+
+
 class History:
     """A git checkout's words and files, now and at earlier commits (see the module docstring).
 
     Without git (a plain folder) only :meth:`present_now` works; every name is then treated as
     having no history, so no name is reported as removed."""
 
-    def __init__(self, root: str | Path) -> None:
+    def __init__(self, root: str | Path, *, exclude: Iterable[str | Path] = ()) -> None:
         self.root = Path(root).expanduser().resolve()
         has_git = (self.root / ".git").exists()
         self.is_git = has_git and self._git_ok("rev-parse", "HEAD")
         # Why git won't read this repository, and the fix (None: it can, or there's no .git).
         self.untrusted = self._untrusted() if has_git and not self.is_git else None
         self.shallow = self.is_git and self._git("rev-parse", "--is-shallow-repository") == "true"
+        self._exclude = _normalize_exclude(self.root, exclude)
+        self._report_cache: dict[str, bool] = {}  # rel -> whether it's a Glowfin report now
+        self._report_blobs: dict[str, bool] = {}  # blob sha -> whether it's a Glowfin report
         self._first_parent: list[str] | None = None
         self._blob_words: dict[str, frozenset[bytes]] = {}
         self._wanted: frozenset[bytes] = _EMPTY
@@ -220,6 +272,31 @@ class History:
         self._now: set[bytes] | None = None  # every word of the working tree's non-doc files
         self._upstreams: list[str] | None = None
         self._published: dict[str, bool] = {}
+
+    def _is_excluded_now(self, rel: str) -> bool:
+        if rel in self._exclude:
+            return True
+        cached = self._report_cache.get(rel)
+        if cached is not None:
+            return cached
+        path = self.root / rel
+        try:
+            if path.is_symlink() or path.stat().st_size > _MAX_BLOB:
+                is_report = False
+            else:
+                is_report = _is_drift_report(path.read_bytes())
+        except OSError:
+            is_report = False
+        self._report_cache[rel] = is_report
+        return is_report
+
+    def _is_report_blob(self, sha: str, data: bytes) -> bool:
+        cached = self._report_blobs.get(sha)
+        if cached is not None:
+            return cached
+        is_report = _is_drift_report(data)
+        self._report_blobs[sha] = is_report
+        return is_report
 
     # --- git plumbing ----------------------------------------------------------------------
 
@@ -329,7 +406,7 @@ class History:
         if self._now is None:
             words: set[bytes] = set()
             for rel in self.files_now():
-                if is_doc_path(rel):
+                if is_doc_path(rel) or rel in self._exclude:
                     continue
                 path = self.root / rel
                 try:
@@ -337,6 +414,10 @@ class History:
                         continue
                     data = path.read_bytes()
                 except OSError:
+                    continue
+                is_report = _is_drift_report(data)
+                self._report_cache[rel] = is_report
+                if is_report:
                     continue
                 if b"\0" not in data[:8000]:
                     words |= words_of(data, manifest=bool(_MANIFEST_RE.search(rel)))
@@ -362,7 +443,11 @@ class History:
             if len(parts) != 3 or not parts[1].isdigit():
                 continue
             rel = parts[0].decode("utf-8", "replace")
-            if is_doc_path(rel) or not any(match(parts[2]) for match in matchers):
+            if (
+                is_doc_path(rel)
+                or self._is_excluded_now(rel)
+                or not any(match(parts[2]) for match in matchers)
+            ):
                 continue
             hits.setdefault(rel, []).append((int(parts[1]), parts[2]))
             count += 1
@@ -476,12 +561,16 @@ class History:
         if not wanted <= self._wanted:  # words cached for another search: read again
             self._blob_words.clear()
             self._wanted = wanted
-        files = [(path, sha) for path, sha in self.tree(rev).items() if sha and _evidence(path)]
+        files = [
+            (path, sha)
+            for path, sha in self.tree(rev).items()
+            if sha and _evidence(path) and path not in self._exclude
+        ]
         blobs = [sha for _, sha in files]
         manifests = {sha for path, sha in files if _MANIFEST_RE.search(path)}
         todo = [sha for sha in dict.fromkeys(blobs) if sha not in self._blob_words]
         for sha, data in self._cat_blobs(todo):
-            if b"\0" in data[:8000]:
+            if b"\0" in data[:8000] or self._is_report_blob(sha, data):
                 self._blob_words[sha] = _EMPTY
                 continue
             hits = words_of(data, manifest=sha in manifests) & self._wanted
@@ -584,7 +673,11 @@ class History:
             asks: dict[str, list[tuple[str, str]]] = {}  # blob -> [(name, path)]
             found: set[str] = set()
             for path, sha in self.tree(rev).items():
-                words = self._blob_words.get(sha, _EMPTY) if sha and _evidence(path) else _EMPTY
+                words = (
+                    self._blob_words.get(sha, _EMPTY)
+                    if sha and _evidence(path) and path not in self._exclude
+                    else _EMPTY
+                )
                 for name in group:
                     if keys[name] not in words:
                         continue
@@ -659,11 +752,15 @@ class History:
                 "grep", "-l", "-I", "-i", "-w", "-F", "--untracked", "-e", _word(k).decode()
             )
             for rel in listed.splitlines():
-                if not rel or not _evidence(rel):
+                if not rel or not _evidence(rel) or rel in self._exclude:
                     continue
                 try:
                     data = (self.root / rel).read_bytes()
                 except OSError:
+                    continue
+                is_report = _is_drift_report(data)
+                self._report_cache[rel] = is_report
+                if is_report:
                     continue
                 if defines(name, rel, data.decode("utf-8", "replace").splitlines()):
                     out.add(name)
@@ -776,7 +873,10 @@ class History:
             (
                 (path, sha)
                 for path, sha in self.tree(rev).items()
-                if sha and _evidence(path) and k in self._blob_words.get(sha, _EMPTY)
+                if sha
+                and _evidence(path)
+                and path not in self._exclude
+                and k in self._blob_words.get(sha, _EMPTY)
             ),
             key=lambda item: _is_test(item[0]),  # the project's own files first
         )[:_EVIDENCE_FILES]
@@ -806,7 +906,7 @@ class History:
         return [
             (path, before.get(path, ""), after.get(path, ""))
             for path in set(before) | set(after)
-            if before.get(path) != after.get(path) and _evidence(path)
+            if before.get(path) != after.get(path) and _evidence(path) and path not in self._exclude
         ]
 
     def _rename(self, old: str, new: str, name: str) -> str | None:
@@ -820,8 +920,16 @@ class History:
         changed = self._changed(old, new)
         if not changed or len(changed) > 400:
             return None
-        olds = dict(self._cat_blobs([o for _, o, _ in changed if o]))
-        news = dict(self._cat_blobs([n for _, _, n in changed if n]))
+        olds = {
+            sha: data
+            for sha, data in self._cat_blobs([o for _, o, _ in changed if o])
+            if not self._is_report_blob(sha, data)
+        }
+        news = {
+            sha: data
+            for sha, data in self._cat_blobs([n for _, _, n in changed if n])
+            if not self._is_report_blob(sha, data)
+        }
         target = key(name)
         now = self.words_now()
         votes: dict[bytes, float] = {}

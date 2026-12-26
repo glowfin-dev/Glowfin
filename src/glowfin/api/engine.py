@@ -15,7 +15,7 @@ import json
 import math
 import re
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -1006,6 +1006,7 @@ async def run_drift(
     use_llm: bool = True,
     progress: Callable[[str, int, int], None] | None = None,
     partial: Callable[[DriftReporter], None] | None = None,
+    exclude: Iterable[str | Path] = (),
 ) -> DriftReporter:
     """Check ``repo``'s docs against its code and save the report.
 
@@ -1040,6 +1041,7 @@ async def run_drift(
             on_findings=(lambda run: partial(_drift_reporter(state, repo, run)))
             if partial
             else None,
+            exclude=exclude,
         )
     except Exception as exc:
         message, _etype = friendly_llm_error(exc)

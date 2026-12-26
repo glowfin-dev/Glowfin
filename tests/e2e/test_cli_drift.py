@@ -192,3 +192,67 @@ def test_fix_edits_the_docs_where_the_fix_is_certain(project: Path) -> None:
     assert "| `request_timeout` | `10` |" in readme
     again = _drift(str(project), "--no-llm", "--fix")
     assert "Nothing to fix automatically." in again.stderr
+
+
+def test_baseline_saved_inside_repo_does_not_hide_new_stale_doc(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import subprocess
+
+    repo = tmp_path / "demo"
+    (repo / "app").mkdir(parents=True)
+    (repo / "docs").mkdir()
+    (repo / "app" / "settings.py").write_text("def load_settings(): pass\n", encoding="utf-8")
+    (repo / "README.md").write_text(
+        "Call `load_settings()` to read the settings.\n", encoding="utf-8"
+    )
+    subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+    subprocess.run(["git", "-C", str(repo), "config", "user.name", "t"], check=True)
+    subprocess.run(["git", "-C", str(repo), "config", "user.email", "t@t"], check=True)
+    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-qm", "initial"], check=True)
+    (repo / "app" / "settings.py").write_text("def read_settings(): pass\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "commit", "-qam", "rename"], check=True)
+
+    baseline = repo / ".github" / "drift-baseline.json"
+    baseline.parent.mkdir()
+    created = _drift(str(repo), "--no-llm", "--format", "json", "--out", str(baseline))
+    assert created.exit_code == 0, created.output
+
+    (repo / "docs" / "guide.md").write_text("Call `load_settings()` first.\n", encoding="utf-8")
+
+    # Run from outside the repository using a relative --baseline path.
+    monkeypatch.chdir(tmp_path)
+    rel_baseline = "demo/.github/drift-baseline.json"
+    result = _drift("demo", "--no-llm", "--ci", "--baseline", rel_baseline)
+    assert result.exit_code == 1, result.output
+    assert "docs/guide.md" in result.stdout
+    assert "README.md" not in result.stdout
+
+
+def test_sarif_report_saved_inside_repo_does_not_hide_stale_names(project: Path) -> None:
+    sarif = project / ".github" / "drift.sarif"
+    sarif.parent.mkdir(exist_ok=True)
+    created = _drift(str(project), "--no-llm", "--format", "sarif", "--out", str(sarif))
+    assert created.exit_code == 0, created.output
+
+    again = _drift(str(project), "--no-llm", "--format", "json")
+    assert again.exit_code == 0, again.output
+    report = json.loads(again.stdout)
+    assert any(f["kind"] == "reference" and f["status"] == "stale" for f in report["findings"])
+
+
+def test_baseline_inside_repo_works_in_llm_mode(indexed: tuple[Any, str], tmp_path: Path) -> None:
+    state, repo_id = indexed
+    record = state.metadata.get_repo(repo_id)
+    assert record is not None
+    repo = Path(record.source)
+    baseline = repo / ".github" / "drift-baseline.json"
+    baseline.parent.mkdir(exist_ok=True)
+    # Valid JSON that does NOT match Glowfin's report schema: proves explicit path exclusion
+    # works through run_drift() in LLM mode as well.
+    baseline.write_text(json.dumps({"note": "handle_routes", "findings": []}), encoding="utf-8")
+    result = _drift("--repo", repo_id, "--format", "json", "--baseline", str(baseline))
+    assert result.exit_code == 0, result.output
+    report = json.loads(result.stdout)
+    assert any(f["kind"] == "reference" and f["status"] == "stale" for f in report["findings"])
