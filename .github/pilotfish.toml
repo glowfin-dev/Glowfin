@@ -30,6 +30,12 @@ skip_changelog_label = "skip-changelog"
 changelog_types = ["feat", "fix", "perf"]
 explain_from = 2                 # from someone's 2nd pull request in 24 hours on, ask them to
 explain_sizes = ["L", "XL"]      # explain AI-assisted ones this big in a comment (0: never)
+remind_after_days = 7            # that a pull request has waited for its author (0: never)
+first_merge_text = """
+Merged! Thank you {author}, and welcome to Glowfin! If you'd like to keep going, you can claim \
+another issue now. Check our [roadmap](https://github.com/glowfin-dev/Glowfin/issues/35) for more \
+open ones, and join our [Slack](https://glowfin-dev.github.io/Glowfin/slack/) to ask questions or \
+talk to the maintainers. If you like the project, please give us a star!"""
 size_ignore = [
   "uv.lock",
   "frontend/package-lock.json",
@@ -55,10 +61,12 @@ size_ignore = [
 "area/ci" = [".github/", "scripts/"]
 
 [review]
-reviewers = ["prabhu-omkar"]  # may /lgtm without write access (mentors, trusted contributors)
+reviewers = ["prabhu-omkar"]  # may /lgtm and /test without write access (mentors, trusted contributors)
+ask = ["sumanthd032", "Shreesha001", "prabhu-omkar"]  # for the next /lgtm after the first one
 merge_method = "squash"
 # Checks that must have run and passed before Pilotfish merges (every other check must pass too).
 required_checks = ["pull request", "Python lint (ruff + mypy)", "Python tests (ubuntu-latest, py3.12)"]
+workflows = ["CI"]         # /test says so when GitHub shows no run of one of these
 lgtms = 2                  # people who must /lgtm a contributor's pull request
 lgtms_for_maintainers = 1  # and one by a maintainer, Dependabot or Pilotfish: authors can't /lgtm
 

@@ -24,7 +24,7 @@ def _labels(thread: dict[str, Any]) -> list[str]:
     return [str(label.get("name")) for label in thread.get("labels") or []]
 
 
-def _search(ctx: Context, query: str) -> tuple[int, list[int]]:
+def search(ctx: Context, query: str) -> tuple[int, list[int]]:
     data = ctx.gh.get("/search/issues", q=f"repo:{ctx.gh.repo} {query}", per_page=20)
     return int(data.get("total_count") or 0), [int(i["number"]) for i in data.get("items") or []]
 
@@ -46,7 +46,7 @@ def _claim_problem(ctx: Context, thread: dict[str, Any], target: str) -> str:
             f"This issue isn't open for claiming yet (it's labelled `{blocked[0]}`): the "
             "approach still needs agreeing. Comment on the issue with what you'd do."
         )
-    count, numbers = _search(ctx, f"is:issue is:open assignee:{target}")
+    count, numbers = search(ctx, f"is:issue is:open assignee:{target}")
     if count >= rules.max_open:
         held = ", ".join(f"#{n}" for n in numbers[: rules.max_open])
         return (
@@ -56,7 +56,7 @@ def _claim_problem(ctx: Context, thread: dict[str, Any], target: str) -> str:
     first_timer = [n for n in rules.first_timer_labels if n.lower() in labels]
     if first_timer:
         label_query = " ".join(f'label:"{n}"' for n in first_timer)
-        holding, _ = _search(ctx, f"is:issue is:open assignee:{target} {label_query}")
+        holding, _ = search(ctx, f"is:issue is:open assignee:{target} {label_query}")
         if holding >= rules.first_timer_max_open:
             return (
                 f"You already hold a `{first_timer[0]}` issue. Finish that one first, so "
@@ -272,23 +272,23 @@ def duplicate(ctx: Context, thread: dict[str, Any], actor: str, args: str) -> Ou
 
 
 _HELP = [
-    # (command, who, what), who: everyone, author, maintainers
+    # (command, who, what), who: a key of ``who`` in help_text
     ("/assign", "everyone", "Take this issue"),
     ("/unassign", "everyone", "Give this issue back"),
     ("/assign @user, /unassign @user", "maintainers", "Assign or unassign someone else"),
     ("/label name, /remove-label name", "maintainers", "Add or remove labels (commas between)"),
     ("/close, /reopen", "author", "Close or reopen (`/close not planned` for issues)"),
     ("/duplicate #12", "maintainers", "Close as a duplicate of #12"),
-    ("/retest", "author", "Run the failed checks of a pull request again"),
+    ("/retest", "author or reviewers", "Run the failed checks of a pull request again"),
     ("/update", "author", "Bring a pull request's branch up to date with its base"),
-    ("/test", "maintainers", "Run CI on a contributor's latest commit, after looking at it"),
+    ("/test", "reviewers", "Run CI on a contributor's latest commit, after looking at it"),
     (
         "/lgtm, /lgtm cancel",
         "reviewers",
         "The code looks right (not the author; new commits clear it)",
     ),
     ("/approve, /approve cancel", "maintainers", "The change is wanted"),
-    ("/hold, /unhold", "author", "Stop or allow merging"),
+    ("/hold, /unhold", "author or reviewers", "Stop or allow merging"),
     ("/merge", "maintainers", "/lgtm and /approve in one; merges once checks pass"),
     ("/backport 0.2", "maintainers", "Copy a merged fix to the 0.2 release branch"),
     ("/release, /release 0.3.0, /release refresh", "maintainers", "Prepare the release PR"),
@@ -303,6 +303,7 @@ def help_text(ctx: Context, actor: str) -> str:
     who = {
         "everyone": "anyone",
         "author": "author, maintainers",
+        "author or reviewers": "author, reviewers, maintainers",
         "reviewers": "reviewers, maintainers",
         "maintainers": "maintainers",
     }
