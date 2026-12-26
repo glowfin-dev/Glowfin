@@ -38,6 +38,18 @@ __all__ = ["GUIDE_SECTIONS", "app", "legacy_main", "main"]
 logger = get_logger("cli")
 
 
+def _ensure_utf8_stdio() -> None:
+    """Use UTF-8 on stdout and stderr so Unicode symbols work when redirected on Windows."""
+    for stream in (sys.stdout, sys.stderr):
+        if stream is None:
+            continue
+        encoding = (getattr(stream, "encoding", None) or "").lower().replace("_", "-")
+        if encoding not in ("utf-8", "utf8"):
+            reconfigure = getattr(stream, "reconfigure", None)
+            if callable(reconfigure):
+                reconfigure(encoding="utf-8", errors="replace")
+
+
 def main() -> None:
     """Entry point: run the Typer app, turning unexpected crashes into a clean message.
 
@@ -47,6 +59,7 @@ def main() -> None:
     so it's logged (visible with ``--verbose`` or ``GLOWFIN_LOG_LEVEL=DEBUG``) and
     summarized instead of dumped raw.
     """
+    _ensure_utf8_stdio()
     try:
         app()
     except (typer.Exit, click.exceptions.ClickException, click.exceptions.Abort):
