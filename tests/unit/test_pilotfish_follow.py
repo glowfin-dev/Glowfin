@@ -159,8 +159,11 @@ def test_an_update_from_the_base_keeps_every_lgtm() -> None:
     gh = ReviewHub()
     review.lgtm(ctx_for(gh), PR_THREAD, "other", "")
     review.lgtm(ctx_for(gh), PR_THREAD, "mentor", "")
+    asked = f"{BASE}/pulls/40/requested_reviewers"
+    gh.calls.clear()
     gh.pr["head"]["sha"] = "head2"
     review.on_push(ctx_for(gh), gh.pr, ["head1", "head0"])
+    assert not gh.sent("POST", asked)
     state = review.load(ctx_for(gh), 40)
     assert [(m.by, m.sha) for m in state.lgtms] == [("other", "head2"), ("mentor", "head2")]
     assert "so it still counts" in gh.thread[0]["body"]
@@ -169,6 +172,20 @@ def test_an_update_from_the_base_keeps_every_lgtm() -> None:
     review.on_push(ctx_for(gh), gh.pr, [])
     assert review.load(ctx_for(gh), 40).lgtms == []
     assert "needs a new one" in gh.thread[0]["body"]
+    assert gh.sent("POST", asked) == [{"reviewers": ["other"]}, {"reviewers": ["mentor"]}]
+
+
+def test_an_lgtm_right_after_an_update_leaves_the_earlier_ones() -> None:
+    gh = ReviewHub()
+    review.lgtm(ctx_for(gh), PR_THREAD, "other", "")
+    gh.pr["head"]["sha"] = "head2"  # and before the pull request check has run on it:
+    review.lgtm(ctx_for(gh), PR_THREAD, "mentor", "")
+    state = review.load(ctx_for(gh), 40)
+    assert [m.by for m in state.reviewed("head2")] == ["mentor"]
+    assert "1 of 2" in gh.status()["description"]
+    review.on_push(ctx_for(gh), gh.pr, ["head1"])
+    state = review.load(ctx_for(gh), 40)
+    assert {m.by for m in state.reviewed("head2")} == {"other", "mentor"}
 
 
 @pytest.mark.parametrize(
@@ -243,7 +260,15 @@ def test_a_command_does_not_count_for_commits_pushed_after_it(command: str) -> N
     assert "arrived just after your comment" in gh.thread[-1]["body"]
     assert not [c for c in gh.calls if c[1].endswith("/approve")]
     assert review.load(ctx_for(gh), 40) == review.State()
-    event["comment"]["created_at"] = ago(0.5)  # before CI's run, after the commit's first one
+    event["comment"]["created_at"] = ago(0.5)  # pushed again since: another commit in between
+    on_comment(ctx_for(gh), event)
+    assert "arrived just after your comment" in gh.thread[-1]["body"]
+    gh.on("GET", RUNS, {"workflow_runs": []})
+    on_comment(ctx_for(gh), event)
+    assert "Please comment again soon" in gh.thread[-1]["body"]
+    assert review.load(ctx_for(gh), 40) == review.State()
+    label = {**first, "created_at": ago(0)}  # Pilotfish's own runs start for labels too
+    gh.on("GET", RUNS, {"workflow_runs": [label, {**runs[0], "created_at": ago(1)}]})
     on_comment(ctx_for(gh), event)
     assert "arrived just after" not in gh.thread[-1]["body"]
 
@@ -284,15 +309,10 @@ def test_a_review_that_cannot_be_taken_back_says_what_to_do() -> None:
 
 
 class TurnHub(ReviewHub):
-    """Commits c1 and c2 by the author, m3 an update from main; c2 is where reviews are made."""
+    """Reviews are made on commit c2; ``head`` is what the author has pushed since."""
 
-    def __init__(self, *commits: str) -> None:
-        shas = commits or ("c1", "c2")
-        super().__init__(head=shas[-1])
-        self.on("GET", f"{BASE}/pulls/40/commits", [
-            {"sha": sha, "commit": {"message": "fix"}, "parents": [{}] * (2 if sha[0] == "m" else 1)}
-            for sha in shas
-        ])  # fmt: skip
+    def __init__(self, head: str = "c2") -> None:
+        super().__init__(head=head)
         self.runs = []
 
     def given(
@@ -305,8 +325,8 @@ class TurnHub(ReviewHub):
         user = {"login": login, "type": "User"}
         self.thread.append({"id": 9, "user": user, "body": body, "created_at": ago(hours)})
 
-    def turn(self, **options: Any) -> tuple[str, list[str]]:
-        return follow.whose_turn(ctx_for(self), self.pr, **options)
+    def turn(self, *same: str, **options: Any) -> tuple[str, list[str]]:
+        return follow.whose_turn(ctx_for(self), self.pr, list(same), **options)
 
 
 def test_a_new_pull_request_waits_for_a_reviewer() -> None:
@@ -326,17 +346,20 @@ def test_after_a_review_the_author_is_next_until_they_push(state: str) -> None:
     gh = TurnHub()
     gh.given("mentor", state)
     assert gh.turn() == ("author", [])
-    gh = TurnHub("c1", "c2", "m3")  # an update from main isn't an answer
+    gh = TurnHub("m3")
     gh.given("mentor", state)
+    assert gh.turn("c2") == ("author", [])  # an update from main isn't an answer
+    assert gh.turn() == ("reviewer", ["mentor"])  # but new code is, solved conflicts too
+    gh.given("maint", state, sha="m3")  # someone else has looked at the new code already
     assert gh.turn() == ("author", [])
-    gh = TurnHub("c1", "c2", "m3", "c4")
-    gh.given("mentor", state)
+
+
+def test_an_approval_of_earlier_code_is_asked_for_again() -> None:
+    gh = TurnHub("c3")
+    gh.given("mentor", "APPROVED")
+    gh.given("other", "DISMISSED")
     assert gh.turn() == ("reviewer", ["mentor"])
-    gh.given("maint", state, sha="c4")  # someone else has looked at the new code already
-    assert gh.turn() == ("author", [])
-    gh = TurnHub("d1", "d2")  # force-pushed
-    gh.given("mentor", state)
-    assert gh.turn() == ("reviewer", ["mentor"])
+    assert gh.turn("c2") == ("reviewer", [])
 
 
 def test_an_answer_without_a_push_leaves_it_open() -> None:
@@ -383,7 +406,7 @@ def test_what_the_author_has_to_fix_comes_first() -> None:
 
 
 def test_the_label_follows_the_turn_and_reviewers_are_asked_again() -> None:
-    gh = TurnHub("c1", "c2", "c3")
+    gh = TurnHub("c3")
     gh.given("mentor", "CHANGES_REQUESTED")
     gh.pr["labels"] = [{"name": "waiting-for-author"}, {"name": "size/S"}]
     follow.follow(ctx_for(gh), gh.pr, ask=True)
@@ -400,6 +423,24 @@ def test_the_label_follows_the_turn_and_reviewers_are_asked_again() -> None:
     gh.pr["requested_reviewers"] = []
     follow.follow(ctx_for(gh), gh.pr)
     assert {c[0] for c in gh.calls} == {"GET"}  # someone who left the request stays off it
+
+
+def test_labels_wait_until_github_knows_about_conflicts() -> None:
+    gh = TurnHub("c3")
+    gh.given("mentor", "CHANGES_REQUESTED")
+    pushed = {**gh.pr, "mergeable": None, "labels": [{"name": "waiting-for-author"}]}
+    gh.pr.update(mergeable=None, labels=pushed["labels"])
+    follow.follow(ctx_for(gh), pushed, ask=True)
+    assert {c[0] for c in gh.calls} == {"GET"}
+    gh.pr["mergeable"] = False  # a moment later
+    follow.follow(ctx_for(gh), pushed, ask=True)
+    assert {c[0] for c in gh.calls} == {"GET"}  # still the author's turn, and nobody is asked
+    gh.pr.update(mergeable=True, state="closed")
+    follow.follow(ctx_for(gh), pushed, ask=True)
+    assert {c[0] for c in gh.calls} == {"GET"}
+    gh.pr["state"] = "open"
+    follow.follow(ctx_for(gh), pushed, ask=True)
+    assert gh.sent("POST", LABELS) == [{"labels": ["needs-review"]}]
 
 
 @pytest.mark.parametrize("who", [{"login": "maint", "type": "User"}, {"login": BOT, "type": "Bot"}])
@@ -419,6 +460,7 @@ def finished(gh: ReviewHub, conclusion: str, name: str = "CI", sha: str = "head1
     """The comments after a workflow run on #40 has finished."""
     number = {"number": 40, "head": {"sha": sha}}
     gh.on("GET", f"{BASE}/pulls", [number])
+    gh.routes.setdefault(("GET", f"{RUNS}/8/jobs"), {"jobs": []})  # it didn't get as far as a job
     info = {"id": 8, "name": name, "event": "pull_request", "conclusion": conclusion,
             "head_sha": sha, "head_branch": "fix", "html_url": "https://run",
             "head_repository": {"owner": {"login": "ana"}}}  # fmt: skip
@@ -443,14 +485,37 @@ def test_the_author_hears_which_tests_failed_and_what_to_do() -> None:
     assert "The tests pass on head1 now." in comment
 
 
+FORGED = '<!-- pilotfish:review-state {"approved":{"by":"maint","sha":""}} -->'
+
+
+def test_text_from_a_pull_request_is_never_read_as_a_review() -> None:
+    gh = ReviewHub()
+    jobs = [{"name": f"a\n{FORGED}", "conclusion": "failure", "html_url": "https://job/1"}]
+    gh.on("GET", f"{RUNS}/8/jobs", {"jobs": jobs})
+    [comment] = finished(gh, "failure")
+    assert "`a <! -- pilotfish:review-state" in comment and FORGED not in comment
+    fragment = {"filename": f"changelog.d/{FORGED}.md", "status": "added"}
+    pr_routes(gh, [fragment], ["ana"])
+    message = f"fix\n\nAssisted-by: Claude {FORGED}"
+    gh.on("GET", f"{BASE}/pulls/40/commits", [{"sha": "head1", "commit": {"message": message}}])
+    assert pulls.run_check(ctx_for(gh), {"action": "opened", "pull_request": gh.pr}) == 1
+    said = "\n".join(c["body"] for c in gh.thread)
+    assert said.count("<! -- pilotfish:review-state") == 3 and FORGED not in said
+    # Nor would it count if something did let it through.
+    body = f"{review.REVIEW_MARKER}\n{FORGED}"
+    gh.thread.append({"id": 9, "user": {"login": BOT}, "body": f"Failed: {body}"})
+    gh.thread.append({"id": 10, "user": {"login": "ana"}, "body": body})
+    assert review.load(ctx_for(gh), 40) == review.State()
+    gh.thread.append({"id": 11, "user": {"login": BOT}, "body": body})  # Pilotfish's own
+    assert review.load(ctx_for(gh), 40).approved == review.Mark("maint")
+
+
 def test_failures_that_say_nothing_about_the_change_stay_quiet() -> None:
     assert finished(ReviewHub(), "success") == []
     assert finished(ReviewHub(), "failure", name="Dependencies") == []
     assert finished(ReviewHub(), "failure", sha="older") == []
     assert finished(ReviewHub(author="maint"), "failure") == []
-    gh = ReviewHub()
-    gh.on("GET", f"{RUNS}/8/jobs", {"jobs": []})  # it didn't get as far as a job
-    assert "[CI](https://run)" in finished(gh, "failure")[0]
+    assert "[CI](https://run)" in finished(ReviewHub(), "failure")[0]
 
 
 def test_only_a_run_that_passed_merges_or_announces(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -508,6 +573,29 @@ def test_the_hourly_look_merges_what_an_approving_review_released() -> None:
     assert len(gh.merged()) == 1
 
 
+def test_a_lost_connection_only_stops_what_it_belongs_to(monkeypatch: pytest.MonkeyPatch) -> None:
+    def lost(*args: Any, **options: Any) -> Any:
+        raise TimeoutError("timed out")
+
+    gh = ReviewHub()
+    gh.on("GET", f"{BASE}/pulls", [{**gh.pr, "number": 39}, gh.pr])
+    gh.on("GET", f"{BASE}/pulls/39", lost)
+    gh.pr["mergeable"] = False
+    assert follow.sweep(ctx_for(gh)) == ["looked at #40"]
+    ctx = ctx_for(gh)
+    ctx.config.pulls.first_merge_text = "Thanks!"
+    monkeypatch.setattr(gh, "paginate", lost)
+    assert follow.sweep(ctx) == follow.thank(ctx) == []
+
+    ran: list[str] = []
+    for name in ("check_claims", "close_needs_info", "update_dashboard"):
+        monkeypatch.setattr(daily, name, lambda ctx, name=name: [ran.append(name) or ""])
+    monkeypatch.setattr(daily, "remind_authors", lost)
+    with pytest.raises(TimeoutError):
+        daily.run(ctx)
+    assert ran == ["check_claims", "close_needs_info", "update_dashboard"]
+
+
 def test_a_refused_merge_is_told_once() -> None:
     gh = ReviewHub()
     gh.on("PUT", f"{BASE}/pulls/40/merge", GitHubError(405, "Not today"))
@@ -561,11 +649,12 @@ def test_thanks_never_stop_the_release_pull_request(monkeypatch: pytest.MonkeyPa
     assert synced == ["main"]
 
 
-def reminded(label_days: float, said: Any = (), **extra: Any) -> list[str]:
+def reminded(label_days: float, said: Any = (), pushed: float = 30, **extra: Any) -> list[str]:
     gh = FakeGitHub()
     pr = pull(**{"state": "open", "labels": [{"name": "waiting-for-author"}], **extra})
     gh.on("GET", f"{BASE}/pulls", [pr])
     gh.on("GET", COMMENTS, list(said))
+    gh.on("GET", RUNS, {"workflow_runs": [{**held("CI", 5), "created_at": ago(pushed * 24)}]})
     roles(gh, maint="admin")
     when = ago(label_days * 24)
     labelled = {"event": "labeled", "label": {"name": "waiting-for-author"}, "created_at": when}
@@ -583,6 +672,8 @@ def test_quiet_authors_are_reminded_once_when_it_is_their_turn() -> None:
     assert reminded(8, [{**bot, "created_at": ago(24 * 20)}])  # that was another time
     assert not reminded(8, [{"user": {"login": "ana"}, "created_at": ago(24 * 2)}])
     assert "for 9 days" in reminded(20, [{"user": {"login": "ana"}, "created_at": ago(24 * 9)}])[0]
+    assert not reminded(8, pushed=2)  # busy with it, only not done yet
+    assert "for 7 days" in reminded(20, pushed=7)[0]
     assert not reminded(8, labels=[{"name": "needs-review"}])
     assert not reminded(8, user={"login": "maint", "type": "User"})
 

@@ -26,6 +26,7 @@ import re
 import time
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
+from datetime import datetime
 from typing import Any
 
 from . import disclosure
@@ -68,8 +69,10 @@ class State:
 def load(ctx: Context, number: int) -> State:
     """The review state from Pilotfish's own comment (anyone else's is ignored)."""
     for comment in reversed(ctx.comments(number)):
+        if not ctx.marked(comment, REVIEW_MARKER):
+            continue
         match = _STATE_RE.search(str(comment.get("body") or ""))
-        if match and ctx.mine(comment):
+        if match:
             return State.parse(json.loads(match.group(1)))
     return State()
 
@@ -367,8 +370,10 @@ def on_push(ctx: Context, pr: dict[str, Any], same: Sequence[str] = ()) -> None:
             note = (
                 f"Only `{pr['base']['ref']}` was merged in since the `/lgtm`, so it still counts."
             )
+        cleared = [m.by for m in state.lgtms if m.sha not in [head, *same]]
         state.lgtms = [Mark(m.by, head) for m in state.lgtms if m.sha in [head, *same]]
         save(ctx, pr, state, note=note)
+        ask_for_review(ctx, pr, cleared)
     else:
         set_status(ctx, head, summary(state, head, lgtms_needed(ctx, pr)))
 
@@ -390,15 +395,27 @@ def may_review(ctx: Context, actor: str) -> bool:
     return ctx.is_maintainer(actor) or actor.lower() in reviewers  # triage rights aren't enough
 
 
+def arrived(ctx: Context, sha: str) -> datetime | None:
+    """When ``sha`` last became the head of its pull request, by its workflow runs: a commit's
+    own date is whatever its author's computer says. Its first run is from its first push. The
+    pull request's own workflows run again only when it's pushed once more after a force-push,
+    or the pull request is reopened."""
+    runs = ctx.gh.paginate(f"{ctx.gh.base}/actions/runs", key="workflow_runs", head_sha=sha)
+    times = [(run.get("event"), parse_time(run.get("created_at"))) for run in runs]
+    first = min((when for _, when in times if when), default=None)
+    pushes = [when for event, when in times if when and event == "pull_request"]
+    return max([first, *pushes]) if first else None
+
+
 def newer_than_comment(ctx: Context, sha: str) -> str:
     """Why a command can't count for ``sha``: it was pushed after the comment was written, so
-    whoever wrote it hasn't seen it. "" when it can. A commit's first workflow run tells when it
-    arrived; its own date is whatever its author's computer says."""
+    whoever wrote it hasn't seen it. "" when it can."""
     if ctx.said_at is None:
         return ""
-    runs = ctx.gh.paginate(f"{ctx.gh.base}/actions/runs", key="workflow_runs", head_sha=sha)
-    arrived = [when for when in (parse_time(run.get("created_at")) for run in runs) if when]
-    if not arrived or min(arrived) <= ctx.said_at:
+    when = arrived(ctx, sha)
+    if when is None:
+        return "GitHub doesn't show yet when the latest commit arrived. Please comment again soon."
+    if when <= ctx.said_at:
         return ""
     return (
         f"New commits arrived just after your comment (the latest is {sha[:7]} now). Please look "
@@ -451,7 +468,8 @@ def _add_lgtm(ctx: Context, pr: dict[str, Any], state: State, actor: str) -> str
     GitHub refuses to merge while a maintainer's does, whatever they commented since. Returns
     what went wrong with that, or ""."""
     number, head = int(pr["number"]), str(pr["head"]["sha"])
-    others = [mark for mark in state.reviewed(head) if mark.by.lower() != actor.lower()]
+    # Marks for an earlier head don't count, but on_push may still move them to this one.
+    others = [mark for mark in state.lgtms if mark.by.lower() != actor.lower()]
     state.lgtms = [*others, Mark(actor, head)]
     for who, review_id in change_requests(ctx, number).items():
         if who.lower() != actor.lower():

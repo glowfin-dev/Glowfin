@@ -451,7 +451,7 @@ def announce(ctx: Context, tag: str) -> list[int]:
     )
     done = []
     for number in numbers:
-        if any(ctx.mine(c) and marker in str(c.get("body") or "") for c in ctx.comments(number)):
+        if any(ctx.marked(c, marker) for c in ctx.comments(number)):
             continue
         ctx.comment(
             number,

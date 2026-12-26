@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from . import follow
+from . import follow, review
 from .core import Context, is_bot, parse_time, quiet
 from .releases import read_version, release_branch
 
@@ -69,8 +69,8 @@ def claim_of(ctx: Context, issue: dict[str, Any], login: str) -> Claim:
         if event.get("event") == "commented" and when > assigned:
             if actor == key:
                 last = max(last, when)
-            elif actor == ctx.bot_login.lower() and _reminder_marker(key) in str(
-                event.get("body") or ""
+            elif actor == ctx.bot_login.lower() and str(event.get("body") or "").startswith(
+                _reminder_marker(key)
             ):
                 reminded = max(reminded or when, when)
         if event.get("event") == "cross-referenced":
@@ -159,22 +159,23 @@ def remind_authors(ctx: Context) -> list[str]:
         if since is None or ctx.now - since < after or not follow.by_contributor(ctx, pr):
             continue
         comments = ctx.comments(number)
-        answered = _latest(
-            parse_time(c.get("created_at"))
-            for c in comments
-            if str((c.get("user") or {}).get("login", "")).lower() == author.lower()
+        active = _latest(
+            [review.arrived(ctx, str(pr["head"]["sha"]))]  # their latest push
+            + [
+                parse_time(c.get("created_at"))
+                for c in comments
+                if str((c.get("user") or {}).get("login", "")).lower() == author.lower()
+            ]
         )
         reminded = _latest(
-            parse_time(c.get("created_at"))
-            for c in comments
-            if ctx.mine(c) and PULL_REMINDER_MARKER in str(c.get("body") or "")
+            parse_time(c.get("created_at")) for c in comments if ctx.marked(c, PULL_REMINDER_MARKER)
         )
-        if (answered and ctx.now - answered < after) or (reminded and reminded > since):
+        if (active and ctx.now - active < after) or (reminded and reminded > since):
             continue
         ctx.comment(
             number,
             f"{PULL_REMINDER_MARKER}\n@{author}, how is this going? The next step here is yours, "
-            f"and it's been quiet for {(ctx.now - max(since, answered or since)).days} days. If "
+            f"and it's been quiet for {(ctx.now - max(since, active or since)).days} days. If "
             "you need help or more time, just say so here. Questions are always welcome.",
         )
         done.append(f"reminded {author} on #{number}")
@@ -224,9 +225,9 @@ def last_word(ctx: Context, item: dict[str, Any]) -> tuple[str, datetime | None,
             add(comment.get("created_at"), str(comment["user"]["login"]), "commented")
     if "pull_request" in item:
         base = f"{ctx.gh.base}/pulls/{number}"
-        for review in ctx.gh.paginate(f"{base}/reviews"):
-            if not is_bot(review.get("user")):
-                add(review.get("submitted_at"), str(review["user"]["login"]), "reviewed")
+        for given in ctx.gh.paginate(f"{base}/reviews"):
+            if not is_bot(given.get("user")):
+                add(given.get("submitted_at"), str(given["user"]["login"]), "reviewed")
         for comment in ctx.gh.paginate(f"{base}/comments"):
             if not is_bot(comment.get("user")):
                 add(comment.get("created_at"), str(comment["user"]["login"]), "commented")
@@ -336,9 +337,9 @@ def ensure_labels(ctx: Context) -> list[str]:
 def run(ctx: Context) -> list[str]:
     return [
         *ensure_labels(ctx),
-        *follow.sweep(ctx),
-        *remind_authors(ctx),
         *check_claims(ctx),
         *close_needs_info(ctx),
         update_dashboard(ctx),
+        *follow.sweep(ctx),
+        *remind_authors(ctx),
     ]

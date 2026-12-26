@@ -29,7 +29,7 @@ from typing import Any
 from . import disclosure, pace
 from . import review as reviews
 from .branch import earlier_heads
-from .core import Context, is_bot, label_path, parse_time, quiet
+from .core import Context, carry_on, is_bot, label_path, parse_time, quiet, shown
 from .follow import follow
 from .github import GitHubError
 from .issues import Outcome, fail
@@ -124,7 +124,7 @@ def _changelog_problems(
         and PurePosixPath(str(f["filename"])).name != FRAGMENTS_README
     ]
     problems = [
-        f"`{name}` isn't a changelog entry name: use `{folder}/<issue number>.<type>.md`, where "
+        f"`{shown(name)}` isn't a changelog entry name: use `{folder}/<issue number>.<type>.md`, where "
         "the type is added, changed, deprecated, removed, fixed, security or breaking."
         for name in entries
         if not FRAGMENT_RE.match(PurePosixPath(name).name)
@@ -371,7 +371,8 @@ def run_check(ctx: Context, event: dict[str, Any]) -> int:
             handle.write(text + "\n")
     print(text)
     own = frozenset({"pull request"})  # this check, still running
-    follow(ctx, pr, broken=bool(report.problems), ignore=own, ask=True)
+    with carry_on("follow this pull request"):
+        follow(ctx, pr, same, broken=bool(report.problems), ignore=own, ask=True)
     if report.problems:
         return 1
     # This check passes: if CI finished first, nothing else will try the merge.

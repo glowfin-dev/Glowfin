@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -62,6 +64,20 @@ def quiet(login: str) -> str:
     return f"`{login}`"
 
 
+def shown(text: Any) -> str:
+    """Text from a pull request, safe inside a code span of one of Pilotfish's own comments."""
+    return " ".join(str(text).split()).replace("`", "").replace("<!--", "<! --")
+
+
+@contextmanager
+def carry_on(doing: str) -> Iterator[None]:
+    """For work that others don't depend on: a failed request ends it with a warning."""
+    try:
+        yield
+    except (GitHubError, OSError) as exc:  # OSError: the connection
+        print(f"::warning::Couldn't {doing}: {exc}")
+
+
 def is_bot(user: dict[str, Any] | None) -> bool:
     user = user or {}
     return user.get("type") == "Bot" or str(user.get("login", "")).endswith("[bot]")
@@ -117,6 +133,11 @@ class Context:
         login = str((comment.get("user") or {}).get("login") or "")
         return login.lower() == self.bot_login.lower()
 
+    def marked(self, comment: dict[str, Any], marker: str) -> bool:
+        """Whether this is the comment Pilotfish keeps under ``marker``. It has to start with it:
+        further down, a comment can quote what someone else wrote."""
+        return self.mine(comment) and str(comment.get("body") or "").startswith(marker)
+
     def comments(self, number: int) -> list[dict[str, Any]]:
         return list(self.gh.paginate(f"{self.gh.base}/issues/{number}/comments"))
 
@@ -127,7 +148,7 @@ class Context:
         """Edit Pilotfish's comment that carries ``marker``, or post one (when ``create``)."""
         text = f"{marker}\n{body}"
         for existing in reversed(self.comments(number)):
-            if self.mine(existing) and marker in str(existing.get("body") or ""):
+            if self.marked(existing, marker):
                 if existing.get("body") != text:
                     self.gh.patch(
                         f"{self.gh.base}/issues/comments/{existing['id']}", {"body": text}

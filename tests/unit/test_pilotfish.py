@@ -15,7 +15,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / ".github" / "pilotfish"))
 
-from pilotfish import daily, issues, pace, pulls, releases, review  # noqa: E402
+from pilotfish import daily, follow, issues, pace, pulls, releases, review  # noqa: E402
 from pilotfish.__main__ import on_comment  # noqa: E402
 from pilotfish.config import Config, load  # noqa: E402
 from pilotfish.core import Context, parse_commands  # noqa: E402
@@ -32,6 +32,7 @@ def _private_job_summary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     """Keep the pull request check's summary out of the real CI job summary."""
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
     monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "file")  # and git off the network
+    monkeypatch.setattr(follow, "_MERGEABLE_SECONDS", 0)
 
 
 class FakeGitHub:
@@ -1691,8 +1692,10 @@ def test_new_commits_clear_both_lgtms() -> None:
     review.lgtm(two(gh), PR_THREAD, "mentor", "")
     gh.pr["head"]["sha"] = "head2"
     review.lgtm(two(gh), PR_THREAD, "mentor", "")  # before the check has seen the push
-    assert [m.by for m in review.load(two(gh), 40).lgtms] == ["mentor"]
+    assert [m.by for m in review.load(two(gh), 40).reviewed("head2")] == ["mentor"]
+    assert "from 1 more, besides `mentor`" in review.try_merge(two(gh), 40)
     review.on_push(two(gh), gh.pr)
+    assert [m.by for m in review.load(two(gh), 40).lgtms] == ["mentor"]
     assert gh.status()["description"] == "Waiting for /lgtm (1 of 2) and /approve"
 
 

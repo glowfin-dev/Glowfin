@@ -19,7 +19,8 @@ from typing import Any
 
 from . import disclosure
 from . import review as reviews
-from .core import Context, is_bot, label_path, parse_time
+from .branch import earlier_heads
+from .core import Context, carry_on, is_bot, label_path, parse_time, shown
 from .github import GitHubError
 from .issues import search
 
@@ -28,7 +29,8 @@ THANKS_MARKER = "<!-- pilotfish:thanks -->"
 _STANDING = "<!-- pilotfish:conflicts-standing -->"
 _FAILED = frozenset({"failure", "timed_out"})
 _THANK_WITHIN = timedelta(days=1)
-_MERGEABLE_SECONDS = 3.0  # GitHub works out "mergeable" after the first time it's asked
+_MERGEABLE_TRIES = 3
+_MERGEABLE_SECONDS = 3.0
 
 
 def by_contributor(ctx: Context, pr: dict[str, Any]) -> bool:
@@ -36,6 +38,18 @@ def by_contributor(ctx: Context, pr: dict[str, Any]) -> bool:
     author = str(pr["user"]["login"])
     ours = is_bot(pr.get("user")) or author in disclosure.SKIPPED_BOTS
     return not ours and not ctx.is_maintainer(author)
+
+
+def _settled(ctx: Context, pr: dict[str, Any]) -> dict[str, Any]:
+    """The pull request with ``mergeable`` known, if GitHub gets there soon: it works that out
+    after a push, once someone asks."""
+    for attempt in range(_MERGEABLE_TRIES):
+        if pr.get("mergeable") is not None or pr.get("state") == "closed":
+            break
+        if attempt:
+            time.sleep(_MERGEABLE_SECONDS)
+        pr = dict(ctx.gh.get(f"{ctx.gh.base}/pulls/{pr['number']}"))
+    return pr
 
 
 def _only_commands(body: Any) -> bool:
@@ -46,21 +60,16 @@ def _only_commands(body: Any) -> bool:
 # --- whose turn it is ---------------------------------------------------------------------------
 
 
-def _seen_all(commits: list[dict[str, Any]], review: dict[str, Any]) -> bool:
-    """Whether ``review`` was of the code as it is now: nothing but the base came in since."""
-    shas = [str(commit["sha"]) for commit in commits]
-    seen = str(review.get("commit_id"))
-    if seen not in shas:  # force-pushed away
-        return False
-    return all(len(commit.get("parents") or []) > 1 for commit in commits[shas.index(seen) + 1 :])
-
-
 def whose_turn(
-    ctx: Context, pr: dict[str, Any], broken: bool = False, ignore: frozenset[str] = frozenset()
+    ctx: Context,
+    pr: dict[str, Any],
+    same: list[str],
+    broken: bool = False,
+    ignore: frozenset[str] = frozenset(),
 ) -> tuple[str, list[str]]:
     """``"author"``, ``"reviewer"`` or ``""`` (nobody's in particular), and the reviewers who
-    haven't seen what the author pushed after their review. ``broken``: the pull request check
-    found problems."""
+    haven't seen what the author pushed after their review. ``same``: the earlier heads with the
+    same change (branch.py). ``broken``: the pull request check found problems."""
     number, head = int(pr["number"]), str(pr["head"]["sha"])
     author = str(pr["user"]["login"]).lower()
     labels = {str(label["name"]) for label in pr.get("labels") or []}
@@ -80,15 +89,14 @@ def whose_turn(
         login = str((review.get("user") or {}).get("login") or "")
         if login and login.lower() not in happy | {author} and reviews.may_review(ctx, login):
             newest[login] = review
-    asked = {
-        who: review
+    seen = {
+        who: review.get("state")
         for who, review in newest.items()
-        if review.get("state") in ("CHANGES_REQUESTED", "COMMENTED")
+        if review.get("commit_id") in [head, *same]
     }
-    commits = ctx.gh.paginate(f"{ctx.gh.base}/pulls/{number}/commits") if asked else []
-    current = [review for review in asked.values() if _seen_all(commits, review)]
-    if not current:
-        return "reviewer", list(asked)
+    if not {"CHANGES_REQUESTED", "COMMENTED"} & set(seen.values()):
+        behind = [who for who in newest if who not in seen]
+        return "reviewer", [who for who in behind if newest[who].get("state") != "DISMISSED"]
 
     words = [
         (str(said.get("created_at") or said.get("submitted_at") or ""), said["user"]["login"])
@@ -103,14 +111,20 @@ def whose_turn(
 def follow(
     ctx: Context,
     pr: dict[str, Any],
+    same: list[str] | None = None,
     broken: bool = False,
     ignore: frozenset[str] = frozenset(),
     ask: bool = False,
 ) -> None:
     """Put the label on that says whose turn it is, and ``ask`` reviewers to look again."""
-    if pr.get("state") == "closed" or not by_contributor(ctx, pr):
+    if not by_contributor(ctx, pr):
         return
-    turn, again = whose_turn(ctx, pr, broken, ignore)
+    pr = _settled(ctx, pr)
+    if pr.get("state") == "closed" or pr.get("mergeable") is None:
+        return  # a later look knows more; until then the labels stay
+    if same is None:
+        same = earlier_heads(ctx, pr)
+    turn, again = whose_turn(ctx, pr, same, broken, ignore)
     number, rules = int(pr["number"]), ctx.config.review
     if ask:
         reviews.ask_for_review(ctx, pr, again)
@@ -147,9 +161,8 @@ def tests_finished(ctx: Context, run: dict[str, Any], numbers: list[int]) -> Non
             ctx.upsert_comment(number, marker, f"The tests pass on {sha[:7]} now.", create=False)
             continue
         jobs = ctx.gh.paginate(f"{ctx.gh.base}/actions/runs/{run['id']}/jobs", key="jobs")
-        # The names come from the pull request's own workflow files: nothing in them may count.
         failed = [
-            f"- [`{str(job.get('name')).replace('`', '')[:100]}`]({job.get('html_url')})"
+            f"- [`{shown(job.get('name'))[:100]}`]({job.get('html_url')})"
             for job in jobs
             if job.get("conclusion") in _FAILED
         ]
@@ -167,7 +180,7 @@ def tests_finished(ctx: Context, run: dict[str, Any], numbers: list[int]) -> Non
 def tell_conflicts(ctx: Context, pr: dict[str, Any]) -> None:
     """Tell the author when the branch gets conflicts, and take that back once they're gone."""
     number, base = int(pr["number"]), str(pr["base"]["ref"])
-    told = [c for c in ctx.comments(number) if ctx.mine(c) and CONFLICTS_MARKER in str(c["body"])]
+    told = [c for c in ctx.comments(number) if ctx.marked(c, CONFLICTS_MARKER)]
     standing = told[-1] if told and _STANDING in str(told[-1]["body"]) else None
     if pr.get("mergeable") is False and standing is None and not pr.get("draft"):
         ctx.comment(
@@ -185,21 +198,18 @@ def tell_conflicts(ctx: Context, pr: dict[str, Any]) -> None:
 
 def sweep(ctx: Context) -> list[str]:
     """Once an hour: everything about the open pull requests that no event tells Pilotfish."""
-    done = []
-    for item in ctx.gh.paginate(f"{ctx.gh.base}/pulls", state="open"):
-        number = int(item["number"])
-        try:
+    done: list[str] = []
+    items: list[dict[str, Any]] = []
+    with carry_on("list the open pull requests"):
+        items = ctx.gh.paginate(f"{ctx.gh.base}/pulls", state="open")
+    for item in items:
+        with carry_on(f"follow #{item['number']}"):
             if by_contributor(ctx, item):
-                pr = dict(ctx.gh.get(f"{ctx.gh.base}/pulls/{number}"))
-                if pr.get("mergeable") is None:
-                    time.sleep(_MERGEABLE_SECONDS)
-                    pr = dict(ctx.gh.get(f"{ctx.gh.base}/pulls/{number}"))
+                pr = _settled(ctx, item)  # the list leaves "mergeable" out
                 tell_conflicts(ctx, pr)
                 follow(ctx, pr)
-            reviews.merge_ready(ctx, [number])
-            done.append(f"looked at #{number}")
-        except GitHubError as exc:  # the others still get their turn
-            print(f"::warning::Couldn't follow #{number}: {exc}")
+            reviews.merge_ready(ctx, [int(item["number"])])
+            done.append(f"looked at #{item['number']}")
     return done
 
 
@@ -212,31 +222,30 @@ def thank(ctx: Context) -> list[str]:
     one."""
     text = ctx.config.pulls.first_merge_text
     done: list[str] = []
-    if not text:
-        return done
-    closed = ctx.gh.paginate(
-        f"{ctx.gh.base}/pulls", limit=50, state="closed", sort="updated", direction="desc"
-    )
+    closed: list[dict[str, Any]] = []
+    if text:
+        with carry_on("list the merged pull requests"):
+            closed = ctx.gh.paginate(
+                f"{ctx.gh.base}/pulls", limit=50, state="closed", sort="updated", direction="desc"
+            )
     for pr in closed:
-        merged, number = parse_time(pr.get("merged_at")), int(pr["number"])
-        if merged is None or ctx.now - merged > _THANK_WITHIN or not by_contributor(ctx, pr):
+        merged, author = parse_time(pr.get("merged_at")), str(pr["user"]["login"])
+        if merged is None or ctx.now - merged > _THANK_WITHIN:
             continue
-        author = str(pr["user"]["login"])
-        try:
-            if _thanked(ctx, number, merged):
+        with carry_on(f"thank {author} on #{pr['number']}"):
+            if not by_contributor(ctx, pr) or _thanked(ctx, int(pr["number"]), merged):
                 continue
             earlier, _ = search(ctx, f"is:pr is:merged author:{author} merged:<{pr['merged_at']}")
             if earlier == 0:
-                ctx.comment(number, f"{THANKS_MARKER}\n{text.replace('{author}', '@' + author)}")
-                done.append(f"thanked {author} on #{number}")
-        except GitHubError as exc:  # the release pull request, updated next, matters more
-            print(f"::warning::Couldn't thank {author} on #{number}: {exc}")
+                said = text.replace("{author}", f"@{author}")
+                ctx.comment(int(pr["number"]), f"{THANKS_MARKER}\n{said}")
+                done.append(f"thanked {author} on #{pr['number']}")
     return done
 
 
 def _thanked(ctx: Context, number: int, merged: datetime) -> bool:
     for comment in ctx.comments(number):
-        if ctx.mine(comment) and THANKS_MARKER in str(comment.get("body") or ""):
+        if ctx.marked(comment, THANKS_MARKER):
             return True
         said, user = parse_time(comment.get("created_at")), comment.get("user") or {}
         if said and said >= merged and not is_bot(user) and ctx.is_maintainer(str(user["login"])):

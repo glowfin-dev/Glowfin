@@ -26,7 +26,7 @@ from typing import Any
 
 from . import daily, follow, issues, pulls, releases, review
 from .config import load
-from .core import MARKER, Context, is_bot, label_path, parse_commands, parse_time
+from .core import MARKER, Context, carry_on, is_bot, label_path, parse_commands, parse_time
 from .github import GitHub, GitHubError
 from .issues import Outcome, fail
 
@@ -105,10 +105,10 @@ def run(ctx: Context, event_name: str, event: dict[str, Any]) -> int:
         print(releases.tag_release(ctx, event["pull_request"]))
     elif event_name == "push":
         branch = os.environ.get("GITHUB_REF_NAME", "")
-        if branch == "main":
-            print("\n".join(follow.thank(ctx)))
         if branch == "main" or branch.startswith("release/"):
             print(releases.sync_release_pr(ctx, branch)[1])
+        if branch == "main":
+            print("\n".join(follow.thank(ctx)))
     elif event_name == "workflow_run":
         run_info = event.get("workflow_run") or {}
         passed = run_info.get("conclusion") == "success"
@@ -118,11 +118,13 @@ def run(ctx: Context, event_name: str, event: dict[str, Any]) -> int:
                 print("Announced on", releases.announce(ctx, tag))
         elif run_info.get("event") == "pull_request":
             numbers = review.pulls_for_run(ctx, run_info)
-            follow.tests_finished(ctx, run_info, numbers)
+            with carry_on("tell the author about the tests"):
+                follow.tests_finished(ctx, run_info, numbers)
             if passed:  # merge what's reviewed
                 review.merge_ready(ctx, numbers)
             for number in numbers:
-                follow.follow(ctx, dict(ctx.gh.get(f"{ctx.gh.base}/pulls/{number}")))
+                with carry_on(f"follow #{number}"):
+                    follow.follow(ctx, dict(ctx.gh.get(f"{ctx.gh.base}/pulls/{number}")))
     elif event_name in ("schedule", "workflow_dispatch"):
         chosen = os.environ.get("PILOTFISH_DISPATCH")
         if chosen == "release":
