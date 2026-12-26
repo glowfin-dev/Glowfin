@@ -9,15 +9,15 @@ import {
   type UseQueryResult,
 } from "@tanstack/react-query";
 
-import { api } from "../lib/api";
+import { api, retryInterval } from "../lib/api";
 import { isIndexing } from "../lib/repos";
 import type { AddRepoRequest, Repo } from "../lib/types";
 
 const REPOS_KEY = ["repos"] as const;
 
-/** How often to refresh: quickly while a repo is being indexed, slowly while one is only being
- * embedded (it can be used meanwhile), not at all otherwise. */
-function refreshEvery(repos: Repo[]): number | false {
+/** Refresh quickly during indexing and slowly during embedding or a server outage. */
+function refreshEvery(repos: Repo[], error: Error | null): number | false {
+  if (error) return retryInterval(error);
   if (repos.some((r) => r.status === "pending" || r.status === "indexing"))
     return 1500;
   return repos.some(isIndexing) ? 5000 : false;
@@ -27,9 +27,7 @@ export function useRepos(): UseQueryResult<Repo[]> {
   return useQuery({
     queryKey: REPOS_KEY,
     queryFn: api.listRepos,
-    // Stop polling while requests fail (a server that now wants a token, or one that stopped).
-    refetchInterval: (query) =>
-      query.state.error ? false : refreshEvery(query.state.data ?? []),
+    refetchInterval: ({ state }) => refreshEvery(state.data ?? [], state.error),
   });
 }
 
@@ -38,10 +36,8 @@ export function useRepo(id: string | undefined): UseQueryResult<Repo> {
     queryKey: ["repo", id],
     queryFn: () => api.getRepo(id as string),
     enabled: Boolean(id),
-    refetchInterval: (query) =>
-      query.state.data && !query.state.error
-        ? refreshEvery([query.state.data])
-        : false,
+    refetchInterval: ({ state }) =>
+      refreshEvery(state.data ? [state.data] : [], state.error),
   });
 }
 

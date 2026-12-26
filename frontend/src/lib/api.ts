@@ -30,6 +30,18 @@ export class ApiError extends Error {
   }
 }
 
+export function isNotFound(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 404;
+}
+
+/** Poll slowly after a dropped connection or server error. Repeating a missing or
+ * unauthorised request won't help, and a 401 would keep reopening the token prompt. */
+export function retryInterval(error: Error | null): number | false {
+  if (!error) return false;
+  if (error instanceof ApiError && error.status < 500) return false;
+  return 5000;
+}
+
 /** The human-readable message of a FastAPI error body (`{"detail": ...}`), or the raw text. */
 export function errorMessage(text: string, fallback: string): string {
   try {

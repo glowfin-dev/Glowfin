@@ -47,7 +47,7 @@ import {
 import { useRepo } from "../hooks/useRepos";
 import { useShortcuts } from "../hooks/useShortcuts";
 import { claimId, claimsOf, fromStored, type Claim } from "../lib/answer";
-import { api } from "../lib/api";
+import { api, isNotFound } from "../lib/api";
 import type { BriefsNav, MapNav, ToursNav } from "../lib/nav";
 import { indexPercent, shortSha } from "../lib/repos";
 import { readPref, writePref } from "../lib/storage";
@@ -71,6 +71,23 @@ import { useChatStreams, type LiveTurn } from "../state/chatStreams";
 import { useShell } from "../state/shell";
 
 // --- Repository not ready -------------------------------------------------------------------
+
+function ConnectionError({ retry }: { retry: () => void }) {
+  return (
+    <div className="mx-auto flex max-w-md flex-col items-center gap-3 px-6 py-20 text-center">
+      <p role="alert" className="text-text-soft">
+        Can't reach the server.
+      </p>
+      <button
+        type="button"
+        onClick={() => retry()}
+        className="btn-secondary rounded-lg"
+      >
+        Try again
+      </button>
+    </div>
+  );
+}
 
 function NotReady({ repo }: { repo: Repo }) {
   const queryClient = useQueryClient();
@@ -610,6 +627,8 @@ function BriefView({
   ]);
 
   if (conversationId && conversation.isError && !live) {
+    if (!isNotFound(conversation.error))
+      return <ConnectionError retry={conversation.refetch} />;
     return (
       <div className="mx-auto flex max-w-md flex-col items-center gap-3 px-6 py-20 text-center">
         <p className="text-text-soft">This brief doesn't exist any more.</p>
@@ -821,6 +840,8 @@ function Briefs({ repoId }: { repoId: string }) {
   };
 
   if (repoQuery.isError) {
+    if (!isNotFound(repoQuery.error))
+      return <ConnectionError retry={repoQuery.refetch} />;
     return (
       <div className="mx-auto flex max-w-md flex-col items-center gap-3 px-6 py-20 text-center">
         <FolderGit2
