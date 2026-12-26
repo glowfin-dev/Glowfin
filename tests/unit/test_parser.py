@@ -160,6 +160,12 @@ def test_imports_per_language(parser: TreeSitterParser) -> None:
             "class Foo {\n  int greet(String n) { return 1; }\n}\n",
             {"Foo", "Foo.greet"},
         ),
+        (
+            "julia",
+            "a.jl",
+            "struct Foo\n    name::String\nend\n\nfunction greet(f::Foo)\n    return helper(f.name)\nend\n",
+            {"Foo", "greet"},
+        ),
     ],
 )
 def test_more_languages(
@@ -167,6 +173,73 @@ def test_more_languages(
 ) -> None:
     names = set(_defs(parser.parse_file(path, source, language)))
     assert expected <= names
+
+
+def test_julia_module_struct_short_form_and_calls(parser: TreeSitterParser) -> None:
+    source = """\
+module Demo
+
+struct Greeter
+    name::String
+end
+
+function greet(g::Greeter)
+    return helper(g.name)
+end
+
+greet(name::String) = helper(name)
+
+helper(name) = uppercase(name)
+
+function main()
+    greet(Greeter("Ada"))
+end
+
+end
+"""
+    parsed = parser.parse_file("demo.jl", source, "julia")
+    defs = _defs(parsed)
+
+    assert defs["Demo"].kind == "module"  # type: ignore[attr-defined]
+    assert defs["Demo.Greeter"].kind == "struct"  # type: ignore[attr-defined]
+    assert defs["Demo.Greeter"].parent == "Demo"  # type: ignore[attr-defined]
+    assert defs["Demo.helper"].kind == "function"  # type: ignore[attr-defined]
+    # Multiple dispatch: two methods named greet are overloads of one name.
+    overloads = [d for d in parsed.walk() if d.qualified_name == "Demo.greet"]
+    assert len(overloads) == 2
+    assert all(d.kind == "function" for d in overloads)
+
+    referenced = {ref.name for ref in parsed.references}
+    assert {"helper", "greet", "uppercase"} <= referenced
+
+
+def test_julia_parametric_primitive_where_and_operator_forms(parser: TreeSitterParser) -> None:
+    source = """\
+struct Point{T} <: AbstractPoint
+    x::T
+end
+
+primitive type Handle 64 end
+
+greet(g::Point) where {T} = helper(g)
+
+function +(a::Point, b::Point)
+    return a
+end
+
+value = 1
+"""
+    parsed = parser.parse_file("forms.jl", source, "julia")
+    defs = _defs(parsed)
+
+    assert defs["Point"].kind == "struct"  # type: ignore[attr-defined]
+    assert defs["Handle"].kind == "type"  # type: ignore[attr-defined]
+    assert defs["greet"].kind == "function"  # type: ignore[attr-defined]
+    assert defs["+"].kind == "function"  # type: ignore[attr-defined]
+    assert "value" not in defs  # a plain assignment is not a definition
+
+    referenced = {ref.name for ref in parsed.references}
+    assert referenced == {"helper"}  # definition names are not calls to themselves
 
 
 def test_objective_c_definitions_and_message_sends(parser: TreeSitterParser) -> None:
