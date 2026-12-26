@@ -199,3 +199,73 @@ def test_walker_skips_minified_files_outside_git(tmp_path: Path) -> None:
     _write(tmp_path, "src/vendor.bundle.js", _MINIFIED)
     paths = {f.path for f in GitWalker(tmp_path).walk()}
     assert paths == {"src/app.js"}
+
+
+def test_detect_language_dockerfile_and_text_variants() -> None:
+    assert walker.detect_language("Dockerfile.foo") == "dockerfile"
+    assert walker.detect_language("foo.dockerfile") == "dockerfile"
+    assert walker.detect_language("containerfile.bar") == "dockerfile"
+    assert walker.detect_language("README") == "text"
+    assert walker.detect_language("CONTRIBUTING") == "text"
+    assert walker.detect_language("INSTALL") == "text"
+
+
+def test_gitwalker_requires_directory(tmp_path: Path) -> None:
+    with pytest.raises(NotADirectoryError):
+        GitWalker(tmp_path / "missing")
+
+
+def test_languages_whitelist_skips_other_code(tmp_path: Path) -> None:
+    _write(tmp_path, "a.py", "x = 1\n")
+    _write(tmp_path, "b.go", "package main\n")
+    langs = {f.path: f.language for f in GitWalker(tmp_path, include_docs=False, languages={"go"}).walk()}
+    assert langs == {"b.go": "go"}
+
+
+def test_oversized_json_and_notebook_are_skipped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(walker, "MAX_JSON_BYTES", 1)
+    monkeypatch.setattr(walker, "MAX_NOTEBOOK_BYTES", 1)
+    _write(tmp_path, "big.json", "{" + " " * 10 + "}")
+    _write(tmp_path, "big.ipynb", '{"cells":[]}' + " " * 10)
+    paths = {f.path for f in GitWalker(tmp_path).walk()}
+    assert "big.json" not in paths
+    assert "big.ipynb" not in paths
+
+
+def test_binary_file_is_skipped(tmp_path: Path) -> None:
+    (tmp_path / "bin.py").write_bytes(b"x = 1\n\x00\n")
+    paths = {f.path for f in GitWalker(tmp_path, include_docs=False).walk()}
+    assert "bin.py" not in paths
+
+
+def test_unreadable_exclude_is_skipped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import shutil
+
+    (tmp_path / ".git" / "info").mkdir(parents=True)
+    (tmp_path / ".git" / "info" / "exclude").write_text("scratch.py\n")
+
+    def boom(*args: object, **kwargs: object) -> None:
+        raise OSError("boom")
+
+    monkeypatch.setattr(shutil, "copyfile", boom)
+    walker._unignored_files(tmp_path, tmp_path)
+
+
+def test_git_path_skips_symlinks_and_ignored_parents(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(walker, "git_files", lambda root: ["link.py", "build/out.py"])
+    target = tmp_path / "target.py"
+    target.write_text("x = 1\n")
+    (tmp_path / "link.py").symlink_to(target)
+    (tmp_path / "build").mkdir()
+    (tmp_path / "build" / "out.py").write_text("x = 1\n")
+    ignore = walker.IgnoreFilter()
+    result = list(walker.iter_repo_files(tmp_path, ignore))
+    assert result == []
+
+
+def test_fs_walk_skips_symlinks(tmp_path: Path) -> None:
+    target = tmp_path / "target.py"
+    target.write_text("x = 1\n")
+    (tmp_path / "link.py").symlink_to(target)
+    paths = {f.path for f in GitWalker(tmp_path, include_docs=False).walk()}
+    assert "link.py" not in paths
