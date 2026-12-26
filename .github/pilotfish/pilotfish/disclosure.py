@@ -95,7 +95,7 @@ def find_ai_marks(commits: list[dict[str, Any]], head_ref: str, author: str) -> 
     if _AGENT_LOGIN_RE.search(author) and author.endswith("[bot]"):
         marks.append(f"the pull request was opened by `{author}`")
     if _AGENT_BRANCH_RE.match(head_ref):
-        marks.append(f"the branch is named `{head_ref}`")
+        marks.append(f"the branch is named `{shown(head_ref)}`")
     for entry in commits:
         sha = str(entry.get("sha", ""))[:7]
         commit = entry.get("commit") or {}

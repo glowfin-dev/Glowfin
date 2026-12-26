@@ -30,7 +30,7 @@ from datetime import datetime
 from typing import Any
 
 from . import disclosure
-from .core import Context, label_path, parse_time, quiet
+from .core import Context, carry_on, label_path, parse_time, quiet, shown
 from .github import GitHubError
 from .issues import Outcome, fail
 
@@ -51,6 +51,7 @@ class State:
     lgtms: list[Mark] = field(default_factory=list)  # one per person
     approved: Mark | None = None
     hold: Mark | None = None
+    base: str = ""  # the branch the pull request went into when this was given
 
     @classmethod
     def parse(cls, data: dict[str, Any]) -> State:
@@ -59,7 +60,12 @@ class State:
 
         # "lgtm" is how one was kept before a pull request could need two.
         lgtms = [mark(value) for value in [data.get("lgtm"), *(data.get("lgtms") or [])]]
-        return cls([m for m in lgtms if m], mark(data.get("approved")), mark(data.get("hold")))
+        return cls(
+            [m for m in lgtms if m],
+            mark(data.get("approved")),
+            mark(data.get("hold")),
+            str(data.get("base") or ""),
+        )
 
     def reviewed(self, head: str) -> list[Mark]:
         """The ``/lgtm`` marks for this commit; those for earlier ones no longer count."""
@@ -75,6 +81,15 @@ def load(ctx: Context, number: int) -> State:
         if match:
             return State.parse(json.loads(match.group(1)))
     return State()
+
+
+def current(ctx: Context, pr: dict[str, Any]) -> State:
+    """The review state as far as it still holds. Into another branch, the same commits bring
+    in something else, so an earlier review doesn't cover them."""
+    state = load(ctx, int(pr["number"]))
+    if state.base not in ("", str(pr["base"]["ref"])):
+        state = State(hold=state.hold)
+    return state
 
 
 def lgtms_needed(ctx: Context, pr: dict[str, Any]) -> int:
@@ -103,6 +118,7 @@ def save(ctx: Context, pr: dict[str, Any], state: State, note: str = "") -> None
     """Record the state: the review comment, the labels and the commit status."""
     number = int(pr["number"])
     head = str(pr["head"]["sha"])
+    state.base = str(pr["base"]["ref"])
     data = json.dumps(asdict(state), separators=(",", ":"))
     needed, reviewed = lgtms_needed(ctx, pr), state.reviewed(head)
     count = f"LGTM ({len(reviewed)} of {needed})" if needed > 1 else "LGTM"
@@ -125,7 +141,7 @@ def save(ctx: Context, pr: dict[str, Any], state: State, note: str = "") -> None
             *([note, ""] if note else []),
             f"I merge this once it has `/lgtm` (from {who} than the author) and "
             "`/approve` (from a maintainer), no `/hold`, and every check has passed. New commits "
-            "need a new `/lgtm`.",
+            f"need a new `/lgtm`, unless they only bring in `{state.base}`.",
         ]
     )
     ctx.upsert_comment(number, REVIEW_MARKER, body)
@@ -234,13 +250,13 @@ def blockers(
         found.append(f"conflicts with `{pr['base']['ref']}` (`/update` can't fix them; rebase)")
     failed, running, missing = checks(ctx, head, ignore)
     if failed:
-        found.append("failing checks: " + ", ".join(f"`{n}`" for n in failed))
+        found.append("failing checks: " + ", ".join(f"`{shown(n)}`" for n in failed))
     if running:
-        found.append("checks still running: " + ", ".join(f"`{n}`" for n in running))
+        found.append("checks still running: " + ", ".join(f"`{shown(n)}`" for n in running))
     if missing:
         found.append(
             "checks that haven't run yet: "
-            + ", ".join(f"`{n}`" for n in missing)
+            + ", ".join(f"`{shown(n)}`" for n in missing)
             + " (a maintainer or reviewer comments `/test` to run them)"
         )
     return found
@@ -269,7 +285,7 @@ def try_merge(ctx: Context, number: int, ignore: frozenset[str] = frozenset()) -
         return "It's merged already."
     if pr.get("state") != "open":
         return "It's closed."
-    state = load(ctx, number)
+    state = current(ctx, pr)
     found = blockers(ctx, pr, state, ignore)
     if found:
         return "I'll merge it once these are sorted:\n\n" + "\n".join(f"- {b}" for b in found)
@@ -304,8 +320,9 @@ def try_merge(ctx: Context, number: int, ignore: frozenset[str] = frozenset()) -
                     f"GitHub didn't let me merge it: this branch is behind `{base}`, which has "
                     f"changed workflow files since ({listed}). Merging it would bring those in, "
                     "and I'm not allowed to change workflow files. Merge "
-                    f"`{base}` into the branch (or press **Update branch**) and give it a new "
-                    "`/lgtm`, or a maintainer can merge it by hand."
+                    f"`{base}` into the branch (or press **Update branch**): every `/lgtm` stays, "
+                    "and I try again once the tests have passed. A maintainer can also merge it "
+                    "by hand."
                 )
             return f"GitHub didn't let me merge it: {exc.message}"
     return "GitHub didn't let me merge it."
@@ -335,7 +352,7 @@ def merge_ready(ctx: Context, numbers: list[int], ignore: frozenset[str] = froze
         pr = dict(ctx.gh.get(f"{ctx.gh.base}/pulls/{number}"))
         if pr.get("state") != "open":
             continue
-        if summary(load(ctx, number), str(pr["head"]["sha"]), lgtms_needed(ctx, pr)):
+        if summary(current(ctx, pr), str(pr["head"]["sha"]), lgtms_needed(ctx, pr)):
             continue
         said = try_merge(ctx, number, ignore)
         print(f"#{number}: {said.splitlines()[0]}")
@@ -359,23 +376,28 @@ def pulls_for_run(ctx: Context, run: dict[str, Any]) -> list[int]:
     return numbers
 
 
-def on_push(ctx: Context, pr: dict[str, Any], same: Sequence[str] = ()) -> None:
+def on_push(ctx: Context, pr: dict[str, Any], same: Sequence[str] | None = ()) -> None:
     """New commits on a pull request: an earlier /lgtm no longer covers the code, unless it was
-    for one of the ``same`` heads, which only lacked what is new on the base (branch.py)."""
-    state = load(ctx, int(pr["number"]))
-    head = str(pr["head"]["sha"])
-    if state.reviewed(head) != state.lgtms:
-        note = "New commits arrived after the `/lgtm`: it needs a new one."
-        if all(mark.sha in [head, *same] for mark in state.lgtms):
-            note = (
-                f"Only `{pr['base']['ref']}` was merged in since the `/lgtm`, so it still counts."
-            )
-        cleared = [m.by for m in state.lgtms if m.sha not in [head, *same]]
-        state.lgtms = [Mark(m.by, head) for m in state.lgtms if m.sha in [head, *same]]
-        save(ctx, pr, state, note=note)
-        ask_for_review(ctx, pr, cleared)
-    else:
+    for one of the ``same`` heads, which only lacked what is new on the base (branch.py). None:
+    that isn't known yet, so the earlier ones stay for a later run, and don't count until then."""
+    before, state = load(ctx, int(pr["number"])), current(ctx, pr)
+    head, base = str(pr["head"]["sha"]), str(pr["base"]["ref"])
+    moved = before.base not in ("", base) and (before.lgtms or before.approved)
+    if not moved and (same is None or state.reviewed(head) == state.lgtms):
         set_status(ctx, head, summary(state, head, lgtms_needed(ctx, pr)))
+        return
+    covered = [head, *(same or [])]
+    cleared = [mark.by for mark in before.lgtms if moved or mark.sha not in covered]
+    state.lgtms = [Mark(mark.by, head) for mark in state.lgtms if mark.sha in covered]
+    if moved:
+        note = f"This goes into `{base}` now, not `{before.base}`: it needs a new review."
+    elif cleared:
+        note = "New commits arrived after the `/lgtm`: it needs a new one."
+    else:
+        note = f"Only `{base}` was merged in since the `/lgtm`, so it still counts."
+    # Before saving: that changes labels, which starts a new run that cancels this one.
+    ask_for_review(ctx, pr, cleared)
+    save(ctx, pr, state, note=note)
 
 
 # --- commands ---------------------------------------------------------------------------------
@@ -395,24 +417,36 @@ def may_review(ctx: Context, actor: str) -> bool:
     return ctx.is_maintainer(actor) or actor.lower() in reviewers  # triage rights aren't enough
 
 
-def arrived(ctx: Context, sha: str) -> datetime | None:
-    """When ``sha`` last became the head of its pull request, by its workflow runs: a commit's
-    own date is whatever its author's computer says. Its first run is from its first push. The
-    pull request's own workflows run again only when it's pushed once more after a force-push,
-    or the pull request is reopened."""
+def test_runs(ctx: Context, sha: str) -> list[dict[str, Any]]:
+    """The runs of the pull request's own workflows on a commit."""
     runs = ctx.gh.paginate(f"{ctx.gh.base}/actions/runs", key="workflow_runs", head_sha=sha)
-    times = [(run.get("event"), parse_time(run.get("created_at"))) for run in runs]
-    first = min((when for _, when in times if when), default=None)
-    pushes = [when for event, when in times if when and event == "pull_request"]
-    return max([first, *pushes]) if first else None
+    return [run for run in runs if run.get("event") == "pull_request"]
 
 
-def newer_than_comment(ctx: Context, sha: str) -> str:
-    """Why a command can't count for ``sha``: it was pushed after the comment was written, so
-    whoever wrote it hasn't seen it. "" when it can."""
+def arrived(ctx: Context, pr: dict[str, Any]) -> datetime | None:
+    """When the latest commit was last pushed, from the push history GitHub keeps of a branch,
+    or None while that doesn't show it yet. A commit's own date is whatever its author's
+    computer says."""
+    sha, branch = str(pr["head"]["sha"]), f"refs/heads/{pr['head']['ref']}"
+    repo = (pr["head"].get("repo") or {}).get("full_name")
+    pushes: list[dict[str, Any]] | None = None
+    if repo:
+        with carry_on(f"read the pushes to {repo}"):
+            pushes = ctx.gh.get(f"/repos/{repo}/activity", ref=branch, per_page=1) or []
+    if pushes is not None:
+        newest = pushes[0] if pushes else {}
+        return parse_time(newest.get("timestamp")) if newest.get("after") == sha else None
+    # Without it (the fork is gone, for example), the tests tell: they start for each push.
+    times = [parse_time(run.get("created_at")) for run in test_runs(ctx, sha)]
+    return max((when for when in times if when), default=None)
+
+
+def newer_than_comment(ctx: Context, pr: dict[str, Any]) -> str:
+    """Why a command can't count for the latest commit: it was pushed after the comment was
+    written, so whoever wrote it hasn't seen it. "" when it can."""
     if ctx.said_at is None:
         return ""
-    when = arrived(ctx, sha)
+    sha, when = str(pr["head"]["sha"]), arrived(ctx, pr)
     if when is None:
         return "GitHub doesn't show yet when the latest commit arrived. Please comment again soon."
     if when <= ctx.said_at:
@@ -429,12 +463,10 @@ def ask_for_review(ctx: Context, pr: dict[str, Any], people: list[str]) -> None:
     for login in people:
         if login.lower() in asked:
             continue
-        try:
+        with carry_on(f"ask {login} for a review"):  # they may lack access to the repository
             ctx.gh.post(
                 f"{ctx.gh.base}/pulls/{pr['number']}/requested_reviewers", {"reviewers": [login]}
             )
-        except GitHubError as exc:  # GitHub only takes people with access to the repository
-            print(f"::warning::Couldn't ask {login} for a review: {exc}")
 
 
 def _ask_next(ctx: Context, pr: dict[str, Any], state: State) -> str:
@@ -479,10 +511,10 @@ def _add_lgtm(ctx: Context, pr: dict[str, Any], state: State, actor: str) -> str
                 f"{ctx.gh.base}/pulls/{number}/reviews/{review_id}/dismissals",
                 {"message": f"{actor} gave `/lgtm` on {head[:7]}.", "event": "DISMISS"},
             )
-        except GitHubError as exc:
+        except (GitHubError, OSError) as exc:
             return (
                 "Your review still requests changes, and GitHub didn't let me take it back "
-                f"({exc.message}). Please dismiss it yourself, or approve on GitHub."
+                f"({getattr(exc, 'message', exc)}). Please dismiss it yourself, or approve on GitHub."
             )
     return ""
 
@@ -491,7 +523,7 @@ def lgtm(ctx: Context, thread: dict[str, Any], actor: str, args: str) -> Outcome
     pr = _open_pull(ctx, thread)
     if isinstance(pr, Outcome):
         return pr
-    state = load(ctx, int(pr["number"]))
+    state = current(ctx, pr)
     if _cancel(args):
         if not state.lgtms:
             return fail("There's no `/lgtm` to cancel.")
@@ -510,7 +542,7 @@ def lgtm(ctx: Context, thread: dict[str, Any], actor: str, args: str) -> Outcome
     if actor.lower() == str(pr["user"]["login"]).lower():
         return fail("Authors can't `/lgtm` their own pull request; someone else reviews it.")
     head = str(pr["head"]["sha"])
-    unseen = newer_than_comment(ctx, head)
+    unseen = newer_than_comment(ctx, pr)
     if unseen:
         return fail(unseen)
     again = actor.lower() in {mark.by.lower() for mark in state.reviewed(head)}
@@ -524,7 +556,7 @@ def approve(ctx: Context, thread: dict[str, Any], actor: str, args: str) -> Outc
         return pr
     if not ctx.is_maintainer(actor):
         return fail("Only maintainers can `/approve`.")
-    state = load(ctx, int(pr["number"]))
+    state = current(ctx, pr)
     if _cancel(args):
         state.approved = None
         save(ctx, pr, state)
@@ -540,7 +572,7 @@ def hold(ctx: Context, thread: dict[str, Any], actor: str, args: str) -> Outcome
     author = str(pr["user"]["login"]).lower() == actor.lower()
     if not (author or may_review(ctx, actor)):
         return fail("Only the author, maintainers and reviewers can hold a pull request.")
-    state = load(ctx, int(pr["number"]))
+    state = current(ctx, pr)
     if _cancel(args):
         if state.hold is None:
             return fail("It isn't on hold.")
@@ -561,10 +593,10 @@ def merge(ctx: Context, thread: dict[str, Any], actor: str, args: str) -> Outcom
         return pr
     if not ctx.is_maintainer(actor):
         return fail("Only maintainers can `/merge`.")
-    unseen = newer_than_comment(ctx, str(pr["head"]["sha"]))
+    unseen = newer_than_comment(ctx, pr)
     if unseen:
         return fail(unseen)
-    state = load(ctx, int(pr["number"]))
+    state = current(ctx, pr)
     state.approved = Mark(actor)
     said = ""
     if actor.lower() != str(pr["user"]["login"]).lower():

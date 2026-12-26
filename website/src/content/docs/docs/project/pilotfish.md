@@ -91,8 +91,8 @@ the comment also welcomes its author and links the guides.
 
 A contributor's pull request carries one of two labels:
 
-- **`waiting-for-author`** after a review by a maintainer or reviewer, and while a check fails or
-  the branch has conflicts.
+- **`waiting-for-author`** after a review by a maintainer or reviewer, and while the tests or the
+  pull request check fail or the branch has conflicts.
 - **`needs-review`** when a maintainer or reviewer is next: it's new, or its author has pushed
   since the last review. Pilotfish then asks whoever reviewed it to look again.
 
@@ -145,9 +145,11 @@ Two different yeses, as in Kubernetes:
   maintainer's own, and for those by Dependabot and Pilotfish. New commits clear it, since they
   haven't been reviewed. An update from `main` alone keeps it: Pilotfish checks with git that
   nothing else came in, so a merge with conflicts solved by hand counts as new code. After the
-  first `/lgtm` it asks the others under `[review] ask` for the next.
+  first `/lgtm` it asks the others under `[review] ask` for the next, and after new commits those
+  whose `/lgtm` was cleared.
 - **`/approve`** is about the project: a maintainer says the change is wanted. It stays when new
   commits arrive.
+- **Another base branch** clears both, since the same commits then bring in something else.
 
 Pilotfish squash-merges the pull request, at the commit that was reviewed, as soon as it has
 its `/lgtm`s and one `/approve`, nobody has put it on `/hold`, no maintainer's GitHub review still

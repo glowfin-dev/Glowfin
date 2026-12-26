@@ -1389,6 +1389,7 @@ class ReviewHub(FakeGitHub):
              "conclusion": "success"},
         ]  # fmt: skip
         self.on("GET", f"{BASE}/pulls/40/commits", [])
+        self.on("GET", f"{BASE}/actions/runs", {"workflow_runs": []})
         self.on("GET", f"{BASE}/pulls/40/reviews", lambda body, params: self.reviews)
         self.reviews: list[dict[str, Any]] = []
         roles(self, maint="admin", other="write", ana="read")

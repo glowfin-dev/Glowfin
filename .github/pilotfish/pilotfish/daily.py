@@ -160,7 +160,7 @@ def remind_authors(ctx: Context) -> list[str]:
             continue
         comments = ctx.comments(number)
         active = _latest(
-            [review.arrived(ctx, str(pr["head"]["sha"]))]  # their latest push
+            [review.arrived(ctx, pr)]  # their latest push
             + [
                 parse_time(c.get("created_at"))
                 for c in comments

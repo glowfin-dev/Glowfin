@@ -124,7 +124,7 @@ def run(ctx: Context, event_name: str, event: dict[str, Any]) -> int:
                 review.merge_ready(ctx, numbers)
             for number in numbers:
                 with carry_on(f"follow #{number}"):
-                    follow.follow(ctx, dict(ctx.gh.get(f"{ctx.gh.base}/pulls/{number}")))
+                    follow.look(ctx, dict(ctx.gh.get(f"{ctx.gh.base}/pulls/{number}")))
     elif event_name in ("schedule", "workflow_dispatch"):
         chosen = os.environ.get("PILOTFISH_DISPATCH")
         if chosen == "release":

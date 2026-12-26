@@ -26,6 +26,7 @@ from .issues import search
 
 CONFLICTS_MARKER = "<!-- pilotfish:conflicts -->"
 THANKS_MARKER = "<!-- pilotfish:thanks -->"
+PR_CHECK = "pull request"  # the job that checks the title, description and files
 _STANDING = "<!-- pilotfish:conflicts-standing -->"
 _FAILED = frozenset({"failure", "timed_out"})
 _THANK_WITHIN = timedelta(days=1)
@@ -60,6 +61,16 @@ def _only_commands(body: Any) -> bool:
 # --- whose turn it is ---------------------------------------------------------------------------
 
 
+def _tests_failed(ctx: Context, sha: str) -> bool:
+    newest: dict[str, dict[str, Any]] = {}
+    for run in sorted(reviews.test_runs(ctx, sha), key=lambda run: int(run.get("id") or 0)):
+        newest[str(run.get("name"))] = run
+    return any(
+        name in ctx.config.review.workflows and run.get("conclusion") in _FAILED
+        for name, run in newest.items()
+    )
+
+
 def whose_turn(
     ctx: Context,
     pr: dict[str, Any],
@@ -77,9 +88,10 @@ def whose_turn(
         return "", []
     if broken or pr.get("mergeable") is False or ctx.config.issues.needs_info_label in labels:
         return "author", []
-    if reviews.checks(ctx, head, ignore)[0]:
+    # Only what the author was told about: another check may fail for reasons of its own.
+    if PR_CHECK in reviews.checks(ctx, head, ignore)[0] or _tests_failed(ctx, head):
         return "author", []
-    happy = {mark.by.lower() for mark in reviews.load(ctx, number).reviewed(head)}
+    happy = {mark.by.lower() for mark in reviews.current(ctx, pr).reviewed(head)}
     if len(happy) >= reviews.lgtms_needed(ctx, pr):
         return "", []
 
@@ -99,11 +111,13 @@ def whose_turn(
         return "reviewer", [who for who in behind if newest[who].get("state") != "DISMISSED"]
 
     words = [
-        (str(said.get("created_at") or said.get("submitted_at") or ""), said["user"]["login"])
+        (str(said.get("created_at") or said.get("submitted_at") or ""), who)
         for said in [*ctx.comments(number), *given]
-        if said.get("user") and not is_bot(said["user"]) and not _only_commands(said.get("body"))
+        if not _only_commands(said.get("body"))
+        for who in [str((said.get("user") or {}).get("login") or "").lower()]
+        if who == author or (who and reviews.may_review(ctx, who))
     ]
-    if max(words, default=("", ""))[1].lower() == author:
+    if max(words, default=("", ""))[1] == author:
         return "", []  # they answered: a question for the reviewer, or a promise
     return "author", []
 
@@ -111,24 +125,27 @@ def whose_turn(
 def follow(
     ctx: Context,
     pr: dict[str, Any],
-    same: list[str] | None = None,
+    same: list[str],
     broken: bool = False,
     ignore: frozenset[str] = frozenset(),
     ask: bool = False,
 ) -> None:
-    """Put the label on that says whose turn it is, and ``ask`` reviewers to look again."""
+    """Put the label on that says whose turn it is, and ask reviewers to look again when they're
+    next: with ``ask``, and whenever ``needs-review`` is put on."""
     if not by_contributor(ctx, pr):
         return
     pr = _settled(ctx, pr)
-    if pr.get("state") == "closed" or pr.get("mergeable") is None:
-        return  # a later look knows more; until then the labels stay
-    if same is None:
-        same = earlier_heads(ctx, pr)
-    turn, again = whose_turn(ctx, pr, same, broken, ignore)
+    if pr.get("state") == "closed":
+        return
     number, rules = int(pr["number"]), ctx.config.review
-    if ask:
-        reviews.ask_for_review(ctx, pr, again)
     present = {str(label["name"]) for label in pr.get("labels") or []}
+    if pr.get("mergeable") is None:  # a later look knows more
+        if ask and rules.needs_review_label in present:  # and asks when it puts this back on
+            ctx.gh.delete(label_path(ctx.gh.base, number, rules.needs_review_label))
+        return
+    turn, again = whose_turn(ctx, pr, same, broken, ignore)
+    if ask or rules.needs_review_label not in present:
+        reviews.ask_for_review(ctx, pr, again)
     for who, name, colour, description in (
         ("author", rules.waiting_label, "FEF2C0", "The author is next"),
         ("reviewer", rules.needs_review_label, "0052CC", "A maintainer or reviewer is next"),
@@ -196,6 +213,20 @@ def tell_conflicts(ctx: Context, pr: dict[str, Any]) -> None:
         )
 
 
+def look(ctx: Context, pr: dict[str, Any]) -> None:
+    """Bring a pull request's labels up to date, and its ``/lgtm`` marks if the check of its
+    latest push couldn't tell whether they still count."""
+    head = str(pr["head"]["sha"])
+    if PR_CHECK in reviews.checks(ctx, head)[1]:
+        return  # it's running, and does all this at the end
+    same = earlier_heads(ctx, pr)
+    if same is None:
+        return
+    if any(mark.sha != head for mark in reviews.load(ctx, int(pr["number"])).lgtms):
+        reviews.on_push(ctx, pr, same)
+    follow(ctx, pr, same)
+
+
 def sweep(ctx: Context) -> list[str]:
     """Once an hour: everything about the open pull requests that no event tells Pilotfish."""
     done: list[str] = []
@@ -204,10 +235,10 @@ def sweep(ctx: Context) -> list[str]:
         items = ctx.gh.paginate(f"{ctx.gh.base}/pulls", state="open")
     for item in items:
         with carry_on(f"follow #{item['number']}"):
-            if by_contributor(ctx, item):
-                pr = _settled(ctx, item)  # the list leaves "mergeable" out
+            pr = _settled(ctx, item)  # the list leaves "mergeable" out
+            look(ctx, pr)
+            if by_contributor(ctx, pr):
                 tell_conflicts(ctx, pr)
-                follow(ctx, pr)
             reviews.merge_ready(ctx, [int(item["number"])])
             done.append(f"looked at #{item['number']}")
     return done
