@@ -117,6 +117,11 @@ def _verdicts(root: Path, doc: str, doc_file: str = "docs/config.md") -> list[tu
         ("10MB", "10GB", False),
         ("30s", "30000ms", True),
         ("1024KB", "1MiB", True),
+        ("10,000 ms", "10s", True),
+        ("10 megabytes", "10MB", True),
+        ("2 TB", "2048GB", True),
+        ("1 TiB", "1024GiB", True),
+        ("2 weeks", "14 days", True),
     ],
 )
 def test_readings_compare_units_and_spellings(documented: str, code: str, same: bool) -> None:
@@ -147,6 +152,24 @@ def test_prose_unit_word_matches_bare_code_default(tmp_path: Path) -> None:
     )
     assert ("cache_ttl", "5 minutes", True, "300") in verdicts
     assert ("max_upload", "10 MB", True, "10485760") in verdicts
+
+
+def test_comma_unit_and_name_suffix_units(tmp_path: Path) -> None:
+    (tmp_path / "settings.py").write_text(
+        "class Settings:\n"
+        "    ttl_minutes: int = 60\n"
+        "    request_timeout_ms: int = 10000\n"
+        "    max_cache_mb: int = 10\n"
+    )
+    doc = (
+        "`ttl_minutes` defaults to 1 hour. "
+        "`request_timeout_ms` defaults to 10,000 ms. "
+        "`max_cache_mb` defaults to 10 megabytes."
+    )
+    verdicts = _verdicts(tmp_path, doc)
+    assert ("ttl_minutes", "1 hour", True, "60") in verdicts
+    assert ("request_timeout_ms", "10,000 ms", True, "10000") in verdicts
+    assert ("max_cache_mb", "10 megabytes", True, "10") in verdicts
 
 
 def test_readings_of_a_duration() -> None:
