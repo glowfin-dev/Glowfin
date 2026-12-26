@@ -123,8 +123,12 @@ class SentenceStream:
         if self.is_not_found:
             return []
         sentences = split_answer(self._clean(self.text))
-        # The last sentence may still be growing (or about to receive its citation).
-        return self._decide([s.raw for s in sentences[self._done : max(len(sentences) - 1, 0)]])
+        # The last sentence may still be growing. An unfinished citation can also
+        # attach to the preceding sentence, but earlier sentences are ready.
+        ready = len(sentences) - 1
+        if sentences and (sentences[-1].raw.startswith("[") and "]" not in sentences[-1].raw):
+            ready -= 1
+        return self._decide([s.raw for s in sentences[self._done : max(ready, 0)]])
 
     def finish(self) -> list[str]:
         """The stream ended: decide the remaining sentences and return those that passed."""
@@ -225,9 +229,11 @@ class SentenceStream:
             stats.gaps += 1
             # No citations, nor bracketed file names standing in for them ("[UserGuide.md]").
             note = _BRACKETED.sub("", CITATION_RE.sub("", resolution.text)).replace("**", "")
-            note = re.sub(r"\s+([.,;:!?])", r"\1", re.sub(r"\s{2,}", " ", note)).strip()
+            note = re.sub(
+                r"\s+([.,;:!?。！？।॥؟۔｡،؛、，；])", r"\1", re.sub(r"\s{2,}", " ", note)
+            ).strip()
             # One spelling, so every client recognises the note.
-            return GAP_PREFIX + note[note.index(":") + 1 :]
+            return GAP_PREFIX + re.split("[:：]", note, maxsplit=1)[1]
         if not any(p.is_claim for p in pieces):
             return None  # a fragment or lead-in ("Here is how:"); nothing to show or check
         stats.sentences += 1

@@ -170,3 +170,95 @@ def test_notes_are_not_claims() -> None:
 
     [note] = split_answer("Not shown: how the cache is invalidated when a file changes.")
     assert note.is_gap and not note.is_claim
+
+
+def test_stream_keeps_short_and_multilingual_cited_answers(tmp_path: Path) -> None:
+    lines = ("def handle_route():", "    return resolve()")
+    (tmp_path / "router.py").write_text("\n".join(lines), encoding="utf-8")
+    excerpt = ContextExcerpt("router.py", 1, 2, "handle_route", "function", "python", lines)
+    for answer in (
+        "Функция `handle_route` возвращает результат вызова `resolve` [C1:1-2].",
+        "返回结果 [C1:2]。",
+        "返します [C1:2]。",
+        "परिणाम लौटाता है [C1:2]।",
+        "تعيد النتيجة [C1:2].",
+        "Port 8000 [C1:2].",
+        "30 seconds [C1:2].",
+    ):
+        stream = SentenceStream([excerpt], CitationValidator(tmp_path), [excerpt.span])
+        assert stream.feed(answer) + stream.finish() == [answer.replace("C1:", "router.py:")]
+
+
+def test_stream_waits_for_citation_after_unicode_punctuation(tmp_path: Path) -> None:
+    (tmp_path / "cfg.py").write_text("\n" * 9 + "\n".join(SOURCE) + "\n")
+    excerpts = _excerpts()
+    stream = SentenceStream(excerpts, CitationValidator(tmp_path), [e.span for e in excerpts])
+    assert stream.feed("返回结果。[C1:") == []
+    assert stream.feed("10]下一句") == ["返回结果。 [cfg.py:10]"]
+    assert repair_uncited("`load` 返回结果。", excerpts[:1]) == "`load` 返回结果 [cfg.py:10]。"
+
+
+def test_partial_citation_holds_only_the_sentence_it_can_support(tmp_path: Path) -> None:
+    (tmp_path / "cfg.py").write_text("\n" * 9 + "\n".join(SOURCE) + "\n")
+    excerpts = _excerpts()
+    stream = SentenceStream(excerpts, CitationValidator(tmp_path), [e.span for e in excerpts])
+    assert stream.feed("第一句。[C1:10]第二句。【C1:") == ["第一句。 [cfg.py:10]"]
+    assert stream.feed("11】") == []
+    assert stream.finish() == ["第二句。 [cfg.py:11]"]
+
+
+def test_stream_detects_identifier_next_to_chinese(tmp_path: Path) -> None:
+    (tmp_path / "cfg.py").write_text("\n" * 13)
+    excerpts = _excerpts()
+    stream = SentenceStream(excerpts, CitationValidator(tmp_path), [e.span for e in excerpts])
+    stream.feed("使用made_up_name返回结果 [C1:10]。")
+    assert not stream.finish()
+    assert "made_up_name" in stream.dropped[0].reason
+
+
+def test_fullwidth_gap_prefix(tmp_path: Path) -> None:
+    stream = SentenceStream(_excerpts(), CitationValidator(tmp_path), [])
+    stream.feed("Not shown：缓存位置。")
+    stream.finish()
+    assert stream.gaps == ["Not shown:缓存位置。"]
+
+
+def test_stream_keeps_citation_after_bold_closer(tmp_path: Path) -> None:
+    (tmp_path / "cfg.py").write_text("\n" * 13)
+    excerpts = _excerpts()
+    stream = SentenceStream(excerpts, CitationValidator(tmp_path), [e.span for e in excerpts])
+    released = []
+    for char in "**默认端口是八千。** [C1:10]":
+        released.extend(stream.feed(char))
+    assert released + stream.finish() == ["**默认端口是八千。** [cfg.py:10]"]
+
+
+def test_mixed_script_identifiers_are_not_truncated() -> None:
+    from glowfin.generation.identifiers import identifiers
+
+    assert identifiers("café_name naïveFoo straße_id привет_world foo_baré") == set()
+    assert identifiers("使用made_up_name返回结果") == {"made_up_name"}
+
+
+def test_identifier_boundaries_with_korean_and_japanese() -> None:
+    from glowfin.generation.identifiers import identifiers
+
+    assert identifiers("made_up_name을 호출하고 결과를 반환합니다 [C1:3].") == {"made_up_name"}
+    assert identifiers("ユーザーmade_up_name") == {"made_up_name"}
+    assert not identifiers("café_name α_name привет_world cafe\u0301_name ａ_name")
+
+
+def test_stream_keeps_swedish_quote_across_tokens(tmp_path: Path) -> None:
+    lines = ("def load():", "    read()", "    retry()")
+    (tmp_path / "reader.py").write_text("\n".join(lines), encoding="utf-8")
+    excerpt = ContextExcerpt("reader.py", 1, 3, "load", "function", "python", lines)
+    stream = SentenceStream([excerpt], CitationValidator(tmp_path), [excerpt.span])
+    answer = "Den visar »Filen saknas. Försök igen» [C1:3]. Den läser filen [C1:2]."
+    released = []
+    for char in answer:
+        released.extend(stream.feed(char))
+    assert released + stream.finish() == [
+        "Den visar »Filen saknas. Försök igen» [reader.py:3].",
+        "Den läser filen [reader.py:2].",
+    ]
+    assert not stream.dropped

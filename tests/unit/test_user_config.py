@@ -93,6 +93,39 @@ def test_saved_keys_are_private_and_never_shown(project: Path) -> None:
     assert Config().groq_api_key is None
 
 
+@pytest.mark.parametrize("backend", ["groq", "anthropic", "openai"])
+def test_empty_compose_key_keeps_saved_key(
+    project: Path, monkeypatch: pytest.MonkeyPatch, backend: str
+) -> None:
+    variable = f"{backend.upper()}_API_KEY"
+    save_api_key(variable, "saved")
+    monkeypatch.setenv(variable, "")
+
+    config = Config()
+    assert getattr(config, f"{backend}_api_key").get_secret_value() == "saved"
+    assert key_status(config)[backend] == {"variable": variable, "set": True, "source": "saved"}
+
+
+def test_empty_dotenv_key_keeps_saved_key(project: Path) -> None:
+    save_api_key("GROQ_API_KEY", "saved")
+    Path(".env").write_text("GROQ_API_KEY=\n", encoding="utf-8")
+    assert key_status(Config())["groq"]["source"] == "saved"
+
+
+def test_empty_environment_keeps_dotenv_urls(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    Path(".env").write_text(
+        "OLLAMA_BASE_URL=http://localhost:1234\nGLOWFIN_LLM_BASE_URL=http://localhost:5678\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("OLLAMA_BASE_URL", "")
+    monkeypatch.setenv("GLOWFIN_LLM_BASE_URL", "")
+    config = Config()
+    assert config.ollama_base_url == "http://localhost:1234"
+    assert config.generation.base_url == "http://localhost:5678"
+
+
 def test_environment_wins_and_locks_the_setting(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
