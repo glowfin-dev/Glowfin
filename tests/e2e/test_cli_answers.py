@@ -107,3 +107,27 @@ def test_usage_reports_todays_tokens(
         get_config.cache_clear()
     assert "openai/gpt-oss-120b" in output
     assert "2,200" in output  # counted: 3,000 in + 200 out - 1,000 cached
+
+
+@pytest.mark.parametrize("kind", ["notice", "error"])
+def test_guide_reports_token_limit(
+    cli_state: tuple[Any, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    import json
+
+    async def events(*args: Any) -> Any:
+        if kind == "notice":
+            yield {"event": "token", "data": json.dumps({"text": "Verified answer."})}
+        yield {
+            "event": kind,
+            "data": json.dumps({"type": "token_limit", "message": "Cut off at the token limit."}),
+        }
+
+    monkeypatch.setattr("glowfin.api.engine.answer_events", events)
+    out = tmp_path / "guide.md"
+    result = CliRunner().invoke(cli.app, ["guide", "--repo", cli_state[1], "--out", str(out)])
+    assert result.exit_code == 0, result.output
+    text = out.read_text()
+    assert "Cut off at the token limit." in text
+    assert "Not found in this codebase" not in text
+    assert ("Verified answer." in text) == (kind == "notice")

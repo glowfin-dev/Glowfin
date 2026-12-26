@@ -362,3 +362,40 @@ async def test_token_limit_keeps_completed_quotation(tmp_path: Path) -> None:
     events = await _ask(tmp_path, llm)
     assert _text(events) == answer
     assert any(e == "notice" for e, _ in events)
+
+
+async def test_fallback_and_cutoff_share_one_notice(tmp_path: Path) -> None:
+    llm = _ScriptedLLM([_GROUNDED])
+    llm.notice = "Using a fallback model."
+    llm.stop_reason = "length"
+    events = await _ask(tmp_path, llm)
+    (notice,) = [d["message"] for e, d in events if e == "notice"]
+    assert "fallback model" in notice and "token limit" in notice
+    assert llm.notice is None
+
+
+async def test_ollama_token_limit_omits_unsupported_settings(tmp_path: Path) -> None:
+    state = make_state(tmp_path, "unused")
+    state.config.generation.llm_backend = "ollama"
+    for answer, kind in [(_GROUNDED, "notice"), ("", "error")]:
+        llm = _ScriptedLLM([answer])
+        llm.stop_reason = "length"
+        events = await _ask(tmp_path, llm, state=state)
+        assert (
+            next(d["message"] for e, d in events if e == kind)
+            == "The answer was cut off at the token limit."
+        )
+
+
+async def test_truncated_not_found_still_searches_for_names(tmp_path: Path) -> None:
+    class LimitedFirstCall(_ScriptedLLM):
+        async def stream(self, messages: list[Message], system: str | None = None):
+            self.stop_reason = "length" if not self.calls else "stop"
+            async for token in super().stream(messages, system):
+                yield token
+
+    llm = LimitedFirstCall(["NOT_FOUND_IN_CODEBASE\nLook for: handle_route", _GROUNDED])
+    events = await _ask(tmp_path, llm)
+    assert len(llm.calls) == 2
+    assert _text(events) == _GROUNDED
+    assert not any(e in {"notice", "error"} for e, _ in events)

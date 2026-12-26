@@ -751,7 +751,7 @@ async def answer_events(
 
     stream: SentenceStream | None = None
     cached_answer: list[str] | None = None
-    truncated = False
+    notices: list[str] = []
     followed_up = corrected = False
     attempts = generation.max_retries + 1
     attempt = 0
@@ -763,6 +763,7 @@ async def answer_events(
     cache_key = _answer_key(llm.model, system, user)
 
     while attempt < attempts:
+        truncated = False
         attempt += 1
         stream = SentenceStream(excerpts, validator, [e.span for e in excerpts], question=searched)
         if attempt == 1 and not fresh and (cached_answer := cache.get(cache_key)) is not None:
@@ -790,20 +791,18 @@ async def answer_events(
             yield sse("error", {"message": message, "type": etype})
             return
         if llm.notice:
-            yield sse("notice", {"message": llm.notice})
+            notices.append(llm.notice)
             llm.notice = None
-        if truncated:
-            message = (
-                "The answer was cut off at the token limit. Raise max_answer_tokens "
-                "or lower reasoning_effort."
-            )
+        if truncated and not stream.is_not_found:
+            message = "The answer was cut off at the token limit."
+            if generation.llm_backend != "ollama":
+                message += " Raise max_answer_tokens or lower reasoning_effort."
+            notices.append(message)
             if not stream.kept:
                 record_usage(state, llm)
                 yield sse("usage", llm.usage.as_dict())
-                yield sse("error", {"message": message, "type": "token_limit"})
+                yield sse("error", {"message": " ".join(notices), "type": "token_limit"})
                 return
-            yield sse("notice", {"message": message})
-            break
         if stream.kept:
             break
         if stream.is_not_found or stream.only_gaps:
@@ -879,6 +878,8 @@ async def answer_events(
         ]
 
     assert stream is not None
+    if notices:
+        yield sse("notice", {"message": " ".join(notices)})
     if not stream.kept:
         record_usage(state, llm)
         reason = stream.dropped[0].reason if stream.dropped else "no verifiable sentence"
