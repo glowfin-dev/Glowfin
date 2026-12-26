@@ -788,6 +788,11 @@ async def answer_events(
             message, etype = friendly_llm_error(exc)
             logger.warning("LLM generation failed: %s", exc)
             record_usage(state, llm)
+            if llm.notice:
+                notices.append(llm.notice)
+                llm.notice = None
+            if notices:
+                yield sse("notice", {"message": " ".join(notices)})
             yield sse("error", {"message": message, "type": etype})
             return
         if llm.notice:
@@ -868,6 +873,8 @@ async def answer_events(
                 continue
             record_usage(state, llm)
             yield sse("usage", llm.usage.as_dict())
+            if notices:
+                yield sse("notice", {"message": " ".join(notices)})
             yield sse("error", {"message": "Not found in this codebase.", "type": "not_found"})
             return
         logger.info("Answer attempt %d had no verifiable sentence", attempt)

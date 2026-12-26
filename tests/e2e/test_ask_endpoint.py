@@ -399,3 +399,28 @@ async def test_truncated_not_found_still_searches_for_names(tmp_path: Path) -> N
     assert len(llm.calls) == 2
     assert _text(events) == _GROUNDED
     assert not any(e in {"notice", "error"} for e, _ in events)
+
+
+async def test_fallback_notice_precedes_not_found_error(tmp_path: Path) -> None:
+    llm = _ScriptedLLM(["NOT_FOUND_IN_CODEBASE"])
+    llm.notice = "Using a smaller model."
+    events = await _ask(tmp_path, llm)
+    assert [(e, d["message"]) for e, d in events if e in {"notice", "error"}] == [
+        ("notice", "Using a smaller model."),
+        ("error", "Not found in this codebase."),
+    ]
+
+
+async def test_fallback_notice_survives_failed_retry(tmp_path: Path) -> None:
+    class FailedRetry(_ScriptedLLM):
+        async def stream(self, messages: list[Message], system: str | None = None):
+            if self.calls:
+                raise RuntimeError("provider unavailable")
+            async for token in super().stream(messages, system):
+                yield token
+
+    llm = FailedRetry([_BAD_CITATION])
+    llm.notice = "Using a smaller model."
+    events = await _ask(tmp_path, llm)
+    assert [e for e, _ in events if e in {"notice", "error"}] == ["notice", "error"]
+    assert next(d["message"] for e, d in events if e == "notice") == "Using a smaller model."
