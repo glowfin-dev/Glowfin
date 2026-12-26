@@ -78,9 +78,35 @@ _SCOPE_STOPWORDS = frozenset(
 )
 _STOP_GAP = r"(?!(?:when|if|which|that|and|or|but|unless|while|because|is|are|was)\b)"
 _KEY = r"`(?P<key>-{0,2}[A-Za-z_][\w.-]*)`"
-# A bare number may group its thousands: "(default 3,000)" is 3000, not 3.
+_SECONDS = {
+    "ns": 1e-9, "us": 1e-6, "µs": 1e-6, "ms": 1e-3, "millisecond": 1e-3, "milliseconds": 1e-3,
+    "s": 1, "sec": 1, "secs": 1, "second": 1, "seconds": 1,
+    "m": 60, "min": 60, "mins": 60, "minute": 60, "minutes": 60,
+    "h": 3600, "hr": 3600, "hrs": 3600, "hour": 3600, "hours": 3600,
+    "d": 86400, "day": 86400, "days": 86400,
+    "w": 604800, "week": 604800, "weeks": 604800,
+}  # fmt: skip
+_BYTES = {
+    "b": (1,), "byte": (1,), "bytes": (1,),
+    "k": (1000, 1024), "kb": (1000, 1024), "kilobyte": (1000, 1024), "kilobytes": (1000, 1024),
+    "ki": (1024,), "kib": (1024,),
+    "m": (1000**2, 1024**2), "mb": (1000**2, 1024**2),
+    "megabyte": (1000**2, 1024**2), "megabytes": (1000**2, 1024**2),
+    "mi": (1024**2,), "mib": (1024**2,),
+    "g": (1000**3, 1024**3), "gb": (1000**3, 1024**3),
+    "gigabyte": (1000**3, 1024**3), "gigabytes": (1000**3, 1024**3),
+    "gi": (1024**3,), "gib": (1024**3,),
+    "t": (1000**4, 1024**4), "tb": (1000**4, 1024**4),
+    "terabyte": (1000**4, 1024**4), "terabytes": (1000**4, 1024**4),
+    "ti": (1024**4,), "tib": (1024**4,),
+}  # fmt: skip
+_UNIT_WORDS = r"(?:" + "|".join(sorted({*_SECONDS, *_BYTES}, key=len, reverse=True)) + r")"
+# A bare number may group its thousands: "(default 3,000)" is 3000, not 3, and may carry a unit word.
 _BARE_NUMBER = r"-?\d{1,3}(?:,\d{3})+(?:\.\d+)?(?!,?\d)|-?\d[\w.]*%?"
-_VALUE = rf"(?:`(?P<code>[^`]+)`|(?P<bare>{_BARE_NUMBER}|true|false|none|null|nil)\b)"
+_VALUE = (
+    rf"(?:`(?P<code>[^`]+)`"
+    rf"|(?P<bare>(?:{_BARE_NUMBER})(?:\s+{_UNIT_WORDS}\b)?|true|false|none|null|nil)\b)"
+)
 _GAP = rf"(?:\s+{_STOP_GAP}[\w-]+){{0,2}}"
 _PROSE = [
     re.compile(_KEY + _GAP + r"\s+defaults?\s+to\s+" + _VALUE, re.I),
@@ -105,17 +131,6 @@ _KEY_RE = re.compile(r"^-{0,2}[A-Za-z_][\w.-]*$")
 _EMPTY = frozenset({"", "none", "null", "nil", "undefined", "[]", "{}", "empty", "unset"})
 _TRUE = frozenset({"true", "yes", "on", "enabled", "enable"})
 _FALSE = frozenset({"false", "no", "off", "disabled", "disable"})
-_SECONDS = {
-    "ns": 1e-9, "us": 1e-6, "µs": 1e-6, "ms": 1e-3, "s": 1, "sec": 1, "secs": 1, "second": 1,
-    "seconds": 1, "m": 60, "min": 60, "mins": 60, "minute": 60, "minutes": 60, "h": 3600,
-    "hr": 3600, "hrs": 3600, "hour": 3600, "hours": 3600, "d": 86400, "day": 86400,
-    "days": 86400,
-}  # fmt: skip
-_BYTES = {
-    "b": (1,), "k": (1000, 1024), "kb": (1000, 1024), "ki": (1024,), "kib": (1024,),
-    "m": (1000**2, 1024**2), "mb": (1000**2, 1024**2), "mi": (1024**2,), "mib": (1024**2,),
-    "g": (1000**3, 1024**3), "gb": (1000**3, 1024**3), "gi": (1024**3,), "gib": (1024**3,),
-}  # fmt: skip
 
 _SKIP_CODE_RE = re.compile(
     r"(^|/)(node_modules|vendor|third_party|testdata|fixtures?|tests?|__tests__|examples?|"
@@ -230,12 +245,20 @@ def _usable(claim: ValueClaim) -> bool:
     if len(name) < 2 or name.lower() in _GENERIC_KEYS and "." not in claim.key:
         return False
     value = claim.value
-    if not value or len(value) > 120 or re.search(r"[<>{}$]|\.\.\.|\s", value.strip()):
+    if not value or len(value) > 120 or re.search(r"[<>{}$]|\.\.\.", value.strip()):
+        return False
+    if re.search(r"\s", value.strip()) and _unit_readings(value) is None:
         return False
     return (
         "," not in value
         or value.startswith(("[", "("))
-        or bool(re.fullmatch(r"-?\d{1,3}(?:,\d{3})+(?:\.\d+)?", value))  # 3,000
+        or bool(
+            re.fullmatch(
+                rf"-?\d{{1,3}}(?:,\d{{3}})+(?:\.\d+)?(?:\s*{_UNIT_WORDS})?",
+                value.strip(),
+                re.I,
+            )
+        )  # 3,000 or 10,000 ms
     )
 
 
@@ -352,8 +375,9 @@ def readings(raw: str) -> set[str]:
     if low.endswith("%") and _number(low[:-1]) is not None:
         value = _number(low[:-1]) or 0.0
         return out | {_fmt(value), _fmt(value / 100)}
-    parts = re.findall(r"(\d+(?:\.\d+)?)\s*([a-zµ]+)", low)
-    if parts and "".join(f"{n}{u}" for n, u in parts) == low.replace(" ", ""):
+    compact = re.sub(r"(?<=\d),(?=\d{3}\b)", "", low)
+    parts = re.findall(r"(\d+(?:\.\d+)?)\s*([a-zµ]+)", compact)
+    if parts and "".join(f"{n}{u}" for n, u in parts) == compact.replace(" ", ""):
         if all(u in _SECONDS for _, u in parts):
             seconds = sum(float(n) * _SECONDS[u] for n, u in parts)
             out |= {_fmt(seconds), _fmt(seconds * 1000), f"{_fmt(seconds)}s"}
@@ -364,7 +388,38 @@ def readings(raw: str) -> set[str]:
     return out
 
 
+def _unit_readings(raw: str) -> set[str] | None:
+    """Return canonical unit-converted readings if ``raw`` carries known units, else ``None``."""
+    text = _unquote(raw).strip()
+    low = text.lower().rstrip("/") if len(text) > 1 else text.lower()
+    compact = re.sub(r"(?<=\d),(?=\d{3}\b)", "", low)
+    parts = re.findall(r"(\d+(?:\.\d+)?)\s*([a-zµ]+)", compact)
+    if not parts or "".join(f"{n}{u}" for n, u in parts) != compact.replace(" ", ""):
+        return None
+    converted: set[str] = set()
+    if all(u in _SECONDS for _, u in parts):
+        seconds = sum(float(n) * _SECONDS[u] for n, u in parts)
+        converted.add(f"{_fmt(seconds)}s")
+    if len(parts) == 1:
+        n, unit = parts[0]
+        converted |= {f"{_fmt(float(n) * f)}b" for f in _BYTES.get(unit, ())}
+    return converted or None
+
+
+def _name_unit(name: str) -> str | None:
+    """Infer a unit from a setting name suffix like ``ttl_minutes`` or ``maxSizeMB``."""
+    snake = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name.lstrip("-"))
+    suffix = re.split(r"[-_]", snake)[-1].lower()
+    if len(suffix) >= 2 and (suffix in _SECONDS or suffix in _BYTES):
+        return suffix
+    return None
+
+
 def agree(documented: str, code: str) -> bool:
+    doc_units = _unit_readings(documented)
+    code_units = _unit_readings(code)
+    if doc_units is not None and code_units is not None:
+        return bool(doc_units & code_units)
     return bool(readings(documented) & readings(code))
 
 
@@ -1193,6 +1248,15 @@ def _specific(claim: ValueClaim) -> bool:
     )
 
 
+def _binding_value(binding: Binding) -> str:
+    """Attach the unit implied by ``binding.name`` when the code holds a bare number."""
+    if _unit_readings(binding.value) is None and _number(binding.value.strip().lower()) is not None:
+        unit = _name_unit(binding.name)
+        if unit is not None:
+            return f"{binding.value}{unit}"
+    return binding.value
+
+
 def check_values(claims: list[ValueClaim], index: ValueIndex) -> list[ValueVerdict]:
     """A verdict for each claim the code binds a default to (see the module docstring)."""
     verdicts: list[ValueVerdict] = []
@@ -1200,7 +1264,14 @@ def check_values(claims: list[ValueClaim], index: ValueIndex) -> list[ValueVerdi
         pool, pinned, foreign = index.candidates(claim)
         if not pool:
             continue
-        match = next((b for b in pool if agree(claim.value, b.value)), None)
+        match = next(
+            (
+                b
+                for b in pool
+                if agree(claim.value, b.value) or agree(claim.value, _binding_value(b))
+            ),
+            None,
+        )
         if match is not None:
             verdicts.append(ValueVerdict(claim, True, match, "high", len(pool)))
             continue

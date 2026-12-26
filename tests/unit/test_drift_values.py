@@ -108,10 +108,68 @@ def _verdicts(root: Path, doc: str, doc_file: str = "docs/config.md") -> list[tu
         ("IfNotPresent", "ifnotpresent", True),
         ("30", "31", False),
         ("small", "large", False),
+        ("5 minutes", "300", True),
+        ("10 MB", "10485760", True),
+        ("2 hours", "7200", True),
+        ("30 seconds", "30000", True),
+        ("30s", "30m", False),
+        ("5m", "5h", False),
+        ("10MB", "10GB", False),
+        ("30s", "30000ms", True),
+        ("1024KB", "1MiB", True),
+        ("10,000 ms", "10s", True),
+        ("10 megabytes", "10MB", True),
+        ("2 TB", "2048GB", True),
+        ("1 TiB", "1024GiB", True),
+        ("2 weeks", "14 days", True),
     ],
 )
 def test_readings_compare_units_and_spellings(documented: str, code: str, same: bool) -> None:
     assert agree(documented, code) is same
+
+
+def test_prose_captures_following_unit_words() -> None:
+    doc = (
+        "`cache_ttl` defaults to 5 minutes.\n"
+        "`max_upload` defaults to 10 MB.\n"
+        "`session_life` defaults to 2 hours.\n"
+        "`poll_delay` defaults to 30 seconds.\n"
+    )
+    claims = {(c.key, c.value) for c in value_claims(read_statements("docs/config.md", doc))}
+    assert ("cache_ttl", "5 minutes") in claims
+    assert ("max_upload", "10 MB") in claims
+    assert ("session_life", "2 hours") in claims
+    assert ("poll_delay", "30 seconds") in claims
+
+
+def test_prose_unit_word_matches_bare_code_default(tmp_path: Path) -> None:
+    (tmp_path / "settings.py").write_text(
+        "class Settings:\n    cache_ttl: int = 300\n    max_upload: int = 10485760\n"
+    )
+    verdicts = _verdicts(
+        tmp_path,
+        "`cache_ttl` defaults to 5 minutes. `max_upload` defaults to 10 MB.",
+    )
+    assert ("cache_ttl", "5 minutes", True, "300") in verdicts
+    assert ("max_upload", "10 MB", True, "10485760") in verdicts
+
+
+def test_comma_unit_and_name_suffix_units(tmp_path: Path) -> None:
+    (tmp_path / "settings.py").write_text(
+        "class Settings:\n"
+        "    ttl_minutes: int = 60\n"
+        "    request_timeout_ms: int = 10000\n"
+        "    max_cache_mb: int = 10\n"
+    )
+    doc = (
+        "`ttl_minutes` defaults to 1 hour. "
+        "`request_timeout_ms` defaults to 10,000 ms. "
+        "`max_cache_mb` defaults to 10 megabytes."
+    )
+    verdicts = _verdicts(tmp_path, doc)
+    assert ("ttl_minutes", "1 hour", True, "60") in verdicts
+    assert ("request_timeout_ms", "10,000 ms", True, "10000") in verdicts
+    assert ("max_cache_mb", "10 megabytes", True, "10") in verdicts
 
 
 def test_readings_of_a_duration() -> None:
