@@ -44,6 +44,8 @@ def _merged_base(folder: Path, commit: str) -> str:
         return ""
     if _git(folder, "merge-base", "--is-ancestor", parents[1], "base", no=1) is None:
         return ""
+    if _git(folder, "merge-base", *parents, no=1) is None:  # nothing in common: git won't merge
+        return ""
     clean = _git(folder, "merge-tree", "--write-tree", *parents, no=1)  # no: conflicts
     return parents[0] if clean == _git(folder, "rev-parse", f"{commit}^{{tree}}") else ""
 

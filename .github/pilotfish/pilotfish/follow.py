@@ -27,9 +27,14 @@ from .issues import search
 CONFLICTS_MARKER = "<!-- pilotfish:conflicts -->"
 THANKS_MARKER = "<!-- pilotfish:thanks -->"
 PR_CHECK = "pull request"  # the job that checks the title, description and files
+PR_MARKER = "<!-- pilotfish:pull-request -->"  # its comment
+SORT_OUT = "Before review, please sort out:"  # what that says when it found problems
 _STANDING = "<!-- pilotfish:conflicts-standing -->"
 _FAILED = frozenset({"failure", "timed_out"})
 _THANK_WITHIN = timedelta(days=1)
+_RAN = frozenset({"success", "failure", "timed_out"})  # a cancelled run may never have started
+_RUNS_TRIES = 3
+_RUNS_SECONDS = 5.0  # a push's runs appear a moment after it
 _MERGEABLE_TRIES = 3
 _MERGEABLE_SECONDS = 3.0
 
@@ -61,12 +66,20 @@ def _only_commands(body: Any) -> bool:
 # --- whose turn it is ---------------------------------------------------------------------------
 
 
+def _told_to_fix(ctx: Context, number: int, sha: str) -> bool:
+    """Whether the pull request check found problems. It can also fail by itself, like when
+    GitHub doesn't answer, and then the author has nothing to do."""
+    told = [c for c in ctx.comments(number) if ctx.marked(c, PR_MARKER)]
+    return bool(told) and SORT_OUT in told[-1]["body"] and PR_CHECK in reviews.checks(ctx, sha)[0]
+
+
 def _tests_failed(ctx: Context, sha: str) -> bool:
+    """Whether the newest tests failed in a way that ``tests_finished`` tells the author."""
     newest: dict[str, dict[str, Any]] = {}
     for run in sorted(reviews.test_runs(ctx, sha), key=lambda run: int(run.get("id") or 0)):
         newest[str(run.get("name"))] = run
     return any(
-        name in ctx.config.review.workflows and run.get("conclusion") in _FAILED
+        name in ctx.config.review.workflows and run.get("conclusion") == "failure"
         for name, run in newest.items()
     )
 
@@ -75,12 +88,12 @@ def whose_turn(
     ctx: Context,
     pr: dict[str, Any],
     same: list[str],
-    broken: bool = False,
-    ignore: frozenset[str] = frozenset(),
+    broken: bool | None = None,
 ) -> tuple[str, list[str]]:
     """``"author"``, ``"reviewer"`` or ``""`` (nobody's in particular), and the reviewers who
     haven't seen what the author pushed after their review. ``same``: the earlier heads with the
-    same change (branch.py). ``broken``: the pull request check found problems."""
+    same change (branch.py). ``broken``: whether the pull request check, still running, has
+    found problems."""
     number, head = int(pr["number"]), str(pr["head"]["sha"])
     author = str(pr["user"]["login"]).lower()
     labels = {str(label["name"]) for label in pr.get("labels") or []}
@@ -89,7 +102,7 @@ def whose_turn(
     if broken or pr.get("mergeable") is False or ctx.config.issues.needs_info_label in labels:
         return "author", []
     # Only what the author was told about: another check may fail for reasons of its own.
-    if PR_CHECK in reviews.checks(ctx, head, ignore)[0] or _tests_failed(ctx, head):
+    if broken is None and _told_to_fix(ctx, number, head) or _tests_failed(ctx, head):
         return "author", []
     happy = {mark.by.lower() for mark in reviews.current(ctx, pr).reviewed(head)}
     if len(happy) >= reviews.lgtms_needed(ctx, pr):
@@ -125,9 +138,8 @@ def whose_turn(
 def follow(
     ctx: Context,
     pr: dict[str, Any],
-    same: list[str],
-    broken: bool = False,
-    ignore: frozenset[str] = frozenset(),
+    same: list[str] | None,
+    broken: bool | None = None,
     ask: bool = False,
 ) -> None:
     """Put the label on that says whose turn it is, and ask reviewers to look again when they're
@@ -139,11 +151,11 @@ def follow(
         return
     number, rules = int(pr["number"]), ctx.config.review
     present = {str(label["name"]) for label in pr.get("labels") or []}
-    if pr.get("mergeable") is None:  # a later look knows more
+    if same is None or pr.get("mergeable") is None:  # a later look knows more
         if ask and rules.needs_review_label in present:  # and asks when it puts this back on
             ctx.gh.delete(label_path(ctx.gh.base, number, rules.needs_review_label))
         return
-    turn, again = whose_turn(ctx, pr, same, broken, ignore)
+    turn, again = whose_turn(ctx, pr, same, broken)
     if ask or rules.needs_review_label not in present:
         reviews.ask_for_review(ctx, pr, again)
     for who, name, colour, description in (
@@ -158,6 +170,41 @@ def follow(
                 ctx.gh.delete(label_path(ctx.gh.base, number, name))
             except GitHubError:
                 pass
+
+
+# --- starting the tests -------------------------------------------------------------------------
+
+
+def start_held(ctx: Context, runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Approve the runs GitHub holds until someone has looked at the code; returns them."""
+    held = [run for run in runs if "action_required" in (run.get("status"), run.get("conclusion"))]
+    for run in held:
+        ctx.gh.post(f"{ctx.gh.base}/actions/runs/{run['id']}/approve", None)
+    return held
+
+
+def start_again(
+    ctx: Context, pr: dict[str, Any], same: list[str], tries: int = _RUNS_TRIES
+) -> None:
+    """Start the tests after an update from the base alone, if they ran on one of the ``same``
+    heads: someone looked at this code then, and no other code came in."""
+    expected = set(ctx.config.review.workflows)
+    if not any(
+        run.get("name") in expected
+        and (run.get("conclusion") in _RAN or run.get("status") == "in_progress")
+        for sha in same
+        for run in reviews.test_runs(ctx, sha)
+    ):
+        return
+    runs: list[dict[str, Any]] = []
+    for attempt in range(tries):
+        if attempt:
+            time.sleep(_RUNS_SECONDS)
+        runs = reviews.test_runs(ctx, str(pr["head"]["sha"]))
+        if expected <= {run.get("name") for run in runs}:
+            break
+    started = start_held(ctx, runs)
+    print("Started again:", ", ".join(str(run.get("name")) for run in started) or "nothing")
 
 
 # --- failed tests and conflicts -----------------------------------------------------------------
@@ -214,16 +261,16 @@ def tell_conflicts(ctx: Context, pr: dict[str, Any]) -> None:
 
 
 def look(ctx: Context, pr: dict[str, Any]) -> None:
-    """Bring a pull request's labels up to date, and its ``/lgtm`` marks if the check of its
-    latest push couldn't tell whether they still count."""
-    head = str(pr["head"]["sha"])
-    if PR_CHECK in reviews.checks(ctx, head)[1]:
-        return  # it's running, and does all this at the end
+    """Bring a pull request's labels up to date, and whatever the check of its latest push
+    couldn't finish."""
+    if pr.get("state") == "closed" or PR_CHECK in reviews.checks(ctx, str(pr["head"]["sha"]))[1]:
+        return  # the check is running, and does all this at the end
     same = earlier_heads(ctx, pr)
-    if same is None:
-        return
-    if any(mark.sha != head for mark in reviews.load(ctx, int(pr["number"])).lgtms):
+    if reviews.outdated(ctx, pr):
         reviews.on_push(ctx, pr, same)
+    if same:
+        with carry_on("start the tests again"):
+            start_again(ctx, pr, same, tries=1)
     follow(ctx, pr, same)
 
 

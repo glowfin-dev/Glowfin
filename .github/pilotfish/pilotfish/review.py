@@ -92,6 +92,15 @@ def current(ctx: Context, pr: dict[str, Any]) -> State:
     return state
 
 
+def outdated(ctx: Context, pr: dict[str, Any]) -> bool:
+    """Whether a review was given for another commit or another base branch than now."""
+    state = load(ctx, int(pr["number"]))
+    if not (state.lgtms or state.approved):
+        return False
+    head, base = str(pr["head"]["sha"]), str(pr["base"]["ref"])
+    return state.base != base or any(mark.sha != head for mark in state.lgtms)
+
+
 def lgtms_needed(ctx: Context, pr: dict[str, Any]) -> int:
     """How many people must ``/lgtm`` this pull request. A maintainer's own needs fewer: its
     author is one of the few who can give it, and can't. So do the project bots' own."""
@@ -384,6 +393,8 @@ def on_push(ctx: Context, pr: dict[str, Any], same: Sequence[str] | None = ()) -
     head, base = str(pr["head"]["sha"]), str(pr["base"]["ref"])
     moved = before.base not in ("", base) and (before.lgtms or before.approved)
     if not moved and (same is None or state.reviewed(head) == state.lgtms):
+        if not before.base and (before.lgtms or before.approved):
+            save(ctx, pr, state)  # from before the base branch was kept
         set_status(ctx, head, summary(state, head, lgtms_needed(ctx, pr)))
         return
     covered = [head, *(same or [])]
@@ -433,12 +444,27 @@ def arrived(ctx: Context, pr: dict[str, Any]) -> datetime | None:
     if repo:
         with carry_on(f"read the pushes to {repo}"):
             pushes = ctx.gh.get(f"/repos/{repo}/activity", ref=branch, per_page=1) or []
-    if pushes is not None:
-        newest = pushes[0] if pushes else {}
+    if pushes:
+        newest = pushes[0]
         return parse_time(newest.get("timestamp")) if newest.get("after") == sha else None
     # Without it (the fork is gone, for example), the tests tell: they start for each push.
     times = [parse_time(run.get("created_at")) for run in test_runs(ctx, sha)]
     return max((when for when in times if when), default=None)
+
+
+def moved_since_comment(ctx: Context, pr: dict[str, Any]) -> str:
+    """Why a command can't count for the pull request's base branch: it was changed after the
+    comment was written. "" when it can."""
+    if ctx.said_at is None:
+        return ""
+    for event in ctx.gh.paginate(f"{ctx.gh.base}/issues/{pr['number']}/timeline"):
+        when = parse_time(event.get("created_at"))
+        if event.get("event") == "base_ref_changed" and when and when > ctx.said_at:
+            return (
+                f"This goes into `{pr['base']['ref']}` now, which was changed just after your "
+                "comment. Please look at it again, then comment again."
+            )
+    return ""
 
 
 def newer_than_comment(ctx: Context, pr: dict[str, Any]) -> str:
@@ -446,6 +472,9 @@ def newer_than_comment(ctx: Context, pr: dict[str, Any]) -> str:
     written, so whoever wrote it hasn't seen it. "" when it can."""
     if ctx.said_at is None:
         return ""
+    moved = moved_since_comment(ctx, pr)
+    if moved:
+        return moved
     sha, when = str(pr["head"]["sha"]), arrived(ctx, pr)
     if when is None:
         return "GitHub doesn't show yet when the latest commit arrived. Please comment again soon."
@@ -561,6 +590,9 @@ def approve(ctx: Context, thread: dict[str, Any], actor: str, args: str) -> Outc
         state.approved = None
         save(ctx, pr, state)
         return Outcome(message="`/approve` cancelled.")
+    moved = moved_since_comment(ctx, pr)
+    if moved:
+        return fail(moved)
     state.approved = Mark(actor)
     return _after(ctx, pr, state, "")
 

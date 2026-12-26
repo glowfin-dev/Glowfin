@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -44,7 +46,7 @@ LABELS = f"{BASE}/issues/40/labels"
 def _no_waiting(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
     monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "file")
-    monkeypatch.setattr(pulls, "_RUNS_SECONDS", 0)
+    monkeypatch.setattr(follow, "_RUNS_SECONDS", 0)
     monkeypatch.setattr(follow, "_MERGEABLE_SECONDS", 0)
 
 
@@ -143,6 +145,10 @@ def test_solved_conflicts_and_other_branches_are_new_code(repo: Repo) -> None:
     git(repo.path, "switch", "--quiet", "change")
     git(repo.path, "merge", "--quiet", "--no-edit", "elsewhere")
     assert repo.earlier() == []
+    git(repo.path, "switch", "--quiet", "--orphan", "unrelated")
+    repo.commit("d.txt", "a copy without its history\n")
+    repo.update("--allow-unrelated-histories")
+    assert repo.earlier() == []
 
 
 def test_git_is_only_used_after_a_merge(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -176,13 +182,15 @@ def test_lgtms_wait_while_git_cannot_tell(monkeypatch: pytest.MonkeyPatch) -> No
         review.lgtm(ctx_for(gh), PR_THREAD, person, "")
     gh.calls.clear()
     gh.pr["head"]["sha"] = "head2"
-    gh.pr["labels"] = [{"name": "waiting-for-author"}]
+    gh.pr["labels"] = [{"name": "needs-review"}]
     monkeypatch.setattr(pulls, "earlier_heads", lambda ctx, pr: None)
     event = {"action": "synchronize", "pull_request": gh.pr}
     assert pulls.run_check(ctx_for(gh), event) == 0
     assert len(review.load(ctx_for(gh), 40).lgtms) == 2
     assert "0 of 2" in gh.status()["description"]  # they don't count meanwhile
-    assert not gh.sent("POST", ASKED) and not [c for c in gh.calls if c[0] == "DELETE"]
+    assert not gh.sent("POST", ASKED)
+    # A look that puts it back on asks whoever has to look again.
+    assert [c[1] for c in gh.calls if c[0] == "DELETE"] == [f"{LABELS}/needs-review"]
     monkeypatch.setattr(follow, "earlier_heads", lambda ctx, pr: None)
     follow.look(ctx_for(gh), gh.pr)
     assert review.load(ctx_for(gh), 40).reviewed("head2") == []
@@ -215,6 +223,38 @@ def test_a_review_covers_the_branch_it_was_given_for() -> None:
     assert gh.sent("POST", ASKED) == [{"reviewers": ["other"]}, {"reviewers": ["mentor"]}]
     gh.pr["base"] = {"ref": "main"}
     assert review.current(ctx_for(gh), gh.pr).lgtms == [] and not gh.merged()
+
+
+def test_later_looks_notice_another_base_too() -> None:
+    gh = ReviewHub(author="dependabot[bot]")  # its pull requests aren't checked on every change
+    ctx = ctx_for(gh)
+    review.lgtm(ctx, PR_THREAD, "other", "")
+    state = review.State([review.Mark("other", "head1")], review.Mark("maint"))
+    body = json.dumps(asdict(state)).replace(', "base": ""', "")  # as it was kept before
+    gh.thread[0]["body"] = f"{review.REVIEW_MARKER}\n<!-- pilotfish:review-state {body} -->"
+    follow.look(ctx, gh.pr)
+    assert review.load(ctx, 40) == review.State(state.lgtms, state.approved, base="main")
+    gh.calls.clear()
+    follow.look(ctx, gh.pr)
+    assert {c[0] for c in gh.calls} == {"GET"}
+    gh.pr["base"] = {"ref": "release/0.3"}
+    follow.look(ctx, gh.pr)
+    assert review.load(ctx, 40) == review.State(base="release/0.3")
+    assert gh.status()["state"] == "pending"
+    gh.calls.clear()
+    gh.pr["state"] = "closed"
+    follow.look(ctx, gh.pr)
+    assert gh.calls == []
+
+
+def test_a_later_look_starts_the_tests_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    gh = ReviewHub()
+    runs = {"old": {**held("CI", 5), "conclusion": "success"}, "head1": held("CI", 6)}
+    gh.on("GET", RUNS, lambda body, params: {"workflow_runs": [runs[params["head_sha"]]]})
+    for same, started in ((None, []), ([], []), (["old"], [f"{RUNS}/6/approve"])):
+        monkeypatch.setattr(follow, "earlier_heads", lambda ctx, pr, same=same: same)
+        follow.look(ctx_for(gh), gh.pr)
+        assert [c[1] for c in gh.calls if c[1].endswith("/approve")] == started
 
 
 def test_an_update_from_the_base_keeps_every_lgtm() -> None:
@@ -329,13 +369,28 @@ def test_a_command_does_not_count_for_commits_pushed_after_it(command: str) -> N
     # Pushed before, taken away and pushed again: what counts is the last time.
     assert "arrived just after your comment" in after(2, ("head1", 1), ("head0", 3), ("head1", 9))
     assert "Please comment again soon" in after(2, ("head0", 3), ("head1", 9))
-    assert "Please comment again soon" in after(2)
     asked = [c for c in gh.calls if c[:2] == ("GET", PUSHES)][0][3]
     assert asked == {"ref": "refs/heads/fix-drift", "per_page": 1}
     assert not [c for c in gh.calls if c[1].endswith("/approve")]
     assert review.load(ctx_for(gh), 40) == review.State()
     said = after(2, ("head1", 3))  # runs that a reopened pull request started later don't matter
     assert "arrived just after" not in said and "again soon" not in said
+
+
+def test_a_command_does_not_count_for_a_base_changed_after_it() -> None:
+    gh = ReviewHub()
+    gh.on("GET", PUSHES, [{"after": "head1", "timestamp": ago(9)}])
+    changed = {"event": "base_ref_changed", "created_at": ago(1)}
+    gh.on("GET", f"{BASE}/issues/40/timeline", [{"event": "committed"}, changed])
+    ctx = ctx_for(gh)
+    for command in (review.lgtm, review.approve, review.merge):
+        ctx.said_at = parse_time(ago(2))
+        assert "goes into `main` now" in command(ctx, PR_THREAD, "maint", "").message
+        assert review.load(ctx, 40) == review.State()
+    for command in (review.lgtm, review.approve):
+        ctx.said_at = parse_time(ago(0.5))
+        assert "goes into" not in command(ctx, PR_THREAD, "maint", "").message
+    assert review.load(ctx, 40).approved == review.Mark("maint")
 
 
 def test_without_a_push_history_the_tests_tell_when_a_commit_arrived() -> None:
@@ -345,6 +400,9 @@ def test_without_a_push_history_the_tests_tell_when_a_commit_arrived() -> None:
     gh.on("GET", RUNS, {"workflow_runs": runs})
     assert review.arrived(ctx_for(gh), gh.pr) == parse_time(ago(1))  # GitHub said 404
     gh.pr["head"]["repo"] = None  # the fork is gone
+    assert review.arrived(ctx_for(gh), gh.pr) == parse_time(ago(1))
+    gh.pr["head"]["repo"] = {"full_name": "ana/r"}
+    gh.on("GET", PUSHES, [])
     assert review.arrived(ctx_for(gh), gh.pr) == parse_time(ago(1))
     gh.on("GET", RUNS, {"workflow_runs": []})
     assert review.arrived(ctx_for(gh), gh.pr) is None
@@ -489,11 +547,23 @@ def test_what_the_author_has_to_fix_comes_first() -> None:
     gh.pr["labels"] = []
     failed = {"status": "completed", "conclusion": "failure"}
     gh.runs = [{"id": 1, "name": "pull request", **failed}]
+    assert gh.turn() == ("reviewer", [])  # it crashed: there's nothing to fix
+    said = {"id": 1, "user": {"login": BOT}, "body": f"{follow.PR_MARKER}\n{follow.SORT_OUT}"}
+    gh.thread.append(said)
     assert gh.turn() == ("author", [])
-    assert gh.turn(ignore=frozenset({"pull request"})) == ("reviewer", [])
+    assert gh.turn(broken=False) == ("reviewer", [])  # the run that is about to pass
+    gh.runs = [{"id": 2, "name": "pull request", "status": "completed", "conclusion": "success"}]
+    assert gh.turn() == ("reviewer", [])
+    gh.runs = [{"id": 1, "name": "pull request", **failed}]
+    said["body"] = f"{follow.PR_MARKER}\nAll in order."
+    assert gh.turn() == ("reviewer", [])
     gh.runs = [{"id": 1, "name": "Vulnerable dependencies", **failed}]
     assert gh.turn() == ("reviewer", [])  # nobody told the author, and it may not be theirs
-    for conclusion, turn in (("failure", "author"), ("cancelled", "reviewer")):
+    for conclusion, turn in (
+        ("failure", "author"),
+        ("cancelled", "reviewer"),
+        ("timed_out", "reviewer"),
+    ):
         gh.on("GET", RUNS, {"workflow_runs": [{**held("CI", 5), "conclusion": conclusion}]})
         assert gh.turn() == (turn, [])
     again = {**held("CI", 6), "conclusion": "success"}

@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import os
 import re
-import time
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Any
@@ -30,17 +29,13 @@ from . import disclosure, pace
 from . import review as reviews
 from .branch import earlier_heads
 from .core import Context, carry_on, is_bot, label_path, parse_time, quiet, shown
-from .follow import PR_CHECK, follow
+from .follow import PR_CHECK, PR_MARKER, SORT_OUT, follow, start_again, start_held
 from .github import GitHubError
 from .issues import Outcome, fail
 from .releases import FRAGMENT_RE, FRAGMENTS_README
 
-PR_MARKER = "<!-- pilotfish:pull-request -->"
 _FIRST_TIMERS = frozenset({"FIRST_TIME_CONTRIBUTOR", "FIRST_TIMER"})
 _FAILED = frozenset({"failure", "cancelled", "timed_out", "startup_failure"})
-_RAN = frozenset({"success", "failure", "timed_out"})  # a cancelled run may never have started
-_RUNS_TRIES = 3
-_RUNS_SECONDS = 5.0  # a push's runs appear a moment after it
 
 
 _EXPLAIN = (
@@ -289,7 +284,7 @@ def comment_text(report: Report, unseen: bool = False) -> str:
             lines += ["", *[f"Note: {note}" for note in report.notes]]
         return "\n".join(lines)
     lines = [
-        "Thanks for the pull request! Before review, please sort out:",
+        f"Thanks for the pull request! {SORT_OUT}",
         "",
         *[f"- {problem}" for problem in report.problems],
     ]
@@ -358,7 +353,7 @@ def run_check(ctx: Context, event: dict[str, Any]) -> int:
     reviews.on_push(ctx, pr, same)  # a new head: clear a stale /lgtm, set the review status
     if same:
         with carry_on("start the tests again"):  # /test still works
-            _start_again(ctx, pr, same)
+            start_again(ctx, pr, same)
     _wait_for_answer(ctx, event, report.explain)
     unseen = _unseen(ctx, pr)
     text = comment_text(report, unseen)
@@ -373,9 +368,8 @@ def run_check(ctx: Context, event: dict[str, Any]) -> int:
             handle.write(text + "\n")
     print(text)
     own = frozenset({PR_CHECK})  # still running
-    if same is not None:
-        with carry_on("follow this pull request"):
-            follow(ctx, pr, same, broken=bool(report.problems), ignore=own, ask=True)
+    with carry_on("follow this pull request"):
+        follow(ctx, pr, same, broken=bool(report.problems), ask=True)
     if report.problems:
         return 1
     # This check passes: if CI finished first, nothing else will try the merge.
@@ -387,36 +381,6 @@ def _pull(ctx: Context, thread: dict[str, Any]) -> dict[str, Any] | None:
     if "pull_request" not in thread:
         return None
     return dict(ctx.gh.get(f"{ctx.gh.base}/pulls/{thread['number']}"))
-
-
-def _start_held(ctx: Context, runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Approve the runs GitHub holds until someone has looked at the code; returns them."""
-    held = [run for run in runs if "action_required" in (run.get("status"), run.get("conclusion"))]
-    for run in held:
-        ctx.gh.post(f"{ctx.gh.base}/actions/runs/{run['id']}/approve", None)
-    return held
-
-
-def _start_again(ctx: Context, pr: dict[str, Any], same: list[str]) -> None:
-    """Start the tests after an update from the base alone, if they ran on one of the ``same``
-    heads: someone looked at this code then, and no other code came in."""
-    expected = set(ctx.config.review.workflows)
-    if not any(
-        run.get("name") in expected
-        and (run.get("conclusion") in _RAN or run.get("status") == "in_progress")
-        for sha in same
-        for run in reviews.test_runs(ctx, sha)
-    ):
-        return
-    runs: list[dict[str, Any]] = []
-    for attempt in range(_RUNS_TRIES):
-        if attempt:
-            time.sleep(_RUNS_SECONDS)
-        runs = reviews.test_runs(ctx, str(pr["head"]["sha"]))
-        if expected <= {run.get("name") for run in runs}:
-            break
-    started = _start_held(ctx, runs)
-    print("Started again:", ", ".join(str(run.get("name")) for run in started) or "nothing")
 
 
 def test(ctx: Context, thread: dict[str, Any], actor: str, args: str) -> Outcome:
@@ -440,7 +404,7 @@ def test(ctx: Context, thread: dict[str, Any], actor: str, args: str) -> Outcome
     if unseen:
         return fail(unseen)
     runs = reviews.test_runs(ctx, sha)
-    waiting = _start_held(ctx, runs)
+    waiting = start_held(ctx, runs)
     present = {str(run.get("name")) for run in runs}
     absent = [f"`{name}`" for name in ctx.config.review.workflows if name not in present]
     if present and absent:  # GitHub's list can leave a run out, and then its checks never finish
