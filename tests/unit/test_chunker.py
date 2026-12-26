@@ -198,3 +198,51 @@ def test_doc_summary_is_the_first_sentence_without_markers() -> None:
     assert doc_summary("# Retry with backoff") == "Retry with backoff"
     assert doc_summary("") == ""
     assert len(doc_summary("// " + "word " * 100)) <= 204
+
+
+def test_chunk_header_uses_file_basename_for_empty_non_code_symbol() -> None:
+    from glowfin.ingestion.chunker import IndexChunk, chunk_header
+
+    chunk = IndexChunk(
+        file_path="docs/readme.md",
+        symbol_name="",
+        symbol_type="section",
+        signature="",
+        docstring="",
+        body="hi",
+        start_line=1,
+        end_line=1,
+        language="markdown",
+        token_count=1,
+    )
+    assert chunk_header(chunk) == "docs/readme.md: readme.md (section)"
+
+
+def test_chunker_returns_no_chunks_for_empty_file() -> None:
+    parsed = TreeSitterParser().parse_file("m.py", "", "python")
+    assert SemanticChunker().chunk_file(parsed) == []
+
+
+def test_small_function_merges_with_trailing_comment() -> None:
+    source = "def f():\n    return 1\n# trailing comment\n"
+    parsed = TreeSitterParser().parse_file("m.py", source, "python")
+    chunks = SemanticChunker(max_tokens=512, merge_tokens=128, min_tokens=1).chunk_file(parsed)
+    assert len(chunks) == 1
+    assert chunks[0].symbol_name == "f"
+    assert "trailing comment" in chunks[0].body
+
+
+def test_overlapping_definitions_are_skipped() -> None:
+    from glowfin.ingestion.parser import Definition, ParsedFile
+
+    parsed = ParsedFile(
+        "m.py",
+        "python",
+        ["a", "b", "c"],
+        definitions=[
+            Definition("a", "function", 1, 3),
+            Definition("b", "function", 2, 3),
+        ],
+    )
+    # Should not raise; the overlapping second definition is skipped.
+    SemanticChunker(min_tokens=1).chunk_file(parsed)

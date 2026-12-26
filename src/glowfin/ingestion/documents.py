@@ -117,7 +117,10 @@ def _rst(lines: list[str]) -> list[Definition]:
             start = i  # 1-based line of the title
             if start >= 2 and _RST_UNDERLINE_RE.match(lines[start - 2]):
                 start -= 1  # overline
-            if heads[-1][0] == start:
+            # A heading that starts on line 1 replaces the leading placeholder.
+            if heads and heads[-1][0] == start and heads[-1][1] == "":
+                heads.pop()
+            if heads and heads[-1][0] == start:
                 continue
             heads.append((start, title, "section"))
     return [d for d in _close(heads, lines, "section") if d.end_line >= d.start_line]
@@ -236,7 +239,23 @@ def _notebook_cells(content: str, lines: list[str]) -> list[Definition]:
     out: list[Definition] = []
     cursor = 0
     for index, cell in enumerate(cells, start=1):
+        has_source = isinstance(cell, dict) and "source" in cell
         source = cell.get("source") if isinstance(cell, dict) else None
+        if not source:
+            # An empty/missing source still occupies a `"source"` field in the file, so skip
+            # past it; otherwise the next cell would bind to this one's (empty) field.
+            if has_source:
+                while cursor < len(lines) and '"source"' not in lines[cursor]:
+                    cursor += 1
+                if cursor >= len(lines):
+                    break
+                if lines[cursor].rstrip().endswith("["):
+                    end = cursor + 1
+                    while end < len(lines) and not lines[end].strip().startswith("]"):
+                        end += 1
+                    cursor = max(end + 1, cursor + 1)
+                else:
+                    cursor += 1
         if not source:
             continue
         # Find the `"source": [` line for this cell, then its closing bracket.
