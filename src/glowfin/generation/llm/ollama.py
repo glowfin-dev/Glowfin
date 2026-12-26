@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
-from glowfin.generation.llm.base import BaseLLMClient, Message
+from glowfin.generation.llm.base import BaseLLMClient, Message, OllamaStreamError
 from glowfin.utils.logger import get_logger
 
 if TYPE_CHECKING:
@@ -31,6 +31,7 @@ class OllamaClient(BaseLLMClient):
     async def stream(
         self, messages: list[Message], system: str | None = None
     ) -> AsyncIterator[str]:
+        self.stop_reason = None
         payload: list[Message] = list(messages)
         if system:
             payload = [{"role": "system", "content": system}, *payload]
@@ -46,10 +47,13 @@ class OllamaClient(BaseLLMClient):
                 if not line.strip():
                     continue
                 data = json.loads(line)
+                if data.get("error"):
+                    raise OllamaStreamError(str(data["error"]))
                 token = data.get("message", {}).get("content")
                 if token:
                     yield token
                 if data.get("done"):
+                    self.stop_reason = data.get("done_reason")
                     self.record_usage(
                         int(data.get("prompt_eval_count") or 0), int(data.get("eval_count") or 0)
                     )

@@ -27,6 +27,7 @@ from glowfin.drift.runner import DriftRun, check_statements, detect_drift
 from glowfin.drift.statements import Statement, code_spans
 from glowfin.generation.answering import SentenceStream
 from glowfin.generation.llm import EndpointNotAllowedError, create_llm_client
+from glowfin.generation.llm.base import OllamaStreamError
 from glowfin.generation.prompt import (
     PROMPT_VERSION,
     ContextExcerpt,
@@ -280,6 +281,8 @@ def friendly_llm_error(exc: Exception) -> tuple[str, str]:
     Keeps provider failures (missing key, rate limits, outages) from surfacing as a raw 500
     with a stack trace. The verdict ``type`` lets the UI distinguish causes.
     """
+    if isinstance(exc, OllamaStreamError):
+        return f"Ollama: {exc}", "llm_error"
     if isinstance(exc, EndpointNotAllowedError):
         return str(exc), "llm_unconfigured"
     text = str(exc).lower()
@@ -748,6 +751,7 @@ async def answer_events(
 
     stream: SentenceStream | None = None
     cached_answer: list[str] | None = None
+    truncated = False
     followed_up = corrected = False
     attempts = generation.max_retries + 1
     attempt = 0
@@ -775,7 +779,8 @@ async def answer_events(
                         sentence, context.chunks, symbols, emitted_citations
                     ):
                         yield event
-            for sentence in stream.finish():
+            truncated = llm.stop_reason in {"length", "max_tokens"}
+            for sentence in stream.finish(truncated=truncated):
                 for event in _sentence_events(sentence, context.chunks, symbols, emitted_citations):
                     yield event
         except Exception as exc:
@@ -787,6 +792,18 @@ async def answer_events(
         if llm.notice:
             yield sse("notice", {"message": llm.notice})
             llm.notice = None
+        if truncated:
+            message = (
+                "The answer was cut off at the token limit. Raise max_answer_tokens "
+                "or lower reasoning_effort."
+            )
+            if not stream.kept:
+                record_usage(state, llm)
+                yield sse("usage", llm.usage.as_dict())
+                yield sse("error", {"message": message, "type": "token_limit"})
+                return
+            yield sse("notice", {"message": message})
+            break
         if stream.kept:
             break
         if stream.is_not_found or stream.only_gaps:
@@ -891,7 +908,8 @@ async def answer_events(
         },
     )
     if cached_answer is None:
-        cache.set(cache_key, stream.kept)
+        if not truncated:
+            cache.set(cache_key, stream.kept)
         record_usage(state, llm)
     yield sse("usage", {**llm.usage.as_dict(), "cached_answer": cached_answer is not None})
     yield sse(

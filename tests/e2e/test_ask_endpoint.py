@@ -321,3 +321,44 @@ async def test_ask_rejects_citations_to_lines_the_model_never_saw(tmp_path: Path
     error = next(d for e, d in events if e == "error")
     assert error["type"] == "validation_failed"
     assert "wasn't retrieved" in error["message"]
+
+
+async def test_cut_off_answer_warns_and_is_not_cached(tmp_path: Path) -> None:
+    state = make_state(tmp_path, "unused")
+    llm = _ScriptedLLM([_GROUNDED + " It also calls resolve [router.py:1] and"])
+    llm.stop_reason = "length"
+    for _ in range(2):
+        events = await _ask(tmp_path, llm, state=state)
+        assert _text(events) == _GROUNDED
+        notice = next(d["message"] for e, d in events if e == "notice")
+        assert "max_answer_tokens" in notice and "reasoning_effort" in notice
+        assert not next(d for e, d in events if e == "done")["cached"]
+    assert len(llm.calls) == 2
+
+
+async def test_reasoning_exhausts_budget_without_retry(tmp_path: Path) -> None:
+    llm = _ScriptedLLM([""])
+    llm.stop_reason = "max_tokens"
+    events = await _ask(tmp_path, llm)
+    assert len(llm.calls) == 1
+    error = next(d for e, d in events if e == "error")
+    assert error["type"] == "token_limit"
+    assert "max_answer_tokens" in error["message"] and "reasoning_effort" in error["message"]
+    assert not _text(events)
+
+
+async def test_token_limit_keeps_a_complete_final_sentence(tmp_path: Path) -> None:
+    llm = _ScriptedLLM([_GROUNDED])
+    llm.stop_reason = "length"
+    events = await _ask(tmp_path, llm)
+    assert _text(events) == _GROUNDED
+    assert any(e == "notice" for e, _ in events)
+
+
+async def test_token_limit_keeps_completed_quotation(tmp_path: Path) -> None:
+    answer = 'The router returns "Route found." [router.py:1-2]'
+    llm = _ScriptedLLM([answer])
+    llm.stop_reason = "length"
+    events = await _ask(tmp_path, llm)
+    assert _text(events) == answer
+    assert any(e == "notice" for e, _ in events)

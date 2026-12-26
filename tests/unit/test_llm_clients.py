@@ -235,7 +235,7 @@ class _AnthropicStreamContext:
         return gen()
 
     async def get_final_message(self) -> Any:
-        return SimpleNamespace(usage=self._usage)
+        return SimpleNamespace(usage=self._usage, stop_reason="max_tokens")
 
 
 class _AnthropicMessages:
@@ -275,6 +275,7 @@ async def test_anthropic_streams_text_and_records_cached_usage() -> None:
     messages = _install_anthropic(client, ["Hel", "lo!"], usage=usage)
     text = await client.complete([{"role": "user", "content": "hi"}], system="Be concise.")
     assert text == "Hello!"
+    assert client.stop_reason == "max_tokens"
     assert messages.requests[0] == {
         "model": "claude-sonnet-4-5",
         "max_tokens": 1024,
@@ -436,4 +437,41 @@ async def test_anthropic_temperature_goes_through_the_real_sdk() -> None:
         client.temperature = 0.0
         assert await client.complete(_HI) == "ok"
     assert sent == [0.0, None]
+    assert client.stop_reason == "end_turn"
     assert client.usage.as_dict()["completion_tokens"] == 2
+
+
+async def test_openai_stop_reason_survives_usage_chunk_and_resets() -> None:
+    client = OpenAIClient("key", "gpt-4o-mini")
+    final = _chunk("")
+    final.choices[0].finish_reason = "length"
+    _install(client, [_Stream([final, _chunk()]), _Stream([_chunk("ok")])])
+    assert await client.complete([]) == ""
+    assert client.stop_reason == "length"
+    assert await client.complete([]) == "ok"
+    assert client.stop_reason is None
+
+
+async def test_ollama_reports_stop_reason_and_stream_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from glowfin.api.engine import friendly_llm_error
+    from glowfin.generation.llm.base import OllamaStreamError
+    from glowfin.generation.llm.ollama import OllamaClient
+
+    replies = iter(
+        [{"done": True, "done_reason": "length"}, {"error": "model requires more system memory"}]
+    )
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, json=next(replies)))
+    original = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: original(transport=transport, **kw))
+    client = OllamaClient("http://localhost", "test")
+    await client.complete([])
+    assert client.stop_reason == "length"
+    with pytest.raises(OllamaStreamError) as error:
+        await client.complete([])
+    assert friendly_llm_error(error.value) == (
+        "Ollama: model requires more system memory",
+        "llm_error",
+    )
+    assert client.stop_reason is None

@@ -126,11 +126,16 @@ class SentenceStream:
         # The last sentence may still be growing (or about to receive its citation).
         return self._decide([s.raw for s in sentences[self._done : max(len(sentences) - 1, 0)]])
 
-    def finish(self) -> list[str]:
+    def finish(self, *, truncated: bool = False) -> list[str]:
         """The stream ended: decide the remaining sentences and return those that passed."""
         if self.is_not_found:
             return []
         sentences = split_answer(self._clean(self.text))
+        # A token limit can interrupt even a sentence that already contains a citation.
+        if truncated and sentences:
+            last = sentences[-1].text.rstrip().rstrip(")］]）」』”’»\"'")
+            if not last.endswith(tuple(".!?。！？।؟")):
+                sentences.pop()
         released = self._decide([s.raw for s in sentences[self._done :]])
         if self.kept:  # notes only accompany an answer; alone they mean "not found"
             notes = [g for g in self.gaps if self._about_the_question(g)]
