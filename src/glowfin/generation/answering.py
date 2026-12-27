@@ -36,6 +36,7 @@ from glowfin.generation.prompt import NOT_FOUND_MARKER
 from glowfin.generation.validator import (
     CITATION_RE,
     GAP_PREFIX,
+    SENTENCE_ENDS,
     is_gap,
     normalize_citations,
     parse_citations,
@@ -137,8 +138,8 @@ class SentenceStream:
         sentences = split_answer(self._clean(self.text))
         # A token limit can interrupt even a sentence that already contains a citation.
         if truncated and sentences:
-            last = sentences[-1].text.rstrip().rstrip(")］]）」』”’»\"'")
-            if not last.endswith(tuple(".!?。！？।؟")):
+            last = sentences[-1].text.rstrip().rstrip(")］]）」』”’»\"'*")
+            if not last.endswith(tuple(SENTENCE_ENDS)):
                 sentences.pop()
         released = self._decide([s.raw for s in sentences[self._done :]])
         if self.kept:  # notes only accompany an answer; alone they mean "not found"

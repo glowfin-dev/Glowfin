@@ -798,7 +798,7 @@ async def answer_events(
         if llm.notice:
             notices.append(llm.notice)
             llm.notice = None
-        if truncated and not stream.is_not_found:
+        if truncated and not (stream.is_not_found or stream.only_gaps):
             message = "The answer was cut off at the token limit."
             if generation.llm_backend != "ollama":
                 message += " Raise max_answer_tokens or lower reasoning_effort."

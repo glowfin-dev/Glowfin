@@ -514,16 +514,21 @@ def guide(
 
     async def section(question: str) -> str:
         text: list[str] = []
+        notices: list[str] = []
         async for event in answer_events(state, record, question):
+            data = json.loads(event["data"])
             if event["event"] == "token":
-                text.append(json.loads(event["data"])["text"])
+                text.append(data["text"])
             elif event["event"] == "notice":
-                text.append("\n\n> " + json.loads(event["data"])["message"])
+                notices.append("> " + data["message"])
             elif event["event"] == "error":
-                error = json.loads(event["data"])
-                if error["type"] == "token_limit":
-                    text.append("\n\n> " + error["message"])
-        return "".join(text).strip()
+                if data["type"] == "token_limit":
+                    text.append("> " + data["message"])
+                elif data["type"] not in {"not_found", "validation_failed"}:
+                    err.print(Text(data["message"], style="red"))
+                    raise typer.Exit(1)
+        answer = "".join(text).strip() or "_Not found in this codebase._"
+        return "\n\n".join([answer, *notices])
 
     version = f" at commit {record.head_sha[:10]}" if record.head_sha else ""
     parts = [
@@ -536,7 +541,7 @@ def guide(
         for heading, question in GUIDE_SECTIONS:
             spinner.update(f"{heading} ...")
             body = asyncio.run(section(question))
-            parts += ["", f"## {heading}", "", body or "_Not found in this codebase._"]
+            parts += ["", f"## {heading}", "", body]
     markdown = "\n".join(parts) + "\n"
     if out is None:
         sys.stdout.write(markdown)

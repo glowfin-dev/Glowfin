@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import httpx
+import pytest
 
 from glowfin.api.engine import AppState
 from glowfin.generation.llm.base import BaseLLMClient, Message
@@ -259,8 +260,12 @@ async def test_a_partial_answer_ends_with_what_the_code_read_does_not_show(
     assert len(checked) == 1 and not checked[0]["text"].startswith("Not shown")  # not scored
 
 
-async def test_a_reply_that_is_only_a_note_searches_for_what_it_names(tmp_path: Path) -> None:
+@pytest.mark.parametrize("stop_reason", ["stop", "length"])
+async def test_a_reply_that_is_only_a_note_searches_for_what_it_names(
+    tmp_path: Path, stop_reason: str
+) -> None:
     llm = _ScriptedLLM(["Not shown: how a retry_policy backs off."])
+    llm.stop_reason = stop_reason
     events = await _ask(tmp_path, llm)
     messages = [d["message"] for e, d in events if e == "status"]
     assert "Looking for how a retry_policy backs off" in messages
@@ -355,8 +360,15 @@ async def test_token_limit_keeps_a_complete_final_sentence(tmp_path: Path) -> No
     assert any(e == "notice" for e, _ in events)
 
 
-async def test_token_limit_keeps_completed_quotation(tmp_path: Path) -> None:
-    answer = 'The router returns "Route found." [router.py:1-2]'
+@pytest.mark.parametrize(
+    "answer",
+    [
+        'The router returns "Route found." [router.py:1-2]',
+        "*It calls resolve.* [router.py:1-2]",
+        "یہ روٹر درخواست بھیجتا ہے۔ [router.py:1-2]",
+    ],
+)
+async def test_token_limit_keeps_completed_sentences(tmp_path: Path, answer: str) -> None:
     llm = _ScriptedLLM([answer])
     llm.stop_reason = "length"
     events = await _ask(tmp_path, llm)
