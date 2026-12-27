@@ -27,7 +27,7 @@ _ENTITIES = {"&": "&amp;", "<": "&lt;", "$": "<span>$</span>"}
 _LANGUAGES = frozenset(
     "bash c console cpp csharp css dart diff dockerfile go graphql haskell html http ini java "
     "javascript js json jsx kotlin lua make makefile objc ocaml perl php proto python py r ruby "
-    "rust scala sh shell sql swift text toml ts tsx txt typescript xml yaml yml zig".split()
+    "rust scala sh shell solidity sql swift text toml ts tsx txt typescript xml yaml yml zig".split()
 )
 
 
