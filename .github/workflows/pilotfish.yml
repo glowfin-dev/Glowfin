@@ -21,16 +21,17 @@ on:
   push:
     branches: [main, "release/**"]
   workflow_run:
-    workflows: [Release, CI, Dependencies] # announce releases; merge reviewed pull requests once checks pass
+    workflows: [Release, CI, Dependencies] # announce releases; merge once checks pass; failed tests
     types: [completed]
   schedule:
     - cron: "23 3 * * *" # daily housekeeping, 08:53 in India
+    - cron: "41 * * * *" # hourly: open pull requests with new reviews or conflicts
   workflow_dispatch:
     inputs:
       task:
         description: What to run now
         type: choice
-        options: [daily, release]
+        options: [daily, sweep, release]
         default: daily
 
 # Read-only by default; each job asks for what it needs. With the Pilotfish App the jobs act
@@ -57,6 +58,7 @@ jobs:
       pull-requests: write
       checks: read
       statuses: write # the "Pilotfish / review" status
+      actions: write # start the tests again after an update from main
     concurrency:
       group: pilotfish-pr-${{ github.event.pull_request.number }}
       cancel-in-progress: true
@@ -98,7 +100,8 @@ jobs:
         && github.event.pull_request.merged
         && startsWith(github.event.pull_request.head.ref, 'pilotfish/release'))
       || github.event_name == 'push'
-      || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
+      || (github.event_name == 'workflow_run'
+        && contains(fromJSON('["success", "failure"]'), github.event.workflow_run.conclusion))
       || github.event_name == 'schedule'
       || github.event_name == 'workflow_dispatch'
     permissions:
@@ -135,7 +138,7 @@ jobs:
         env:
           PYTHONPATH: .github/pilotfish
           PILOTFISH_TASK: bot
-          PILOTFISH_DISPATCH: ${{ inputs.task }}
+          PILOTFISH_DISPATCH: ${{ inputs.task || (github.event.schedule == '41 * * * *' && 'sweep') || 'daily' }}
           GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
           PILOTFISH_LOGIN: ${{ steps.app.outputs.app-slug && format('{0}[bot]', steps.app.outputs.app-slug) || 'github-actions[bot]' }}
           PILOTFISH_TOKEN_KIND: ${{ steps.app.outputs.token && 'app' || 'actions' }}
