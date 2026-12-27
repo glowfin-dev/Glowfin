@@ -45,9 +45,10 @@ import {
   useRenameConversation,
 } from "../hooks/useConversations";
 import { useRepo } from "../hooks/useRepos";
+import { useLastError } from "../hooks/useLastError";
 import { useShortcuts } from "../hooks/useShortcuts";
 import { claimId, claimsOf, fromStored, type Claim } from "../lib/answer";
-import { api, isNotFound } from "../lib/api";
+import { api, connectionErrorMessage, isNotFound } from "../lib/api";
 import type { BriefsNav, MapNav, ToursNav } from "../lib/nav";
 import { indexPercent, shortSha } from "../lib/repos";
 import { readPref, writePref } from "../lib/storage";
@@ -72,11 +73,11 @@ import { useShell } from "../state/shell";
 
 // --- Repository not ready -------------------------------------------------------------------
 
-function ConnectionError({ retry }: { retry: () => void }) {
+function ConnectionError({ error, retry }: { error: Error; retry: () => void }) {
   return (
     <div className="mx-auto flex max-w-md flex-col items-center gap-3 px-6 py-20 text-center">
       <p role="alert" className="text-text-soft">
-        Can't reach the server.
+        {connectionErrorMessage(error)}
       </p>
       <button
         type="button"
@@ -408,6 +409,10 @@ function BriefView({
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const conversation = useConversation(repo.id, conversationId ?? undefined);
+  const conversationError = useLastError(
+    conversation,
+    JSON.stringify([repo.id, conversationId]),
+  );
   const { start, stop } = useChatStreams();
   const { openDrawer, drawer } = useShell();
   const [active, setActive] = useState<string | null>(null);
@@ -626,9 +631,9 @@ function BriefView({
     },
   ]);
 
-  if (conversationId && conversation.isError && !live) {
-    if (!isNotFound(conversation.error))
-      return <ConnectionError retry={conversation.refetch} />;
+  if (conversationId && conversationError && !live) {
+    if (!isNotFound(conversationError))
+      return <ConnectionError error={conversationError} retry={conversation.refetch} />;
     return (
       <div className="mx-auto flex max-w-md flex-col items-center gap-3 px-6 py-20 text-center">
         <p className="text-text-soft">This brief doesn't exist any more.</p>
@@ -799,6 +804,7 @@ function Briefs({ repoId }: { repoId: string }) {
   const location = useLocation();
   const nav = (location.state ?? null) as BriefsNav | null;
   const repoQuery = useRepo(repoId);
+  const repoError = useLastError(repoQuery, JSON.stringify([repoId]));
   const repo = repoQuery.data;
   const { turns, start } = useChatStreams();
   const [startedId, setStartedId] = useState<string | null>(nav?.turn ?? null);
@@ -839,9 +845,9 @@ function Briefs({ repoId }: { repoId: string }) {
     setStartedId(id);
   };
 
-  if (repoQuery.isError) {
-    if (!isNotFound(repoQuery.error))
-      return <ConnectionError retry={repoQuery.refetch} />;
+  if (repoError) {
+    if (!isNotFound(repoError))
+      return <ConnectionError error={repoError} retry={repoQuery.refetch} />;
     return (
       <div className="mx-auto flex max-w-md flex-col items-center gap-3 px-6 py-20 text-center">
         <FolderGit2

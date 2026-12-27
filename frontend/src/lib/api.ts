@@ -34,6 +34,10 @@ export function isNotFound(error: unknown): boolean {
   return error instanceof ApiError && error.status === 404;
 }
 
+export function connectionErrorMessage(error: Error): string {
+  return error instanceof ApiError ? error.message : "Can't reach the server.";
+}
+
 /** Poll slowly after a dropped connection or server error. Repeating a missing or
  * unauthorised request won't help, and a 401 would keep reopening the token prompt. */
 export function retryInterval(error: Error | null): number | false {
