@@ -128,6 +128,7 @@ class IndexConfig(BaseModel):
             "sql",
             "dart",
             "lua",
+            "solidity",
         ]
     )
     # Also index docs, configuration and build files (README, docs/, pyproject.toml, Dockerfile,
