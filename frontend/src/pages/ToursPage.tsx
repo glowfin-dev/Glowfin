@@ -13,7 +13,7 @@ import { useRepo } from "../hooks/useRepos";
 import { USAGE_KEY } from "../hooks/useSettings";
 import { useShortcuts } from "../hooks/useShortcuts";
 import { streamSSE } from "../hooks/useSSE";
-import { formatTokens } from "../lib/answer";
+import { CITATION_RE, decodeCitationPath, formatTokens } from "../lib/answer";
 import { endpoints, errorMessage } from "../lib/api";
 import type { ToursNav } from "../lib/nav";
 import { readPref, writePref } from "../lib/storage";
@@ -30,12 +30,10 @@ interface TourRun {
   usage: Usage | null;
 }
 
-const CITE_IN_NOTE = /\[([^[\]\s:]+):(\d+)(?:-(\d+))?\]/g;
-
 /** The lines a stop's note cites (else the head of the definition). */
 function stopRange(step: TourStep): { start: number; end: number } {
-  const ranges = [...step.note.matchAll(CITE_IN_NOTE)]
-    .filter((m) => m[1] === step.file)
+  const ranges = [...step.note.matchAll(CITATION_RE)]
+    .filter((m) => decodeCitationPath(m[1]) === step.file)
     .map((m) => [Number(m[2]), Number(m[3] ?? m[2])]);
   if (ranges.length > 0)
     return {

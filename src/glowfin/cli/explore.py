@@ -25,6 +25,7 @@ from glowfin.cli._app import EXPLORE, app, console, err
 from glowfin.cli._common import REPO_HELP, complete_repo, emit_json, print_usage
 from glowfin.cli.answers import _check_ready, _Engine, styled_answer
 from glowfin.cli.repos import index_offer
+from glowfin.generation.citation_paths import display_citations
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -282,6 +283,9 @@ def tour(
         err.print(f"[red]{escape(message)}[/red]")
         raise typer.Exit(1)
     if json_out:
+        data["overview"] = display_citations(data["overview"])
+        for step in data["steps"]:
+            step["note"] = display_citations(step["note"])
         emit_json({**data, "notices": result["notices"], "usage": result["usage"]})
         return
     for notice in result["notices"]:

@@ -22,6 +22,7 @@ import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from glowfin.generation.citation_paths import encode_path
 from glowfin.generation.identifiers import identifiers
 from glowfin.generation.validator import SENTENCE_ENDS
 
@@ -168,4 +169,5 @@ def _requested_lines(ref: re.Match[str], excerpt: ContextExcerpt) -> tuple[int, 
 
 
 def _span(path: str, start: int, end: int) -> str:
+    path = encode_path(path)
     return f"[{path}:{start}-{end}]" if end != start else f"[{path}:{start}]"

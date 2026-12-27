@@ -39,7 +39,8 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any, TypeVar
 
-from tests.eval.answer_eval import _CITATION_RE, _llm_factory, _UsageTap
+from glowfin.generation.citation_paths import CITATION_RE, display_citations
+from tests.eval.answer_eval import _llm_factory, _UsageTap
 
 # The commits SWE-QA's reference answers were written against (its repo_commit.txt).
 PINS = {
@@ -228,9 +229,9 @@ async def glowfin_answer(state: Any, record: Any, question: str, tap: Any) -> di
         answer = error.get("message", "")
     labels = [s["label"] for s in grounding.get("sentences", [])]
     return {
-        "answer": answer,
+        "answer": display_citations(answer),
         "error": error["type"] if error else None,
-        "citations": len(re.findall(_CITATION_RE, answer)),
+        "citations": len(CITATION_RE.findall(answer)),
         "labels": labels,
         "grounding": grounding.get("score"),
         "calls": len(tap.calls),

@@ -16,6 +16,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from glowfin.generation.citation_paths import encode_path
+
 if TYPE_CHECKING:
     from glowfin.ingestion.chunker import IndexChunk
 
@@ -148,7 +150,9 @@ def format_excerpt(excerpt: ContextExcerpt, ref: str | None = None) -> str:
             f"### {ref}: {excerpt.file_path} lines {excerpt.start_line}-{excerpt.end_line}, {what}"
         )
     else:
-        header = f"### [{excerpt.file_path}:{excerpt.start_line}-{excerpt.end_line}] {what}"
+        header = (
+            f"### [{encode_path(excerpt.file_path)}:{excerpt.start_line}-{excerpt.end_line}] {what}"
+        )
     return f"{header}\n{numbered}"
 
 
