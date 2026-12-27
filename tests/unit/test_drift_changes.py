@@ -24,6 +24,11 @@ def _git(root: Path, *args: str) -> None:
     )
 
 
+def _commit_all(root: Path, message: str = "commit") -> None:
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", message)
+
+
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
     (tmp_path / "src").mkdir()
@@ -377,3 +382,106 @@ def test_a_name_whose_file_was_moved_and_then_deleted_is_reported(branches: Path
 )
 def test_which_statements_go_to_the_llm(statement: Statement, expected: bool) -> None:
     assert needs_llm(statement) is expected
+
+
+def test_case4_pr_removes_definition_main_removes_use_then_merge_reported(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "x.py").write_text("def load_settings():\n    pass\n")
+    (tmp_path / "src" / "use.py").write_text("load_settings()\n")
+    _git(tmp_path, "init", "-q", ".")
+    _git(tmp_path, "branch", "-M", "main")
+    _commit_all(tmp_path, "base")
+    _git(tmp_path, "checkout", "-q", "-b", "feature")
+    (tmp_path / "src" / "x.py").write_text("")
+    _commit_all(tmp_path, "remove def")
+    _git(tmp_path, "checkout", "-q", "main")
+    (tmp_path / "src" / "use.py").write_text("")
+    _commit_all(tmp_path, "remove use")
+    _git(tmp_path, "tag", "pr_base")
+    _git(tmp_path, "checkout", "-q", "feature")
+    _git(tmp_path, "merge", "--no-edit", "main")
+    change = changes_since(tmp_path, "pr_base")
+    assert change.caused(_finding(kind="reference", subject="load_settings"))
+
+
+def test_case5_branch_merged_then_main_removed_not_blamed(tmp_path: Path) -> None:
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "x.py").write_text("def load_settings():\n    pass\n")
+    _git(tmp_path, "init", "-q", ".")
+    _git(tmp_path, "branch", "-M", "main")
+    _commit_all(tmp_path, "base")
+    _git(tmp_path, "checkout", "-q", "-b", "feature")
+    (tmp_path / "src" / "x.py").write_text("")
+    _commit_all(tmp_path, "remove")
+    _git(tmp_path, "checkout", "-q", "main")
+    _git(tmp_path, "merge", "--no-edit", "feature")
+    _git(tmp_path, "checkout", "-q", "feature")
+    (tmp_path / "src" / "y.py").write_text("Y = 2\n")
+    change = changes_since(tmp_path, "main")
+    assert not change.caused(_finding(kind="reference", subject="load_settings"))
+
+
+def test_case6_squashed_pr_then_dependent_branch_not_blamed(tmp_path: Path) -> None:
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "x.py").write_text("def load_settings():\n    pass\n")
+    _git(tmp_path, "init", "-q", ".")
+    _git(tmp_path, "branch", "-M", "main")
+    _commit_all(tmp_path, "base")
+    _git(tmp_path, "checkout", "-q", "-b", "pr1")
+    (tmp_path / "src" / "x.py").write_text("")
+    _commit_all(tmp_path, "remove in pr1")
+    _git(tmp_path, "checkout", "-q", "main")
+    _git(tmp_path, "merge", "--squash", "pr1")
+    _commit_all(tmp_path, "squash remove")
+    _git(tmp_path, "checkout", "-q", "-b", "pr2", "pr1")
+    (tmp_path / "src" / "y.py").write_text("Y = 2\n")
+    change = changes_since(tmp_path, "main")
+    assert not change.caused(_finding(kind="reference", subject="load_settings"))
+
+
+def test_case1_removed_once_reverted_then_removed_again_reported(tmp_path: Path) -> None:
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "x.py").write_text("def load_settings():\n    pass\n")
+    _git(tmp_path, "init", "-q", ".")
+    _git(tmp_path, "branch", "-M", "main")
+    _commit_all(tmp_path, "base")
+    (tmp_path / "src" / "x.py").write_text("")
+    _commit_all(tmp_path, "remove once")
+    (tmp_path / "src" / "x.py").write_text("def load_settings():\n    pass\n")
+    _commit_all(tmp_path, "revert removal")
+    _git(tmp_path, "tag", "pr_base")
+    (tmp_path / "src" / "x.py").write_text("")
+    _commit_all(tmp_path, "pr removes again")
+    change = changes_since(tmp_path, "pr_base")
+    assert change.caused(_finding(kind="reference", subject="load_settings"))
+
+
+def test_case2_pr_deletes_last_copy_in_vendor_reported(tmp_path: Path) -> None:
+    (tmp_path / "vendor").mkdir()
+    (tmp_path / "vendor" / "lib.py").write_text("def load_settings():\n    pass\n")
+    _git(tmp_path, "init", "-q", ".")
+    _git(tmp_path, "branch", "-M", "main")
+    _commit_all(tmp_path, "base")
+    _git(tmp_path, "tag", "pr_base")
+    (tmp_path / "vendor" / "lib.py").write_text("")
+    _commit_all(tmp_path, "remove vendor copy")
+    change = changes_since(tmp_path, "pr_base")
+    assert change.caused(_finding(kind="reference", subject="load_settings"))
+
+
+def test_case3_earlier_empty_message_removal_not_blamed(tmp_path: Path) -> None:
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "x.py").write_text("def load_settings():\n    pass\n")
+    _git(tmp_path, "init", "-q", ".")
+    _git(tmp_path, "branch", "-M", "main")
+    _commit_all(tmp_path, "base")
+    (tmp_path / "src" / "x.py").write_text("")
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "-q", "--allow-empty-message", "-m", "")
+    _git(tmp_path, "tag", "pr_base")
+    (tmp_path / "src" / "y.py").write_text("Y = 2\n")
+    _commit_all(tmp_path, "unrelated")
+    change = changes_since(tmp_path, "pr_base")
+    assert not change.caused(_finding(kind="reference", subject="load_settings"))

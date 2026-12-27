@@ -222,7 +222,13 @@ runs:
           # branch removed since isn't the pull request's doing. In GitHub's merge commit, HEAD^2 is
           # the pull request and HEAD^1 the branch.
           merged=$(git -C "$INPUT_PATH" rev-parse --verify --quiet "HEAD^2" || true)
-          if [ -n "$merged" ] && [ "$merged" = "$PR_HEAD_SHA" ]; then since="HEAD^1"; fi
+          if [ -n "$merged" ] && [ "$merged" = "$PR_HEAD_SHA" ]; then
+            since="HEAD^1"
+          elif [ -z "$merged" ] &&
+               [ -n "${GITHUB_BASE_REF:-}" ] &&
+               git -C "$INPUT_PATH" rev-parse --verify --quiet "origin/$GITHUB_BASE_REF" >/dev/null 2>&1; then
+            since="origin/$GITHUB_BASE_REF"
+          fi
         fi
         if [ -n "$since" ]; then args+=(--changed-since "$since"); fi
         if [ -n "$BASELINE" ]; then args+=(--baseline "$BASELINE"); fi
