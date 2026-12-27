@@ -456,6 +456,8 @@ class SymbolTable:
     def _resolve(self, ref: RefRow) -> DefRow | None:
         if _language_family(ref.file) == "ocaml":
             return self._ocaml_resolve(ref)
+        if _language_family(ref.file) == "solidity":
+            return self._solidity_resolve(ref)
         family = _language_family(ref.file)
         candidates = _same_language(self.by_name.get(ref.name, []), ref.file)
         if family == "dart" and len(candidates) > 1:
@@ -576,6 +578,35 @@ class SymbolTable:
         if family == "go":
             return None  # other packages only as `pkg.Name`
         return candidates[0] if len(candidates) == 1 else None
+
+    def _solidity_resolve(self, ref: RefRow) -> DefRow | None:
+        """What `f()`, `super.f()` or `IERC20.f()` (a call on a variable of that type) reaches: a
+        member of that contract or the ones it inherits from, or, for `f()`, a top-level name."""
+        name = ref.qualifier
+        if not name or name in _SELF_NAMES:
+            around = self.enclosing(ref.file, ref.line)
+            name = around.qualified_name.split(".")[0] if around else ""
+        pending = [(name, ref.file)]
+        seen: list[DefRow] = []
+        while pending:
+            contract = self._solidity_top_level(*pending.pop())
+            if contract is None or contract in seen:
+                continue
+            seen.append(contract)
+            if ref.qualifier != "super" or len(seen) > 1:
+                for d in self.by_name.get(ref.name, ()):
+                    if d.file == contract.file and d.parent == contract.name:
+                        return d
+            bases = re.sub(r"\([^)]*\)", "", contract.signature.partition(" is ")[2])
+            # The last base comes first, as in Solidity.
+            pending += [(b.rpartition(".")[2].strip(), contract.file) for b in bases.split(",")]
+        return None if ref.qualifier else self._solidity_top_level(ref.name, ref.file)
+
+    def _solidity_top_level(self, name: str, file: str) -> DefRow | None:
+        """The contract or other top-level ``name`` seen from ``file``: its own, or the only one."""
+        found = [d for d in self.by_name.get(name, ()) if not d.parent and d.file.endswith(".sol")]
+        found = [d for d in found if d.file == file] or found
+        return found[0] if len({d.file for d in found}) == 1 else None
 
     def _ocaml_resolve(self, ref: RefRow) -> DefRow | None:
         """What `run x`, `Foo.run x` or `obj#run` reaches. A function is looked for in the modules
@@ -862,6 +893,7 @@ _LANGUAGE_FAMILIES = {
     ".m": "objc",
     ".sql": "sql",
     ".dart": "dart",
+    ".sol": "solidity",
 }
 
 
