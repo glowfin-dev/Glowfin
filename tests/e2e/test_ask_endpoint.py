@@ -373,6 +373,24 @@ async def test_regenerate_keeps_old_answer_on_error(tmp_path: Path, error_type: 
     assert state.metadata.list_messages(conversation_id) == before
 
 
+async def test_regenerate_replaces_an_empty_error_with_the_latest_error(tmp_path: Path) -> None:
+    state = make_state(tmp_path, _BAD_CITATION)
+    repo_id = index_demo(state, tmp_path)
+    async with client_for(create_app(state=state)) as client:
+        first = await collect_sse(
+            client, "POST", f"/api/repos/{repo_id}/ask", json={"query": _QUERY}
+        )
+    conversation_id = next(d["id"] for e, d in first if e == "conversation")
+    assert next(d for e, d in first if e == "error")["type"] == "validation_failed"
+
+    state.llm_factory = _RateLimitedLLM
+    await _regenerate(state, repo_id, conversation_id)
+
+    messages = state.metadata.list_messages(conversation_id)
+    assert [m.role for m in messages] == ["user", "assistant"]
+    assert messages[-1].meta["error"]["type"] == "rate_limited"
+
+
 async def test_regenerate_keeps_old_answer_on_disconnect(tmp_path: Path) -> None:
     state = make_state(
         tmp_path, _GROUNDED + " The resolve function strips slashes [router.py:5-6]."
