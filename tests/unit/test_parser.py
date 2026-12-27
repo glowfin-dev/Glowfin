@@ -385,6 +385,33 @@ def test_ocaml_calls_to_local_names_are_left_out(
     assert ("run" in {r.name for r in parsed.references}) is called
 
 
+def test_lua_definitions_and_calls(parser: TreeSitterParser) -> None:
+    source = """\
+local M = {}
+--- Adds up.
+function M.sum(a, b)
+  return a + b
+end
+function M.Inner.new() end
+function M:reset()
+  M.sum(1, 2)
+  M.Inner.new()
+  self:clear()
+  helper()
+end
+"""
+    parsed = parser.parse_file("a.lua", source, "lua")
+    spans = {d.qualified_name: (d.kind, d.start_line, d.end_line) for d in parsed.walk()}
+    assert spans == {
+        "M.sum": ("function", 2, 5),  # with its comment
+        "M.Inner.new": ("function", 6, 6),
+        "M.reset": ("method", 7, 12),
+    }
+    assert _defs(parsed)["M.sum"].signature == "function M.sum(a, b)"
+    calls = {(r.qualifier, r.name) for r in parsed.references}
+    assert calls == {("M", "sum"), ("M.Inner", "new"), ("self", "clear"), ("", "helper")}
+
+
 def test_dart_object_creation_and_cascades(parser: TreeSitterParser) -> None:
     source = """void build() {
   const Text('x');

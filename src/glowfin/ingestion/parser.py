@@ -53,6 +53,7 @@ _GRAMMAR_MODULES: dict[str, tuple[str, str]] = {
     "ocaml": ("tree_sitter_ocaml", "language_ocaml"),
     "ocaml_interface": ("tree_sitter_ocaml", "language_ocaml_interface"),
     "dart": ("tree_sitter_dart", "language"),
+    "lua": ("tree_sitter_lua", "language"),
 }
 
 _JS_DEFINITIONS = {
@@ -190,6 +191,7 @@ _DEFINITION_TYPES: dict[str, dict[str, str]] = {
         "constant_constructor_signature": "constructor",
         "redirecting_factory_constructor_signature": "constructor",
     },
+    "lua": {"function_declaration": "function"},
 }
 
 # Call-site node types per grammar.
@@ -224,6 +226,7 @@ _CALL_TYPES: dict[str, set[str]] = {
         "initializer_list_entry",
         "redirection",
     },
+    "lua": {"function_call"},
 }
 
 # Kinds that hold other definitions; a function directly inside a class-like one is a method.
@@ -490,6 +493,8 @@ class _Extractor:
             return self._function_variable(node, parent)
         if self.language == "ocaml":
             return self._ocaml_definition(node, kind, parent)
+        if self.grammar == "lua":
+            return self._lua_function(node, parent)
         if self.grammar == "objc" and node.type == "function_definition":
             body = node.child_by_field_name("body")
             header = (
@@ -543,6 +548,22 @@ class _Extractor:
         first = node.type.endswith("_binding") and holder.named_children[0] == node
         definition = self._make(holder if first else node, node, self._text(name), kind, parent)
         definition.end_line = node.end_point[0] + 1
+        return definition, node
+
+    def _lua_function(
+        self, node: Node, parent: Definition | None
+    ) -> tuple[Definition, Node] | None:
+        """``function M.f()`` is ``f`` in ``M``; with a ``:`` it is the method ``m`` of ``M.C``."""
+        target = node.child_by_field_name("name")
+        if target is None:
+            return None
+        name = target.child_by_field_name("method") or target.child_by_field_name("field")
+        table = target.child_by_field_name("table")
+        kind = "method" if target.type == "method_index_expression" else "function"
+        definition = self._make(node, node, self._text(name or target), kind, parent)
+        if table is not None:
+            owner = self._text(table)
+            definition.parent = f"{definition.parent}.{owner}" if definition.parent else owner
         return definition, node
 
     def _go_receiver(self, node: Node) -> str:
@@ -909,6 +930,11 @@ class _Extractor:
             name = self._text(name_node) if name_node is not None else ""
             qualifier = self._text(obj) if obj is not None else ""
         else:
+            if callee.type == "method_index_expression":  # Lua: `obj:m()` calls ``m`` on ``obj``
+                return (
+                    self._text(callee.child_by_field_name("method")),
+                    self._text(callee.child_by_field_name("table"))[:80],
+                )
             text = self._text(callee)
             for separator in ("?.", "::", "->", "!."):
                 text = text.replace(separator, ".")
