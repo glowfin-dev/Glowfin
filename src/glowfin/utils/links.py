@@ -33,7 +33,14 @@ def web_url_from_remote(remote: str) -> str | None:
     remote = remote.strip()
     if not remote:
         return None
-    if remote.startswith(("https://", "http://", "ssh://", "git://")):
+    scheme = "https"
+    web_host = None
+    if remote.startswith(("https://", "http://")):
+        scheme, rest = remote.split("://", 1)
+        host_path = rest.split("@", 1)[-1]  # drop user[:token]@
+        web_host, _, path = host_path.partition("/")
+        host = web_host
+    elif remote.startswith(("ssh://", "git://")):
         rest = remote.split("://", 1)[1]
         host_path = rest.split("@", 1)[-1]  # drop user[:token]@
         host, _, path = host_path.partition("/")
@@ -44,9 +51,11 @@ def web_url_from_remote(remote: str) -> str | None:
             return None
         host, path = match.group(1), match.group(2)
     path = path.strip("/").removesuffix(".git")
-    if not host or not path or "." not in host:
+    if not host or not path:
         return None
-    return f"https://{host}/{path}"
+    if web_host is None and "." not in host:
+        return None
+    return f"{scheme}://{host}/{path}"
 
 
 def forge_kind(web_url: str) -> str:
