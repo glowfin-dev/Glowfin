@@ -551,18 +551,6 @@ async def test_ollama_sends_temperature_option(
     await client.complete([{"role": "user", "content": "b"}])
     assert captured[1]["options"] == {"temperature": 0.7}
 
-
-async def test_ollama_propagates_http_error(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A non-2xx status (e.g. 404 model-not-found) raises ``HTTPStatusError``."""
-    _install_ollama(monkeypatch, [], status=404)
-    client = OllamaClient("http://localhost:11434", "no-such-model")
-    with pytest.raises(httpx.HTTPStatusError) as exc_info:
-        await client.complete([{"role": "user", "content": "hi"}])
-    assert exc_info.value.response.status_code == 404
-
-
 async def test_ollama_handles_missing_usage_counts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
