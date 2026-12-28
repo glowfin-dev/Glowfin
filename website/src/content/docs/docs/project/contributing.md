@@ -57,12 +57,13 @@ Comment `/help` for every command. The main ones:
 | Command | Who | What it does |
 |---|---|---|
 | `/assign`, `/unassign` | anyone | Take an issue, or give it back |
-| `/retest` | the pull request's author | Run its failed checks again |
+| `/retest` | the pull request's author, reviewers | Run its failed checks again |
 | `/update` | the pull request's author | Bring its branch up to date with `main` |
 | `/hold`, `/unhold` | the pull request's author | Stop Pilotfish merging it, or let it go ahead |
 | `/close`, `/reopen` | the author | Close or reopen your issue or pull request |
 | `/glowfin where` | anyone | Where an issue lives in the code, from Glowfin itself |
-| `/test`, `/lgtm`, `/approve`, `/merge` | maintainers | Run CI, review and merge (see below) |
+| `/test`, `/lgtm` | maintainers and reviewers | Run CI, and say the code is right (see below) |
+| `/approve`, `/merge` | maintainers | Accept and merge a change (see below) |
 | `/label`, `/duplicate #12`, `/backport 0.2`, `/release` | maintainers | Triage and releases |
 
 ## Development setup
@@ -182,8 +183,8 @@ Entries in separate files never conflict with each other, and they're assembled 
 
 ## The pull request check
 
-The **Pilotfish / pull request** check runs on every pull request and explains in one comment
-(updated as you push) anything that needs fixing:
+The **Pilotfish / pull request** check runs on every pull request and says in one comment
+(updated as you push) that all is in order, or what needs fixing:
 
 - the title follows the commit convention;
 - the description links the issue it fixes (`Fixes #12`), and that issue isn't assigned to
@@ -194,21 +195,24 @@ The **Pilotfish / pull request** check runs on every pull request and explains i
   comment: a few lines in your own words, written without AI, on what was wrong and how you
   fixed it.
 
-It also labels the pull request by area and size.
+It also labels the pull request by area and size, and says whose turn it is: `needs-review` or
+`waiting-for-author`. When a test fails or your branch gets conflicts, Pilotfish tells you in a
+comment.
 
 ## Review and merging
 
-CI doesn't start by itself on pull requests from contributors: a maintainer looks at the
-changes first and comments **`/test`** to run it. Each new push waits for another `/test`.
+CI doesn't start by itself on pull requests from contributors: a maintainer or reviewer looks at
+the changes first and comments **`/test`** to run it. Each new push waits for another `/test`.
 Maintainers' own pull requests run CI straight away.
 
 Pilotfish squash-merges a pull request once it has:
 
 1. **`/lgtm`** ("looks good to me") from two people other than its author: maintainers or the
    project's reviewers who read the code and found it right. Pushing new commits clears both,
-   since the new code hasn't been reviewed;
+   since the new code hasn't been reviewed. GitHub's "Update branch" button doesn't;
 2. **`/approve`** from one maintainer: the project wants the change;
-3. no **`/hold`**, and every check passing.
+3. no **`/hold`**, no review by a maintainer that still requests changes, and every check
+   passing. Your `/lgtm` also takes back your own request for changes.
 
 A maintainer's own pull request needs one `/lgtm`, and so do those by Dependabot and Pilotfish. A
 maintainer reviewing someone else's pull request can comment `/merge`, which gives their `/lgtm`

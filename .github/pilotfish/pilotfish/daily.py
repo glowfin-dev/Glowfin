@@ -6,6 +6,8 @@
 - An issue labelled ``needs-info`` whose author hasn't replied for
   ``close_needs_info_after_days`` is closed as not planned (the label comes off as soon as the
   author comments, and anyone can reopen).
+- A pull request that has waited for its author for ``remind_after_days`` gets a friendly
+  reminder, once. Nothing is closed.
 - One issue, the maintainer dashboard, lists what is waiting on a maintainer, the claimed issues,
   the next release and open backports.
 """
@@ -16,10 +18,12 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
+from . import follow, review
 from .core import Context, is_bot, parse_time, quiet
 from .releases import read_version, release_branch
 
 DASHBOARD_MARKER = "<!-- pilotfish:dashboard -->"
+PULL_REMINDER_MARKER = "<!-- pilotfish:pull-reminder -->"
 
 
 def _reminder_marker(login: str) -> str:
@@ -65,8 +69,8 @@ def claim_of(ctx: Context, issue: dict[str, Any], login: str) -> Claim:
         if event.get("event") == "commented" and when > assigned:
             if actor == key:
                 last = max(last, when)
-            elif actor == ctx.bot_login.lower() and _reminder_marker(key) in str(
-                event.get("body") or ""
+            elif actor == ctx.bot_login.lower() and str(event.get("body") or "").startswith(
+                _reminder_marker(key)
             ):
                 reminded = max(reminded or when, when)
         if event.get("event") == "cross-referenced":
@@ -131,16 +135,59 @@ def check_claims(ctx: Context) -> list[str]:
     return done
 
 
+def _labelled(ctx: Context, number: int, label: str) -> datetime | None:
+    """When a label was last put on an issue or pull request."""
+    return _latest(
+        parse_time(e.get("created_at"))
+        for e in _timeline(ctx, number)
+        if e.get("event") == "labeled" and (e.get("label") or {}).get("name") == label
+    )
+
+
+def remind_authors(ctx: Context) -> list[str]:
+    """Remind authors of pull requests that have waited for them for a while, once each time."""
+    label = ctx.config.review.waiting_label
+    after = timedelta(days=ctx.config.pulls.remind_after_days)
+    done: list[str] = []
+    if not after:
+        return done
+    for pr in ctx.gh.paginate(f"{ctx.gh.base}/pulls", state="open"):
+        if label not in {str(x["name"]) for x in pr.get("labels") or []}:
+            continue
+        number, author = int(pr["number"]), str(pr["user"]["login"])
+        since = _labelled(ctx, number, label)
+        if since is None or ctx.now - since < after or not follow.by_contributor(ctx, pr):
+            continue
+        comments = ctx.comments(number)
+        active = _latest(
+            [review.arrived(ctx, pr)]  # their latest push
+            + [
+                parse_time(c.get("created_at"))
+                for c in comments
+                if str((c.get("user") or {}).get("login", "")).lower() == author.lower()
+            ]
+        )
+        reminded = _latest(
+            parse_time(c.get("created_at")) for c in comments if ctx.marked(c, PULL_REMINDER_MARKER)
+        )
+        if (active and ctx.now - active < after) or (reminded and reminded > since):
+            continue
+        ctx.comment(
+            number,
+            f"{PULL_REMINDER_MARKER}\n@{author}, how is this going? The next step here is yours, "
+            f"and it's been quiet for {(ctx.now - max(since, active or since)).days} days. If "
+            "you need help or more time, just say so here. Questions are always welcome.",
+        )
+        done.append(f"reminded {author} on #{number}")
+    return done
+
+
 def close_needs_info(ctx: Context) -> list[str]:
     label = ctx.config.issues.needs_info_label
     after = timedelta(days=ctx.config.issues.close_needs_info_after_days)
     done = []
     for issue in _open_issues(ctx, labels=label):
-        labelled = _latest(
-            parse_time(e.get("created_at"))
-            for e in _timeline(ctx, int(issue["number"]))
-            if e.get("event") == "labeled" and (e.get("label") or {}).get("name") == label
-        )
+        labelled = _labelled(ctx, int(issue["number"]), label)
         if labelled is None or ctx.now - labelled < after:
             continue
         ctx.comment(
@@ -178,9 +225,9 @@ def last_word(ctx: Context, item: dict[str, Any]) -> tuple[str, datetime | None,
             add(comment.get("created_at"), str(comment["user"]["login"]), "commented")
     if "pull_request" in item:
         base = f"{ctx.gh.base}/pulls/{number}"
-        for review in ctx.gh.paginate(f"{base}/reviews"):
-            if not is_bot(review.get("user")):
-                add(review.get("submitted_at"), str(review["user"]["login"]), "reviewed")
+        for given in ctx.gh.paginate(f"{base}/reviews"):
+            if not is_bot(given.get("user")):
+                add(given.get("submitted_at"), str(given["user"]["login"]), "reviewed")
         for comment in ctx.gh.paginate(f"{base}/comments"):
             if not is_bot(comment.get("user")):
                 add(comment.get("created_at"), str(comment["user"]["login"]), "commented")
@@ -293,4 +340,6 @@ def run(ctx: Context) -> list[str]:
         *check_claims(ctx),
         *close_needs_info(ctx),
         update_dashboard(ctx),
+        *follow.sweep(ctx),
+        *remind_authors(ctx),
     ]
