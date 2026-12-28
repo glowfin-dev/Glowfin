@@ -58,6 +58,15 @@ async def test_an_error_that_is_not_json_keeps_its_text_and_stays_a_generic_fail
     assert friendly_llm_error(raised.value)[1] == "llm_error"
 
 
+async def test_a_404_that_is_not_about_the_model_stays_a_generic_failure() -> None:
+    # A wrong ollama_url (say one ending in /v1) gets "404 page not found" from Ollama.
+    with _ollama(404, b"404 page not found") as url, pytest.raises(OllamaError) as raised:
+        await OllamaClient(url, "qwen").complete(_HI)
+    assert raised.value.status_code == 404
+    assert str(raised.value) == "404 page not found"
+    assert friendly_llm_error(raised.value)[1] == "llm_error"
+
+
 async def test_an_empty_error_reply_falls_back_to_the_status_text() -> None:
     with _ollama(404, b"") as url, pytest.raises(OllamaError, match="Not Found"):
         await OllamaClient(url, "qwen").complete(_HI)

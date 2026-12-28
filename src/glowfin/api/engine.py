@@ -291,9 +291,7 @@ def friendly_llm_error(exc: Exception) -> tuple[str, str]:
             "The LLM provider rejected the API key. Check the key for the configured backend.",
             "llm_unconfigured",
         )
-    if status_code == 404 or (
-        "model" in text and ("does not exist" in text or "not found" in text)
-    ):
+    if "model" in text and (status_code == 404 or "does not exist" in text or "not found" in text):
         # Providers retire models; retrying can't help, so say exactly what to change.
         return (
             "The configured model is not available from the LLM provider (it may have been "
