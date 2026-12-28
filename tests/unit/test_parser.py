@@ -399,6 +399,12 @@ function M:reset()
   self:clear()
   helper()
 end
+M.setup = function(opts)
+  M:reset()
+  M.inner = function() end
+  flush()
+end
+local trace = function() end
 """
     parsed = parser.parse_file("a.lua", source, "lua")
     spans = {d.qualified_name: (d.kind, d.start_line, d.end_line) for d in parsed.walk()}
@@ -406,10 +412,36 @@ end
         "M.sum": ("function", 2, 5),  # with its comment
         "M.Inner.new": ("function", 6, 6),
         "M.reset": ("method", 7, 12),
+        "M.setup": ("function", 13, 17),  # a function bound to a name
+        "M.setup.M.inner": ("function", 15, 15),  # the body around it is not one
+        "trace": ("function", 18, 18),
     }
-    assert _defs(parsed)["M.sum"].signature == "function M.sum(a, b)"
+    signatures = {name: d.signature for name, d in _defs(parsed).items()}
+    assert signatures["M.sum"] == "function M.sum(a, b)"
+    assert signatures["M.setup"] == "M.setup = function(opts)"
     calls = {(r.qualifier, r.name) for r in parsed.references}
-    assert calls == {("M", "sum"), ("M.Inner", "new"), ("self", "clear"), ("", "helper")}
+    assert calls == {
+        ("M", "sum"),
+        ("M.Inner", "new"),
+        ("self", "clear"),
+        ("", "helper"),
+        ("M", "reset"),
+        ("", "flush"),
+    }
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "a, b = function() end, 1",  # one of several names nothing
+        "t[1] = function() end",  # nor does a computed key
+        "x = print",  # or a function that isn't written here
+    ],
+)
+def test_lua_function_values_that_name_nothing_are_left_out(
+    parser: TreeSitterParser, source: str
+) -> None:
+    assert parser.parse_file("a.lua", source, "lua").definitions == []
 
 
 def test_dart_object_creation_and_cascades(parser: TreeSitterParser) -> None:
