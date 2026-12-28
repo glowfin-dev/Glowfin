@@ -196,13 +196,14 @@ export function claimsOf(
 
 /** A link to lines of a file at the indexed commit, mirroring the server's permalinks. */
 export function permalink(
-  repo: Pick<Repo, "web_url" | "forge" | "head_sha"> | undefined,
+  repo: Pick<Repo, "web_url" | "web_prefix" | "forge" | "head_sha"> | undefined,
   path: string,
   start: number,
   end: number,
 ): string | null {
   if (!repo?.web_url || !repo.head_sha) return null;
-  const file = path.split("/").map(encodeURIComponent).join("/");
+  // Paths in the index are relative to an indexed subfolder; links start at the checkout's root.
+  const file = `${repo.web_prefix ?? ""}${path}`.split("/").map(encodeURIComponent).join("/");
   if (repo.forge === "gitlab") {
     return `${repo.web_url}/-/blob/${repo.head_sha}/${file}#L${start}${
       end !== start ? `-${end}` : ""

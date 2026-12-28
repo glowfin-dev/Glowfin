@@ -79,6 +79,32 @@ def test_citations_become_links() -> None:
     assert link_citations(text, None, "abc") == text
 
 
+def test_repo_dict_sends_the_subfolder_prefix(tmp_path: Path) -> None:
+    import subprocess
+    from types import SimpleNamespace
+    from typing import cast
+
+    from glowfin.api.engine import AppState
+    from glowfin.api.repos import repo_dict
+    from glowfin.storage.metadata import RepoRecord
+
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    subprocess.run(
+        ["git", "-C", str(tmp_path), "remote", "add", "origin", "git@github.com:o/r.git"],
+        check=True,
+    )
+    (tmp_path / "services" / "api").mkdir(parents=True)
+    state = cast(AppState, SimpleNamespace(index_progress={}))
+
+    sub = RepoRecord(id="r1", name="api", source=str(tmp_path / "services" / "api"))
+    data = repo_dict(state, sub)
+    assert data["web_url"] == "https://github.com/o/r"
+    assert data["web_prefix"] == "services/api/"
+
+    root = RepoRecord(id="r2", name="r", source=str(tmp_path))
+    assert repo_dict(state, root)["web_prefix"] == ""
+
+
 def test_permalinks_of_a_subfolder_index_start_at_the_checkout_root(tmp_path: Path) -> None:
     import subprocess
 

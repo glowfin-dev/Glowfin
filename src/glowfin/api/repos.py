@@ -63,6 +63,8 @@ def repo_dict(state: AppState, record: RepoRecord) -> dict[str, Any]:
     forge = forge_for(str(Path(record.source).resolve())) if record.source else None
     data["web_url"] = forge.web_url if forge else None
     data["forge"] = forge.kind if forge else None
+    # The indexed folder's place in the checkout ("services/api/"), so links start at the root.
+    data["web_prefix"] = forge.prefix if forge else None
     # Also while a ready repo is still being embedded (stage "embed").
     data["progress"] = state.index_progress.get(record.id)
     return data
