@@ -20,7 +20,8 @@ from glowfin.cli import _common, warm
 from glowfin.cli._common import configured_models, display_path
 from glowfin.config import credentials_path, get_config
 from glowfin.server import create_app
-from glowfin.storage.paths import data_fingerprint, repo_dir
+from glowfin.storage.paths import data_fingerprint
+from glowfin.utils.shell import shell_quote
 from tests.e2e.conftest import index_demo, make_state
 
 _ANSWER = "The handle_route function dispatches to resolve [C1:1-2]."
@@ -141,7 +142,7 @@ def test_an_unindexed_folder_explains_how_to_index_it(
     result = run("ask", "anything")
     assert result.exit_code == 1
     assert "isn't indexed yet" in result.stderr
-    assert f"glowfin index {other}" in result.stderr
+    assert f"glowfin index {shell_quote(str(other))}" in result.stderr
 
 
 def test_chat_keeps_one_conversation_and_continues_it(indexed: tuple[Any, str]) -> None:
