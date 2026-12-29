@@ -37,21 +37,21 @@ def web_url_from_remote(remote: str) -> str | None:
     web_host = None
     if remote.startswith(("https://", "http://")):
         scheme, rest = remote.split("://", 1)
-        host_path = rest.split("@", 1)[-1]  # drop user[:token]@
-        web_host, _, path = host_path.partition("/")
+        host_port, _, path = rest.partition("/")
+        web_host = host_port.rsplit("@", 1)[-1]  # drop user[:token]@
         host = web_host
     elif remote.startswith(("ssh://", "git://")):
         rest = remote.split("://", 1)[1]
-        host_path = rest.split("@", 1)[-1]  # drop user[:token]@
-        host, _, path = host_path.partition("/")
-        host = host.split(":", 1)[0]  # drop :port (ssh ports aren't the web port)
+        host_port, _, path = rest.partition("/")
+        host_port = host_port.rsplit("@", 1)[-1]  # drop user[:token]@
+        host = host_port.split(":", 1)[0]  # drop :port (ssh ports aren't the web port)
     else:
         match = _SCP_RE.match(remote)
         if not match:
             return None
         host, path = match.group(1), match.group(2)
     path = path.strip("/").removesuffix(".git")
-    if not host or not path:
+    if not host or not path or host.startswith("["):
         return None
     if web_host is None and "." not in host:
         return None
