@@ -109,3 +109,31 @@ def test_guide_keeps_not_found_sections(
     assert text.count("\n## ") == len(answers.GUIDE_SECTIONS)
     assert text.count("_Not found in this codebase._") == 1
     assert text.count("Verified section.") == len(answers.GUIDE_SECTIONS) - 1
+
+
+def test_guide_keeps_notice_with_not_found(
+    guide_context: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def events(*args: object) -> AsyncIterator[dict[str, str]]:
+        yield engine.sse("notice", {"message": "Using a smaller model."})
+        yield engine.sse("error", {"type": "not_found", "message": "No matches."})
+
+    monkeypatch.setattr(engine, "answer_events", events)
+    result = CliRunner().invoke(cli.app, ["guide", "--repo", "demo"])
+    assert result.exit_code == 0, result.output
+    assert "_Not found in this codebase._\n\n> Using a smaller model." in result.stdout
+
+
+def test_guide_shows_real_citation_paths_before_notices(
+    guide_context: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def events(*args: object) -> AsyncIterator[dict[str, str]]:
+        yield engine.sse("token", {"text": "See [docs/a%20b.md::1] and [docs/a%20b.md:2]."})
+        yield engine.sse("notice", {"message": "The answer was cut off."})
+
+    monkeypatch.setattr(engine, "answer_events", events)
+    result = CliRunner().invoke(cli.app, ["guide", "--repo", "demo"])
+    assert result.exit_code == 0, result.output
+    assert (
+        "See [docs/a b.md:1] and [docs/a%20b.md:2].\n\n> The answer was cut off." in result.stdout
+    )

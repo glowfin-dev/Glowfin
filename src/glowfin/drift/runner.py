@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -135,7 +135,7 @@ class DriftRun:
     llm_calls: int = 0
     doc_files: list[str] = field(default_factory=list)
     llm_error: Exception | None = None  # the LLM stopped answering partway (rate limit, outage)
-    llm_skipped: int = 0  # statements left unchecked because of it
+    llm_skipped: int = 0  # statements left unchecked without a usable verdict
     llm_remembered: int = 0  # verdicts kept from earlier runs (the code they cite is unchanged)
     skipped_docs: dict[str, int] = field(default_factory=dict)  # role -> documents not checked
     notes: list[str] = field(default_factory=list)  # limits of this run (e.g. a shallow clone)
@@ -152,9 +152,9 @@ class Workspace:
     roles: dict[str, DocRole] = field(default_factory=dict)
 
     @classmethod
-    def open(cls, root: str | Path) -> Workspace:
+    def open(cls, root: str | Path, *, exclude: Iterable[str | Path] = ()) -> Workspace:
         root = Path(root).expanduser().resolve()
-        history = History(root)
+        history = History(root, exclude=exclude)
         tree = Tree.of(history.files_now())
         return cls(root, history, tree, Project.read(root, tree))
 
@@ -211,13 +211,14 @@ async def detect_drift(
     redact: bool = True,
     progress: ProgressCallback | None = None,
     on_findings: Callable[[DriftRun], None] | None = None,
+    exclude: Iterable[str | Path] = (),
 ) -> DriftRun:
     """Check ``repo``'s documentation against its code (see the module docstring).
 
     ``on_findings`` gets the run so far once the zero-token checks are done, before the
     LLM's (so a reader sees the certain findings while the slow part runs)."""
     root = Path(repo.source)
-    workspace = await asyncio.to_thread(Workspace.open, root)
+    workspace = await asyncio.to_thread(Workspace.open, root, exclude=exclude)
     docs, skipped = await asyncio.to_thread(
         documentation, workspace, state.config.index.ignore_file
     )
@@ -457,6 +458,21 @@ async def check_statements(
     for item, excerpts, result in zip(items, read, judged, strict=True):
         if result.skipped:
             run.llm_skipped += 1
+            findings.append(
+                DriftFinding(
+                    claim=item.statement.text,
+                    doc_file=item.statement.doc_file,
+                    doc_line=item.statement.line,
+                    status="not_found",
+                    score=0.0,
+                    reason=(
+                        "Not checked: the language model was unavailable."
+                        if judge.error
+                        else "Not checked: the language model gave no usable answer."
+                    ),
+                    confidence="medium",
+                )
+            )
             continue
         shown = _shown(item.excerpts, result.file, result.start, result.end)
         if memo is not None:

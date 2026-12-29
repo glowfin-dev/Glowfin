@@ -385,6 +385,80 @@ def test_ocaml_calls_to_local_names_are_left_out(
     assert ("run" in {r.name for r in parsed.references}) is called
 
 
+def test_lua_definitions_and_calls(parser: TreeSitterParser) -> None:
+    source = """\
+local M = {}
+--- Adds up.
+function M.sum(a, b)
+  return a + b
+end
+function M.Inner.new() end
+function M:reset()
+  M.sum(1, 2)
+  M.Inner.new()
+  self:clear()
+  helper()
+end
+M.setup = function(opts)
+  M:reset()
+  M.inner = function() end
+  flush()
+end
+local trace = function() end
+"""
+    parsed = parser.parse_file("a.lua", source, "lua")
+    spans = {d.qualified_name: (d.kind, d.start_line, d.end_line) for d in parsed.walk()}
+    assert spans == {
+        "M.sum": ("function", 2, 5),  # with its comment
+        "M.Inner.new": ("function", 6, 6),
+        "M.reset": ("method", 7, 12),
+        "M.setup": ("function", 13, 17),  # a function bound to a name
+        "M.inner": ("function", 15, 15),  # the body around it is not one
+        "trace": ("function", 18, 18),
+    }
+    signatures = {name: d.signature for name, d in _defs(parsed).items()}
+    assert signatures["M.sum"] == "function M.sum(a, b)"
+    assert signatures["M.setup"] == "M.setup = function(opts)"
+    calls = {(r.qualifier, r.name) for r in parsed.references}
+    assert calls == {
+        ("M", "sum"),
+        ("M.Inner", "new"),
+        ("self", "clear"),
+        ("", "helper"),
+        ("M", "reset"),
+        ("", "flush"),
+    }
+
+
+def test_lua_table_functions_in_a_function_use_their_own_table(parser: TreeSitterParser) -> None:
+    source = """\
+local M = {}
+M.setup = function(opts)
+  M.inner = function() end
+end
+function M.outer()
+  function M.other() end
+end
+"""
+    parsed = parser.parse_file("b.lua", source, "lua")
+    names = {d.qualified_name for d in parsed.walk()}
+    assert names == {"M.setup", "M.inner", "M.outer", "M.other"}
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "a, b = function() end, 1",  # one of several names nothing
+        "t[1] = function() end",  # nor does a computed key
+        "x = print",  # or a function that isn't written here
+    ],
+)
+def test_lua_function_values_that_name_nothing_are_left_out(
+    parser: TreeSitterParser, source: str
+) -> None:
+    assert parser.parse_file("a.lua", source, "lua").definitions == []
+
+
 def test_dart_object_creation_and_cascades(parser: TreeSitterParser) -> None:
     source = """void build() {
   const Text('x');

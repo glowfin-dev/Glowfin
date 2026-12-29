@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -60,6 +61,36 @@ def test_an_existing_unindexed_folder_still_matches_by_name(
     assert match_repo(repos, "api", elsewhere).source == str(tmp_path / "api")  # type: ignore[union-attr]
 
 
+def test_a_subfolder_never_hides_another_repository(
+    repos: list[RepoRecord], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = tmp_path / "app"
+    for name in ("web", "acme/api", "a1b2", "svc"):
+        (app / name).mkdir(parents=True)
+    repos.append(_repo("77770000-0000", "app", app))
+    monkeypatch.setattr(
+        lookup,
+        "_repo_web_key",
+        lambda repo: "github.com/acme/api" if repo.name == "api" else None,
+    )
+    monkeypatch.chdir(app)
+    for target, name in (("web", "Web"), ("acme/api", "api"), ("a1b2", "api")):
+        assert match_repo(repos, target, app).name == name, target  # type: ignore[union-attr]
+    for target in ("./web", "svc"):  # nothing else is meant: the surrounding repository
+        assert match_repo(repos, target, app).name == "app", target  # type: ignore[union-attr]
+        assert match_repo(repos, target, app, inside=False) is None, target
+    assert match_repo(repos, ".", app, inside=False).name == "app"  # type: ignore[union-attr]
+
+
+def test_an_exact_folder_beats_another_repositorys_name(
+    repos: list[RepoRecord], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "tools" / "web").mkdir()
+    repos.append(_repo("66660000-0000", "frontend", tmp_path / "tools" / "web"))
+    monkeypatch.chdir(tmp_path / "tools")
+    assert match_repo(repos, "web", tmp_path / "tools").name == "frontend"  # type: ignore[union-attr]
+
+
 def test_same_name_and_folder_picks_the_latest(tmp_path: Path) -> None:
     twins = [
         _repo("11110000", "app", tmp_path, updated="2026-10-01"),
@@ -83,6 +114,21 @@ def test_matches_clone_urls_and_owner_repo(
     ):
         assert match_repo(repos, target, tmp_path).name == "api", target  # type: ignore[union-attr]
     assert match_repo(repos, "https://github.com/other/api", tmp_path) is None
+
+
+def test_web_keys_ignore_the_port(tmp_path: Path) -> None:
+    checkout = tmp_path / "api"
+    checkout.mkdir()
+    subprocess.run(["git", "init", "-q", str(checkout)], check=True)
+    subprocess.run(
+        ["git", "-C", str(checkout), "remote", "add", "origin", "git@gitea.local:me/repo.git"],
+        check=True,
+    )
+    record = _repo("c0ffee00-0000", "api", checkout)
+    assert lookup._repo_web_key(record) == "gitea.local/me/repo"
+    assert lookup._web_key("http://gitea.local:3000/me/repo") == "gitea.local/me/repo"
+    assert lookup._web_key("https://gitea.local/me/repo.git") == "gitea.local/me/repo"
+    assert match_repo([record], "http://gitea.local:3000/me/repo", tmp_path).id == "c0ffee00-0000"  # type: ignore[union-attr]
 
 
 def test_indexable_offers_the_git_checkout_or_a_safe_url(tmp_path: Path) -> None:

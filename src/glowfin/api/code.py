@@ -2,9 +2,9 @@
 questions and fact-checks.
 
 ``/file`` serves the lines around a citation for the side panel, with an "open in editor" link
-and a permalink. Paths are confined to the repository's checkout. ``/suggestions`` turns the
-repo map (the most central files and their most-used definitions) into starter questions
-without any LLM call.
+and a permalink. Paths are confined to the repository's checkout, without the files it ignores.
+``/suggestions`` turns the repo map (the most central files and their most-used definitions)
+into starter questions without any LLM call.
 """
 
 from __future__ import annotations
@@ -15,11 +15,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from git import GitError
 from pydantic import BaseModel, Field
 
 from glowfin.api.deps import get_repo, get_state
 from glowfin.api.engine import AppState, LLMUnavailableError, check_statement
-from glowfin.ingestion.walker import detect_language
+from glowfin.ingestion.walker import detect_language, is_hidden
 from glowfin.retrieval.repomap import MapSymbol, RepoMap
 from glowfin.retrieval.router import is_test_path
 from glowfin.storage.paths import repomap_path
@@ -35,8 +36,9 @@ MAX_FILE_BYTES = 2_000_000
 MAX_EXCERPT_LINES = 400
 
 
-def resolve_in_repo(repo: RepoRecord, rel_path: str) -> Path:
-    """The file ``rel_path`` inside the repository's checkout (404 for anything outside it)."""
+def resolve_in_repo(repo: RepoRecord, rel_path: str, ignore_file: str) -> Path:
+    """The file ``rel_path`` inside the repository's checkout. Anything outside it is a 404, and
+    so are ignored files, which often hold secrets."""
     root = Path(repo.source).resolve()
     candidate = (root / rel_path).resolve()
     try:
@@ -45,6 +47,17 @@ def resolve_in_repo(repo: RepoRecord, rel_path: str) -> Path:
         inside = None
     if inside is None or ".git" in inside.parts or not candidate.is_file():
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"No file {rel_path!r} in this repository")
+    try:
+        hidden = is_hidden(root, inside.as_posix(), ignore_file)
+    except GitError as exc:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, f"Can't tell whether git ignores {rel_path!r}"
+        ) from exc
+    if hidden:
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND,
+            f"{rel_path!r} is ignored (.gitignore or {ignore_file}), so it isn't shown",
+        )
     return candidate
 
 
@@ -72,7 +85,8 @@ async def file_excerpt(
     state: AppState = Depends(get_state),
 ) -> dict[str, Any]:
     """Lines ``start``-``end`` of a file with ``context`` lines around them."""
-    file = resolve_in_repo(repo, path)
+    ignore_file = state.config.index.ignore_file
+    file = await asyncio.to_thread(resolve_in_repo, repo, path, ignore_file)
     if file.stat().st_size > MAX_FILE_BYTES:
         raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "The file is too large.")
     raw = await asyncio.to_thread(file.read_bytes)

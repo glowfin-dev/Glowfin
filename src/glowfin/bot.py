@@ -165,12 +165,15 @@ async def ask_reply(state: AppState, record: RepoRecord, question: str) -> str:
     from glowfin.utils.links import forge_for, permalink
 
     tokens: list[str] = []
+    notices: list[str] = []
     grounding: dict[str, Any] = {}
     error: dict[str, Any] | None = None
     async for event in answer_events(state, record, question):
         data = json.loads(event["data"])
         if event["event"] == "token":
             tokens.append(data["text"])
+        elif event["event"] == "notice":
+            notices.append(inert(data["message"]))
         elif event["event"] == "grounding":
             grounding = data
         elif event["event"] == "error":
@@ -198,9 +201,8 @@ async def ask_reply(state: AppState, record: RepoRecord, question: str) -> str:
         if sentences
         else f"grounding {grounding.get('verdict', 'unknown')}"
     )
-    return f"{quoted(question)}\n\n{inert(answer, link)}" + footer(
-        record.head_sha, f"Answered from the code ({check})"
-    )
+    body = "\n\n".join([quoted(question), inert(answer, link), *notices])
+    return body + footer(record.head_sha, f"Answered from the code ({check})")
 
 
 async def check_reply(state: AppState, record: RepoRecord, statement: str) -> str:

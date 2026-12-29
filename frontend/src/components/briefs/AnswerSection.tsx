@@ -224,6 +224,9 @@ function ProblemBlock({
           </button>
         ) : null;
       break;
+    case "token_limit":
+      title = "The answer reached the token limit";
+      break;
     case "validation_failed":
       title = "No answer could be verified";
       body = `Every draft cited lines that didn't hold up (${error.message}). Nothing unverified is shown.`;

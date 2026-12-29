@@ -6,9 +6,10 @@ sidebar:
 ---
 
 Commands that work on a repository take `--repo` (`-r`): its name, its id, a folder inside it,
-a clone URL or `owner/repo`. Without it, the repository is the one the current folder is in,
-and Glowfin offers to index it if it isn't yet. `glowfin <command> --help` prints the same
-information in the terminal.
+a clone URL or `owner/repo`. A folder inside a repository counts only when nothing else has that
+name, and `glowfin remove` doesn't accept one. Without `--repo`, the repository is the one the
+current folder is in, and Glowfin offers to index it if it isn't yet. `glowfin <command> --help`
+prints the same information in the terminal.
 
 <!-- generated:cli -->
 

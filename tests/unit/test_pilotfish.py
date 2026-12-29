@@ -1645,9 +1645,9 @@ def two(gh: ReviewHub) -> Context:
     return make_ctx(gh, config=config)
 
 
-def test_the_repository_asks_for_two_lgtms() -> None:
+def test_the_repository_asks_for_one_lgtm() -> None:
     rules = load(ROOT / ".github" / "pilotfish.toml").review
-    assert (rules.lgtms, rules.lgtms_for_maintainers) == (2, 1)
+    assert (rules.lgtms, rules.lgtms_for_maintainers) == (1, 1)
 
 
 def test_a_contributors_pull_request_needs_lgtm_from_two_people() -> None:

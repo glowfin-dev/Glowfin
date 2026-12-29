@@ -26,20 +26,34 @@ def is_url(text: str) -> bool:
     return "://" in text or bool(re.match(r"^[\w.-]+@[\w.-]+:", text))
 
 
+def _key_from_web(web_url: str) -> str:
+    """``https://github.com:443/psf/requests`` -> ``github.com/psf/requests``."""
+    rest = web_url.split("://", 1)[1].lower()
+    host, sep, path = rest.partition("/")
+    if host.startswith("["):  # IPv6 address: [::1]:3000
+        end = host.find("]")
+        if end != -1:
+            host = host[: end + 1]
+    else:
+        host = host.split(":", 1)[0]
+    return f"{host}/{path}" if sep else host
+
+
 def _web_key(url: str) -> str | None:
     """``https://github.com/psf/requests.git`` or ``git@github.com:psf/requests`` ->
-    ``github.com/psf/requests``."""
+    ``github.com/psf/requests``. The port is left out, so a local forge on another port
+    matches the same repository."""
     from glowfin.utils.links import web_url_from_remote
 
     web = web_url_from_remote(url)
-    return web.split("://", 1)[1].lower() if web else None
+    return _key_from_web(web) if web else None
 
 
 def _repo_web_key(repo: RepoRecord) -> str | None:
     from glowfin.utils.links import forge_for
 
     forge = forge_for(str(Path(repo.source).resolve()))
-    return forge.web_url.split("://", 1)[1].lower() if forge else None
+    return _key_from_web(forge.web_url) if forge else None
 
 
 def repo_at(repos: list[RepoRecord], path: Path) -> RepoRecord | None:
@@ -63,18 +77,21 @@ def _one(target: str, matches: list[RepoRecord]) -> RepoRecord:
     raise AmbiguousRepoError(target, matches)
 
 
-def match_repo(repos: list[RepoRecord], target: str | None, cwd: Path) -> RepoRecord | None:
-    """The indexed repository ``target`` names, in this order: exact id, folder (it, or a
-    folder inside it), name, URL or ``owner/repo``, id prefix. Without a target, the
-    repository the current folder is in."""
+def match_repo(
+    repos: list[RepoRecord], target: str | None, cwd: Path, *, inside: bool = True
+) -> RepoRecord | None:
+    """The indexed repository ``target`` names, in this order: exact id, its folder, name, URL
+    or ``owner/repo``, id prefix, and last a folder or file inside it (skipped when ``inside``
+    is false). Without a target, the repository the current folder is in."""
     if not target:
         return repo_at(repos, cwd.resolve())
     for repo in repos:
         if repo.id == target:
             return repo
     path = Path(target).expanduser()
-    if path.exists() and (inside := repo_at(repos, path.resolve())):
-        return inside
+    found = repo_at(repos, path.resolve()) if path.exists() else None
+    if found and Path(found.source).resolve() == path.resolve():
+        return found
     named = [r for r in repos if r.name.lower() == target.lower()]
     if named:
         return _one(target, named)
@@ -92,7 +109,7 @@ def match_repo(repos: list[RepoRecord], target: str | None, cwd: Path) -> RepoRe
         prefixed = [r for r in repos if r.id.startswith(target.lower())]
         if prefixed:
             return _one(target, prefixed)
-    return None
+    return found if inside else None
 
 
 def indexable(target: str | None, cwd: Path) -> str | None:

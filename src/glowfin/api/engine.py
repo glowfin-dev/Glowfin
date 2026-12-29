@@ -15,7 +15,7 @@ import json
 import math
 import re
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -27,6 +27,8 @@ from glowfin.drift.runner import DriftRun, check_statements, detect_drift
 from glowfin.drift.statements import Statement, code_spans
 from glowfin.generation.answering import SentenceStream
 from glowfin.generation.llm import EndpointNotAllowedError, create_llm_client
+from glowfin.generation.llm.base import OllamaStreamError
+from glowfin.generation.llm.ollama import OllamaError
 from glowfin.generation.prompt import (
     PROMPT_VERSION,
     ContextExcerpt,
@@ -254,6 +256,7 @@ class LLMUnavailableError(RuntimeError):
 
 # "retryDelay": "75504s" in a provider's 429 details.
 _RETRY_DELAY_RE = re.compile(r"retry_?delay\W+(\d+)s", re.IGNORECASE)
+_OLLAMA_MODEL_RE = re.compile(r"model ['\"]([\w./:-]+)['\"]")
 
 
 def _unconfigured_message(raw: str) -> str:
@@ -280,6 +283,8 @@ def friendly_llm_error(exc: Exception) -> tuple[str, str]:
     Keeps provider failures (missing key, rate limits, outages) from surfacing as a raw 500
     with a stack trace. The verdict ``type`` lets the UI distinguish causes.
     """
+    if isinstance(exc, OllamaStreamError):
+        return f"Ollama: {exc}", "llm_error"
     if isinstance(exc, EndpointNotAllowedError):
         return str(exc), "llm_unconfigured"
     text = str(exc).lower()
@@ -291,9 +296,16 @@ def friendly_llm_error(exc: Exception) -> tuple[str, str]:
             "The LLM provider rejected the API key. Check the key for the configured backend.",
             "llm_unconfigured",
         )
-    if status_code == 404 or (
-        "model" in text and ("does not exist" in text or "not found" in text)
-    ):
+    if "model" in text and (status_code == 404 or "does not exist" in text or "not found" in text):
+        if isinstance(exc, OllamaError):
+            # A local model is usually just not downloaded yet, not retired.
+            named = _OLLAMA_MODEL_RE.search(str(exc))
+            model = named.group(1) if named else "<model>"
+            return (
+                f"Ollama doesn't have this model. Pull it with `ollama pull {model}`, or set "
+                "`llm_model` under [generation] in .glowfin.toml to one it has.",
+                "llm_model_unavailable",
+            )
         # Providers retire models; retrying can't help, so say exactly what to change.
         return (
             "The configured model is not available from the LLM provider (it may have been "
@@ -748,6 +760,7 @@ async def answer_events(
 
     stream: SentenceStream | None = None
     cached_answer: list[str] | None = None
+    notices: list[str] = []
     followed_up = corrected = False
     attempts = generation.max_retries + 1
     attempt = 0
@@ -759,6 +772,7 @@ async def answer_events(
     cache_key = _answer_key(llm.model, system, user)
 
     while attempt < attempts:
+        truncated = False
         attempt += 1
         stream = SentenceStream(excerpts, validator, [e.span for e in excerpts], question=searched)
         if attempt == 1 and not fresh and (cached_answer := cache.get(cache_key)) is not None:
@@ -775,21 +789,39 @@ async def answer_events(
                         sentence, context.chunks, symbols, emitted_citations
                     ):
                         yield event
-            for sentence in stream.finish():
+            truncated = llm.stop_reason in {"length", "max_tokens"}
+            for sentence in stream.finish(truncated=truncated):
                 for event in _sentence_events(sentence, context.chunks, symbols, emitted_citations):
                     yield event
         except Exception as exc:
             message, etype = friendly_llm_error(exc)
             logger.warning("LLM generation failed: %s", exc)
             record_usage(state, llm)
+            if llm.notice:
+                notices.append(llm.notice)
+                llm.notice = None
+            if notices:
+                yield sse("notice", {"message": " ".join(notices)})
             yield sse("error", {"message": message, "type": etype})
             return
         if llm.notice:
-            yield sse("notice", {"message": llm.notice})
+            notices.append(llm.notice)
             llm.notice = None
+        searchable = stream.is_not_found or (stream.only_gaps and not stream.cut)
+        retryable = stream.dropped and not stream.kept and attempt < attempts
+        if truncated and not searchable and not retryable:
+            message = "The answer was cut off at the token limit."
+            if generation.llm_backend != "ollama":
+                message += " Raise max_answer_tokens or lower reasoning_effort."
+            notices.append(message)
+            if not stream.kept:
+                record_usage(state, llm)
+                yield sse("usage", llm.usage.as_dict())
+                yield sse("error", {"message": " ".join(notices), "type": "token_limit"})
+                return
         if stream.kept:
             break
-        if stream.is_not_found or stream.only_gaps:
+        if searchable:
             names = stream.look_for or ([stream.missing] if stream.missing else [])
             if names and not followed_up:
                 followed_up = True
@@ -852,6 +884,8 @@ async def answer_events(
                 continue
             record_usage(state, llm)
             yield sse("usage", llm.usage.as_dict())
+            if notices:
+                yield sse("notice", {"message": " ".join(notices)})
             yield sse("error", {"message": "Not found in this codebase.", "type": "not_found"})
             return
         logger.info("Answer attempt %d had no verifiable sentence", attempt)
@@ -862,6 +896,8 @@ async def answer_events(
         ]
 
     assert stream is not None
+    if notices:
+        yield sse("notice", {"message": " ".join(notices)})
     if not stream.kept:
         record_usage(state, llm)
         reason = stream.dropped[0].reason if stream.dropped else "no verifiable sentence"
@@ -891,7 +927,8 @@ async def answer_events(
         },
     )
     if cached_answer is None:
-        cache.set(cache_key, stream.kept)
+        if not truncated:
+            cache.set(cache_key, stream.kept)
         record_usage(state, llm)
     yield sse("usage", {**llm.usage.as_dict(), "cached_answer": cached_answer is not None})
     yield sse(
@@ -990,6 +1027,11 @@ def _drift_llm(state: AppState) -> BaseLLMClient:
     return llm
 
 
+_NO_USABLE_ANSWER = (
+    "its reply was empty, cut short or unreadable. If this keeps happening, raise "
+    "`max_answer_tokens` under [generation] or use another model."
+)
+
 _DRIFT_STAGES = {
     "references": "Checking the names, commands and files the docs mention",
     "values": "Comparing documented values with the code",
@@ -1006,6 +1048,7 @@ async def run_drift(
     use_llm: bool = True,
     progress: Callable[[str, int, int], None] | None = None,
     partial: Callable[[DriftReporter], None] | None = None,
+    exclude: Iterable[str | Path] = (),
 ) -> DriftReporter:
     """Check ``repo``'s docs against its code and save the report.
 
@@ -1040,6 +1083,7 @@ async def run_drift(
             on_findings=(lambda run: partial(_drift_reporter(state, repo, run)))
             if partial
             else None,
+            exclude=exclude,
         )
     except Exception as exc:
         message, _etype = friendly_llm_error(exc)
@@ -1048,15 +1092,19 @@ async def run_drift(
     finally:
         if llm is not None:
             record_usage(state, llm, "drift")
-    if run.llm_error is not None:
-        reason = friendly_llm_error(run.llm_error)[0]
+    if run.llm_error is not None or run.llm_skipped:
         skipped = (
             "1 statement wasn't"
             if run.llm_skipped == 1
             else f"{run.llm_skipped} statements weren't"
         )
+        if run.llm_error is not None:
+            why = "The LLM stopped answering"
+            reason = friendly_llm_error(run.llm_error)[0]
+        else:
+            why, reason = "The LLM gave no usable answer", _NO_USABLE_ANSWER
         notice = (
-            f"The LLM stopped answering, so {skipped} checked: {reason} "
+            f"{why}, so {skipped} checked: {reason} "
             "Verdicts so far are cached; run again to check the rest."
         )
     reporter = _drift_reporter(state, repo, run)
@@ -1107,8 +1155,8 @@ async def check_statement(state: AppState, repo: RepoRecord, text: str) -> Drift
     first, then the LLM with the code the statement is about.
 
     Raises:
-        LLMUnavailableError: only the LLM could settle it, and it can't be reached
-            (user-facing message).
+        LLMUnavailableError: only the LLM could settle it, and it can't be reached or gave no
+            usable answer (user-facing message).
     """
     statement = Statement("<statement>", 1, text.strip(), "", code_spans(text))
     llm: BaseLLMClient | None = None
@@ -1134,6 +1182,10 @@ async def check_statement(state: AppState, repo: RepoRecord, text: str) -> Drift
             record_usage(state, llm, "check")
     if run.llm_error is not None:
         unavailable = friendly_llm_error(run.llm_error)[0]
+    elif run.llm_skipped:
+        unavailable = (
+            f"The LLM gave no usable answer, so the statement wasn't checked: {_NO_USABLE_ANSWER}"
+        )
     problems = [f for f in run.findings if f.status in {"stale", "contradicted"}]
     decided = problems or [f for f in run.findings if f.status == "supported"]
     if decided:

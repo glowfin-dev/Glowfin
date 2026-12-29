@@ -56,6 +56,10 @@ class Usage:
         }
 
 
+class OllamaStreamError(RuntimeError):
+    """An error reported by Ollama after the HTTP stream opened."""
+
+
 class BaseLLMClient(ABC):
     """Abstract async chat client. Subclasses implement :meth:`stream`."""
 
@@ -72,6 +76,7 @@ class BaseLLMClient(ABC):
         # Tokens spent by this client so far (all calls), and by its most recent call.
         self.usage = Usage()
         self.last_usage = Usage()
+        self.stop_reason: str | None = None
         # Set when the client had to change course (for example switched to the fallback model
         # because the daily quota ran out); the caller shows it to the user.
         self.notice: str | None = None
