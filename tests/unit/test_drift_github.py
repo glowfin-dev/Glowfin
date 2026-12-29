@@ -3,19 +3,27 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
+
+import pytest
 
 from glowfin.drift.findings import DriftFinding
 from glowfin.drift.github import (
     ISSUE_MARKER,
+    _gh,
+    _pages,
+    _tracking_issue,
     count,
     diff_lines,
     dismissals,
     fixed,
+    issue,
     issue_body,
     main,
     pr_body,
     review_comments,
+    suggest,
 )
 
 PATCH = """\
@@ -200,3 +208,258 @@ def test_dismissed_command_prints_the_ids(monkeypatch: object, capsys: object) -
     monkeypatch.setattr(github, "_tracking_issue", lambda repo: None)  # type: ignore[attr-defined]
     assert main(["dismissed", "--repo", "o/r"]) == 0
     assert capsys.readouterr().out == ""  # type: ignore[attr-defined]
+
+
+def test_gh_returns_json_passes_body_and_raises_on_error(monkeypatch: object) -> None:
+    import glowfin.drift.github as github
+
+    calls: list[dict[str, object]] = []
+
+    def fake_run(cmd: list[str], **kw: object) -> subprocess.CompletedProcess[str]:
+        calls.append({"cmd": cmd, **kw})
+        return subprocess.CompletedProcess(cmd, 0, stdout='{"ok": true}\n', stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)  # type: ignore[attr-defined]
+    assert _gh("repos/o/r/issues", "-X", "GET") == {"ok": True}
+    assert calls[0]["cmd"] == ["gh", "api", "repos/o/r/issues", "-X", "GET"]
+    assert calls[0]["input"] is None
+
+    assert _gh("repos/o/r/issues", body={"title": "hi"}) == {"ok": True}
+    assert calls[1]["cmd"] == ["gh", "api", "repos/o/r/issues", "--input", "-"]
+    assert calls[1]["input"] == json.dumps({"title": "hi"})
+
+    def empty(cmd: list[str], **kw: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(cmd, 0, stdout="  \n", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", empty)  # type: ignore[attr-defined]
+    assert _gh("repos/o/r/issues") is None
+
+    def fail(cmd: list[str], **kw: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="bad credentials\n")
+
+    monkeypatch.setattr(subprocess, "run", fail)  # type: ignore[attr-defined]
+    with pytest.raises(RuntimeError, match=r"gh api repos/o/r/issues: bad credentials"):
+        _gh("repos/o/r/issues")
+
+
+def test_pages_fetches_more_than_one_page(monkeypatch: object) -> None:
+    import glowfin.drift.github as github
+
+    seen: list[str] = []
+
+    def fake_gh(path: str) -> list[dict[str, int]]:
+        seen.append(path)
+        if path.endswith("&page=1"):
+            return [{"n": i} for i in range(100)]
+        if path.endswith("&page=2"):
+            return [{"n": 100}]
+        return []
+
+    monkeypatch.setattr(github, "_gh", fake_gh)  # type: ignore[attr-defined]
+    items = _pages("repos/o/r/pulls/1/comments?foo=1")
+    assert [i["n"] for i in items] == list(range(101))
+    assert seen == [
+        "repos/o/r/pulls/1/comments?foo=1&per_page=100&page=1",
+        "repos/o/r/pulls/1/comments?foo=1&per_page=100&page=2",
+    ]
+
+
+def test_suggest_posts_only_new_fix_comments(monkeypatch: object, tmp_path: Path) -> None:
+    import glowfin.drift.github as github
+
+    report = tmp_path / "drift.json"
+    on_diff = _finding(5)
+    off_diff = _finding(40)
+    report.write_text(json.dumps({"findings": [on_diff.to_dict(), off_diff.to_dict()]}))
+
+    page1 = [
+        {"body": f"<!-- glowfin-fix:{on_diff.fingerprint} --> old"},
+        *[{"body": f"noise {i}"} for i in range(99)],
+    ]
+    page2 = [{"body": "more noise"}]
+    calls: list[tuple[tuple[object, ...], dict[str, object] | None]] = []
+
+    def fake_pages(path: str) -> list[dict[str, object]]:
+        if path == "repos/o/r/pulls/9/files":
+            return [{"filename": "README.md", "patch": PATCH}]
+        if path == "repos/o/r/pulls/9/comments":
+            # exercise pagination: 100 on page 1, 1 on page 2
+            return page1 + page2
+        raise AssertionError(path)
+
+    def fake_gh(*args: object, body: dict[str, object] | None = None) -> None:
+        calls.append((args, body))
+        return None
+
+    monkeypatch.setattr(github, "_pages", fake_pages)  # type: ignore[attr-defined]
+    monkeypatch.setattr(github, "_gh", fake_gh)  # type: ignore[attr-defined]
+
+    # on_diff already posted (on page 1) so nothing new to post
+    assert suggest(report, "o/r", 9, "abc123", "high") == 0
+    assert calls == []
+
+    # a fresh finding on a commentable line should be posted
+    fresh = _finding(3)
+    fresh.fix = [{"line": 3, "before": "Another line.", "after": "Changed line."}]
+    report.write_text(json.dumps({"findings": [fresh.to_dict(), off_diff.to_dict()]}))
+    assert suggest(report, "o/r", 9, "abc123", "high") == 1
+    assert len(calls) == 1
+    args, body = calls[0]
+    assert args == ("repos/o/r/pulls/9/reviews", "-X", "POST")
+    assert body is not None
+    assert body["commit_id"] == "abc123"
+    assert body["event"] == "COMMENT"
+    assert body["body"] == "Glowfin found documentation drift with 1 certain fix."
+    comments = body["comments"]
+    assert isinstance(comments, list) and len(comments) == 1
+    assert comments[0]["path"] == "README.md"
+    assert comments[0]["line"] == 3
+    assert "```suggestion\nChanged line.\n```" in comments[0]["body"]
+
+
+def test_suggest_returns_zero_when_report_has_no_fixes(monkeypatch: object, tmp_path: Path) -> None:
+    import glowfin.drift.github as github
+
+    report = tmp_path / "drift.json"
+    nofix = _finding(5)
+    nofix.fix = None
+    report.write_text(json.dumps({"findings": [nofix.to_dict()]}))
+
+    def boom(*args: object, **kwargs: object) -> None:
+        raise AssertionError("should not call GitHub when there are no fixes")
+
+    monkeypatch.setattr(github, "_pages", boom)  # type: ignore[attr-defined]
+    monkeypatch.setattr(github, "_gh", boom)  # type: ignore[attr-defined]
+    assert suggest(report, "o/r", 1, "sha", "high") == 0
+
+
+def test_tracking_issue_picks_marked_open_issue(monkeypatch: object) -> None:
+    import glowfin.drift.github as github
+
+    def fake_gh(path: str, *args: object, **kwargs: object) -> dict[str, object]:
+        assert path == "search/issues"
+        assert args == (
+            "-X",
+            "GET",
+            "-f",
+            'q=repo:o/r is:issue is:open in:title "Documentation drift"',
+        )
+        return {
+            "items": [
+                {"number": 1, "body": "something else"},
+                {"number": 2, "body": ISSUE_MARKER + "\ntracked"},
+            ]
+        }
+
+    monkeypatch.setattr(github, "_gh", fake_gh)  # type: ignore[attr-defined]
+    assert _tracking_issue("o/r") == {"number": 2, "body": ISSUE_MARKER + "\ntracked"}
+
+
+def test_issue_opens_updates_closes_and_noops(monkeypatch: object, tmp_path: Path) -> None:
+    import glowfin.drift.github as github
+
+    markdown = tmp_path / "drift.md"
+    markdown.write_text("# Drift\n\n- problem\n", encoding="utf-8")
+    calls: list[tuple[tuple[object, ...], dict[str, object] | None]] = []
+
+    def fake_gh(*args: object, body: dict[str, object] | None = None) -> None:
+        calls.append((args, body))
+        return None
+
+    monkeypatch.setattr(github, "_gh", fake_gh)  # type: ignore[attr-defined]
+
+    # no existing issue, problems found -> open
+    monkeypatch.setattr(github, "_tracking_issue", lambda repo: None)  # type: ignore[attr-defined]
+    assert issue(markdown, "o/r", problems=2, run_url="https://ex/run") == "opened"
+    assert calls[0][0] == ("repos/o/r/issues", "-X", "POST")
+    opened = calls[0][1]
+    assert opened is not None
+    assert opened["title"] == "Documentation drift"
+    assert str(opened["body"]).startswith(ISSUE_MARKER)
+    assert "Updated by [this workflow run](https://ex/run)." in str(opened["body"])
+
+    # existing issue, problems found -> update
+    calls.clear()
+    monkeypatch.setattr(github, "_tracking_issue", lambda repo: {"number": 77})  # type: ignore[attr-defined]
+    assert issue(markdown, "o/r", problems=1, run_url="") == "updated"
+    assert calls == [
+        (
+            ("repos/o/r/issues/77", "-X", "PATCH"),
+            {"body": issue_body("# Drift\n\n- problem\n", "")},
+        )
+    ]
+
+    # existing issue, no problems -> comment + close
+    calls.clear()
+    assert issue(markdown, "o/r", problems=0, run_url="https://ex/run") == "closed"
+    assert calls[0] == (
+        ("repos/o/r/issues/77/comments", "-X", "POST"),
+        {"body": "No documentation drift is left. Closing."},
+    )
+    assert calls[1][0] == ("repos/o/r/issues/77", "-X", "PATCH")
+    closed = calls[1][1]
+    assert closed is not None
+    assert closed["state"] == "closed"
+    assert closed["state_reason"] == "completed"
+
+    # no existing issue, no problems -> nothing to do
+    calls.clear()
+    monkeypatch.setattr(github, "_tracking_issue", lambda repo: None)  # type: ignore[attr-defined]
+    assert issue(markdown, "o/r", problems=0, run_url="") == "none"
+    assert calls == []
+
+
+def test_main_suggest_issue_pr_body_and_gh_error(
+    monkeypatch: object, tmp_path: Path, capsys: object
+) -> None:
+    import glowfin.drift.github as github
+
+    report = tmp_path / "drift.json"
+    report.write_text(json.dumps({"findings": [_finding(3).to_dict()]}))
+    markdown = tmp_path / "drift.md"
+    markdown.write_text("# report\n", encoding="utf-8")
+
+    # pr-body command prints the body
+    assert main(["pr-body", "--report", str(report), "--run-url", "https://ex/run"]) == 0
+    out = capsys.readouterr().out  # type: ignore[attr-defined]
+    assert "Glowfin found 1 documentation statement" in out
+    assert "https://ex/run" in out
+
+    # suggest command uses suggest() and prints count
+    monkeypatch.setattr(github, "suggest", lambda *a: 2)  # type: ignore[attr-defined]
+    assert main(["suggest", "--report", str(report), "--repo", "o/r", "--pr", "5", "--sha", "abc"]) == 0
+    assert capsys.readouterr().out == "Suggested 2 change(s).\n"  # type: ignore[attr-defined]
+
+    # issue command uses issue() and prints action
+    monkeypatch.setattr(github, "issue", lambda *a: "updated")  # type: ignore[attr-defined]
+    assert main(["issue", "--markdown", str(markdown), "--repo", "o/r", "--problems", "3"]) == 0
+    assert capsys.readouterr().out == "Tracking issue: updated.\n"  # type: ignore[attr-defined]
+
+    # a gh error becomes a warning and exit 0 (must not fail the job)
+    def boom(*a: object, **kw: object) -> object:
+        raise RuntimeError("gh api failed: token can't write")
+
+    monkeypatch.setattr(github, "suggest", boom)  # type: ignore[attr-defined]
+    assert main(["suggest", "--report", str(report), "--repo", "o/r", "--pr", "5", "--sha", "abc"]) == 0
+    err = capsys.readouterr().err  # type: ignore[attr-defined]
+    assert "::warning::gh api failed: token can't write" in err
+
+
+def test_dismissed_io_handles_no_write_token(monkeypatch: object) -> None:
+    import glowfin.drift.github as github
+
+    pages = {
+        "repos/o/r/issues/9/comments": [
+            _comment(f"/glowfin dismiss {A} from member", who="member", association="CONTRIBUTOR"),
+        ]
+    }
+
+    def fake_gh(path: str, *args: object, **kwargs: object) -> dict[str, str]:
+        if path == "repos/o/r/collaborators/member/permission":
+            raise RuntimeError("gh api: forbidden")  # token can't ask
+        raise AssertionError(path)
+
+    monkeypatch.setattr(github, "_pages", lambda path: pages.get(path, []))  # type: ignore[attr-defined]
+    monkeypatch.setattr(github, "_gh", fake_gh)  # type: ignore[attr-defined]
+    # permission check fails closed (RuntimeError -> False) so the command is ignored
+    assert github.dismissed("o/r", 9) == {}
