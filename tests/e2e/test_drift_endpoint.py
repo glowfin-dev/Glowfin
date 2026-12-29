@@ -186,7 +186,9 @@ async def test_llm_failure_keeps_the_zero_token_findings(tmp_path: Path) -> None
     kinds = [e for e, _ in events]
     assert "notice" in kinds and kinds[-1] == "done"
     report = events[-1][1]
-    assert sorted(f["status"] for f in report["findings"]) == ["contradicted", "stale"]
+    assert sorted(f["status"] for f in report["findings"]) == ["contradicted", "not_found", "stale"]
+    (unchecked,) = [f for f in report["findings"] if f["status"] == "not_found"]
+    assert "unavailable" in unchecked["reason"] and unchecked["code_file"] is None
     assert "1 statement wasn't checked" in report["notice"]
 
 

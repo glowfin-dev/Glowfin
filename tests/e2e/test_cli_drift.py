@@ -13,7 +13,7 @@ from typer.testing import CliRunner
 
 from glowfin import cli
 from glowfin.cli import _common
-from tests.e2e.conftest import make_state
+from tests.e2e.conftest import FakeLLM, make_state
 from tests.e2e.test_drift_endpoint import _VERDICTS, CODE, index_drift_demo, make_drift_repo
 
 
@@ -173,6 +173,20 @@ def test_check_a_supported_statement(indexed: tuple[Any, str]) -> None:
     )
     assert result.exit_code == 0, result.output
     assert "Supported by the code" in result.stdout
+
+
+def test_unanswered_cli_check_and_drift(indexed: tuple[Any, str]) -> None:
+    state, repo_id = indexed
+    state.llm_factory = lambda: FakeLLM("")
+    check = CliRunner().invoke(
+        cli.app, ["check", "handle_route strips slashes from the path.", "-r", repo_id]
+    )
+    assert check.exit_code == 1
+    assert "statement wasn't checked" in " ".join(check.output.split())
+    drift = _drift("--repo", repo_id)
+    assert drift.exit_code == 0
+    assert "Couldn't be checked: **1**" in drift.stdout
+    assert "gave no usable answer" in " ".join(drift.output.split())
 
 
 def test_fix_edits_the_docs_where_the_fix_is_certain(project: Path) -> None:

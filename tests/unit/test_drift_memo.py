@@ -186,6 +186,29 @@ def test_each_run_asks_about_statements_not_checked_yet(
     )
 
 
+def test_missing_batch_verdict_is_reported_and_retried(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class PartialLLM(CountingLLM):
+        async def complete(self, messages: list[dict[str, str]], system: str | None = None) -> str:
+            answer = json.loads(await super().complete(messages, system))
+            return json.dumps(answer[:1]) if len(answer) > 1 else ""
+
+    run = _run(root, PartialLLM(), monkeypatch)
+    assert run.llm_skipped == 1
+    assert [(f.claim, f.status) for f in run.findings] == [
+        (TEXTS[1], "not_found"),
+        (TEXTS[0], "supported"),
+    ]
+    unchecked = run.findings[0]
+    assert "not checked" in unchecked.reason.lower() and unchecked.code_file is None
+    recovery = CountingLLM()
+    again = _run(root, recovery, monkeypatch)
+    assert recovery.asked == TEXTS[1:3]
+    assert again.llm_skipped == 0 and again.llm_remembered == 1
+    assert all(f.status == "supported" for f in again.findings)
+
+
 def test_where_a_value_the_cited_lines_compute_is_used_next(tmp_path: Path) -> None:
     from glowfin.drift.runner import _uses_after
 
