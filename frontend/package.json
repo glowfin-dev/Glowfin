@@ -8,6 +8,7 @@
     "build": "tsc && vite build",
     "lint": "eslint src --report-unused-disable-directives --max-warnings 0",
     "typecheck": "tsc --noEmit",
+    "test": "node --experimental-transform-types --test",
     "preview": "vite preview"
   },
   "dependencies": {

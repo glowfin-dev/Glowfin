@@ -3,10 +3,10 @@
 Two different yeses, as in Kubernetes:
 
 - ``/lgtm`` ("looks good to me") is about the code: a reviewer read this exact change and found
-  it right. Maintainers and the configured reviewers give it, never the pull request's author. A
-  contributor's pull request needs it from two people (``lgtms``), a maintainer's own from one.
+  it right. Maintainers and the configured reviewers give it, never the pull request's author. One
+  is enough, unless the settings ask for more (``lgtms``, ``lgtms_for_maintainers``).
   New commits clear it, since they haven't been reviewed; bringing the branch up to date with
-  its base doesn't (branch.py). After the first one Pilotfish asks others for the next.
+  its base doesn't (branch.py). While more are needed, Pilotfish asks others for the next.
 - ``/approve`` is about the project: a maintainer says the change is wanted. It survives pushes.
 
 Pilotfish squash-merges a pull request once it has both, no ``/hold``, and every check on its

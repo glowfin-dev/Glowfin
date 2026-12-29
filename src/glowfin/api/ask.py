@@ -70,9 +70,18 @@ async def ask(
         )
     conversation = _conversation_for(state, repo, req)
     query = req.query
+    retry_from = None
+    keep_old = False
     if req.regenerate:
-        query = _drop_last_answer(state, conversation.id)
-        history = _history_before_last(state, conversation.id)
+        messages = state.metadata.list_messages(conversation.id)
+        if messages:
+            retry_from = messages[-1].id
+            if messages[-1].role == "assistant":
+                keep_old = bool(messages.pop().content)
+        if not messages or messages[-1].role != "user":
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "There is no question to answer again")
+        query = messages[-1].content
+        history = _turns(messages[:-1])
     else:
         history = conversation_history(state, conversation.id)
         state.metadata.add_message(conversation.id, "user", query)
@@ -86,26 +95,10 @@ async def ask(
             history,
             focus,
             deep=req.deep,
-            fresh=req.regenerate,
+            retry_from=retry_from,
+            keep_old=keep_old,
         )
     )
-
-
-def _drop_last_answer(state: AppState, conversation_id: str) -> str:
-    """Remove the conversation's last answer and return the question it answered."""
-    messages = state.metadata.list_messages(conversation_id)
-    if messages and messages[-1].role == "assistant":
-        state.metadata.delete_message(messages[-1].id)
-        messages = messages[:-1]
-    if not messages or messages[-1].role != "user":
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "There is no question to answer again")
-    return messages[-1].content
-
-
-def _history_before_last(state: AppState, conversation_id: str) -> list[tuple[str, str]]:
-    """The answered turns before the conversation's last question."""
-    messages = state.metadata.list_messages(conversation_id)
-    return _turns(messages[:-1])
 
 
 def conversation_history(state: AppState, conversation_id: str) -> list[tuple[str, str]]:
@@ -152,7 +145,8 @@ async def recorded_events(
     focus: Focus | None = None,
     *,
     deep: bool = False,
-    fresh: bool = False,
+    retry_from: int | None = None,
+    keep_old: bool = False,
 ) -> AsyncIterator[dict[str, str]]:
     """Stream the answer, then save it with its citations and grounding."""
     yield sse("conversation", {"id": conversation_id})
@@ -161,10 +155,16 @@ async def recorded_events(
     meta: dict[str, Any] = {"citations": [], "commit": repo.head_sha}
     if deep:
         meta["deep"] = True
-    saved = False
+    finished = False
     try:
         async for event in answer_events(
-            state, repo, query, history=history, focus=focus, deep=deep, fresh=fresh
+            state,
+            repo,
+            query,
+            history=history,
+            focus=focus,
+            deep=deep,
+            fresh=retry_from is not None,
         ):
             kind, data = event["event"], json.loads(event["data"])
             if kind == "token":
@@ -178,15 +178,25 @@ async def recorded_events(
             elif kind == "done" and data.get("dropped_sentences"):
                 meta["dropped"] = data["dropped_sentences"]
             yield event
+        finished = True
         meta["seconds"] = round(time.monotonic() - started, 1)
-        message = state.metadata.add_message(
-            conversation_id, "assistant", "".join(text).strip(), meta
-        )
-        saved = True
+        content = "".join(text).strip()
+        if retry_from is not None:
+            if keep_old and "error" in meta:
+                return
+            message = state.metadata.save_retry(conversation_id, retry_from, content, meta)
+            if message is None:
+                return
+        else:
+            message = state.metadata.add_message(conversation_id, "assistant", content, meta)
         yield sse("message", {"id": message.id})
     finally:
         # Also runs when the client disconnects mid-answer; mark what was cut short.
-        if not saved:
+        if not finished and not keep_old:
             if "grounding" not in meta and "error" not in meta:
                 meta["incomplete"] = True
-            state.metadata.add_message(conversation_id, "assistant", "".join(text).strip(), meta)
+            content = "".join(text).strip()
+            if retry_from is not None:
+                state.metadata.save_retry(conversation_id, retry_from, content, meta)
+            else:
+                state.metadata.add_message(conversation_id, "assistant", content, meta)

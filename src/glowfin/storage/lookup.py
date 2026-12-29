@@ -63,18 +63,21 @@ def _one(target: str, matches: list[RepoRecord]) -> RepoRecord:
     raise AmbiguousRepoError(target, matches)
 
 
-def match_repo(repos: list[RepoRecord], target: str | None, cwd: Path) -> RepoRecord | None:
-    """The indexed repository ``target`` names, in this order: exact id, folder (it, or a
-    folder inside it), name, URL or ``owner/repo``, id prefix. Without a target, the
-    repository the current folder is in."""
+def match_repo(
+    repos: list[RepoRecord], target: str | None, cwd: Path, *, inside: bool = True
+) -> RepoRecord | None:
+    """The indexed repository ``target`` names, in this order: exact id, its folder, name, URL
+    or ``owner/repo``, id prefix, and last a folder or file inside it (skipped when ``inside``
+    is false). Without a target, the repository the current folder is in."""
     if not target:
         return repo_at(repos, cwd.resolve())
     for repo in repos:
         if repo.id == target:
             return repo
     path = Path(target).expanduser()
-    if path.exists() and (inside := repo_at(repos, path.resolve())):
-        return inside
+    found = repo_at(repos, path.resolve()) if path.exists() else None
+    if found and Path(found.source).resolve() == path.resolve():
+        return found
     named = [r for r in repos if r.name.lower() == target.lower()]
     if named:
         return _one(target, named)
@@ -92,7 +95,7 @@ def match_repo(repos: list[RepoRecord], target: str | None, cwd: Path) -> RepoRe
         prefixed = [r for r in repos if r.id.startswith(target.lower())]
         if prefixed:
             return _one(target, prefixed)
-    return None
+    return found if inside else None
 
 
 def indexable(target: str | None, cwd: Path) -> str | None:

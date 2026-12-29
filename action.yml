@@ -32,8 +32,8 @@ inputs:
     default: ""
   changed-since:
     description: >-
-      Only report drift the change caused since this git ref. "auto" uses the pull request's
-      base commit on pull_request events and checks everything otherwise; "previous-release"
+      Only report drift the change caused since this git ref. "auto" compares a pull request with
+      the branch it merges into and checks everything on other events; "previous-release"
       uses the newest tag before the checked-out commit (on a release: the drift it brings);
       empty always checks everything. Needs the history and tags: actions/checkout with
       fetch-depth 0.
@@ -191,6 +191,7 @@ runs:
         MIN_CONFIDENCE: ${{ inputs.min-confidence }}
         FIX: ${{ inputs.fix-pr == 'true' && github.event_name != 'pull_request' }}
         PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         GLOWFIN_LLM_BACKEND: ${{ inputs.llm-backend }}
         GLOWFIN_LLM_MODEL: ${{ inputs.llm-model }}
         GLOWFIN_LLM_BASE_URL: ${{ inputs.llm-base-url }}
@@ -215,7 +216,14 @@ runs:
         if [ "$ANNOTATIONS" = "true" ]; then args+=(--format github); else args+=(--format json); fi
         if [ "$LLM" = "true" ]; then glowfin models pull; else args+=(--no-llm); fi
         since="$CHANGED_SINCE"
-        if [ "$since" = "auto" ]; then since="$PR_BASE_SHA"; fi
+        if [ "$since" = "auto" ]; then
+          since="$PR_BASE_SHA"
+          # base.sha can be older than the branch GitHub merged the pull request into, and what that
+          # branch removed since isn't the pull request's doing. In GitHub's merge commit, HEAD^2 is
+          # the pull request and HEAD^1 the branch.
+          merged=$(git -C "$INPUT_PATH" rev-parse --verify --quiet "HEAD^2" || true)
+          if [ -n "$merged" ] && [ "$merged" = "$PR_HEAD_SHA" ]; then since="HEAD^1"; fi
+        fi
         if [ -n "$since" ]; then args+=(--changed-since "$since"); fi
         if [ -n "$BASELINE" ]; then args+=(--baseline "$BASELINE"); fi
         if [ -n "$DISMISSED" ] && [ -s "$DISMISSED" ]; then

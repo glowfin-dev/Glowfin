@@ -451,16 +451,42 @@ class MetadataStore:
         content: str,
         meta: dict[str, Any] | None = None,
     ) -> Message:
-        now = _now()
-        payload = meta or {}
         with self._connect() as conn:
-            cur = conn.execute(
-                "INSERT INTO messages (conversation_id, role, content, meta, created_at) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (conversation_id, role, content, json.dumps(payload), now),
-            )
-            conn.execute("UPDATE conversations SET updated_at=? WHERE id=?", (now, conversation_id))
-        return Message(int(cur.lastrowid or 0), conversation_id, role, content, payload, now)
+            return self._insert_message(conn, conversation_id, role, content, meta or {})
+
+    def save_retry(
+        self, conversation_id: str, retry_from: int, content: str, meta: dict[str, Any]
+    ) -> Message | None:
+        """Save a retry only if the conversation still ends at the message it started from."""
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            last = conn.execute(
+                "SELECT id, role FROM messages WHERE conversation_id=? ORDER BY id DESC LIMIT 1",
+                (conversation_id,),
+            ).fetchone()
+            if last is None or last["id"] != retry_from:
+                return None
+            message = self._insert_message(conn, conversation_id, "assistant", content, meta)
+            if last["role"] == "assistant":
+                conn.execute("DELETE FROM messages WHERE id=?", (retry_from,))
+            return message
+
+    def _insert_message(
+        self,
+        conn: sqlite3.Connection,
+        conversation_id: str,
+        role: MessageRole,
+        content: str,
+        meta: dict[str, Any],
+    ) -> Message:
+        now = _now()
+        cur = conn.execute(
+            "INSERT INTO messages (conversation_id, role, content, meta, created_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (conversation_id, role, content, json.dumps(meta), now),
+        )
+        conn.execute("UPDATE conversations SET updated_at=? WHERE id=?", (now, conversation_id))
+        return Message(int(cur.lastrowid or 0), conversation_id, role, content, meta, now)
 
     def list_messages(self, conversation_id: str) -> list[Message]:
         with self._connect() as conn:

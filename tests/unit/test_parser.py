@@ -413,7 +413,7 @@ local trace = function() end
         "M.Inner.new": ("function", 6, 6),
         "M.reset": ("method", 7, 12),
         "M.setup": ("function", 13, 17),  # a function bound to a name
-        "M.setup.M.inner": ("function", 15, 15),  # the body around it is not one
+        "M.inner": ("function", 15, 15),  # the body around it is not one
         "trace": ("function", 18, 18),
     }
     signatures = {name: d.signature for name, d in _defs(parsed).items()}
@@ -428,6 +428,21 @@ local trace = function() end
         ("M", "reset"),
         ("", "flush"),
     }
+
+
+def test_lua_table_functions_in_a_function_use_their_own_table(parser: TreeSitterParser) -> None:
+    source = """\
+local M = {}
+M.setup = function(opts)
+  M.inner = function() end
+end
+function M.outer()
+  function M.other() end
+end
+"""
+    parsed = parser.parse_file("b.lua", source, "lua")
+    names = {d.qualified_name for d in parsed.walk()}
+    assert names == {"M.setup", "M.inner", "M.outer", "M.other"}
 
 
 @pytest.mark.parametrize(

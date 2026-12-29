@@ -50,6 +50,21 @@ async def test_a_model_that_is_not_pulled_is_reported_as_unavailable() -> None:
     assert friendly_llm_error(raised.value)[1] == "llm_model_unavailable"
 
 
+@pytest.mark.parametrize(
+    ("reason", "command"),
+    [
+        ("model 'qwen-not-pulled' not found", "`ollama pull qwen-not-pulled`"),
+        ('model "Qwen2.5:7B" not found, try pulling it first', "`ollama pull Qwen2.5:7B`"),
+        ("model not found", "`ollama pull <model>`"),
+    ],
+)
+def test_a_missing_ollama_model_says_how_to_pull_it(reason: str, command: str) -> None:
+    message, error_type = friendly_llm_error(OllamaError(reason, 404))
+    assert command in message
+    assert "retired" not in message
+    assert error_type == "llm_model_unavailable"
+
+
 async def test_an_error_that_is_not_json_keeps_its_text_and_stays_a_generic_failure() -> None:
     with _ollama(500, b"llama runner crashed") as url, pytest.raises(OllamaError) as raised:
         await OllamaClient(url, "qwen").complete(_HI)
