@@ -500,7 +500,7 @@ class Tools:
     async def read_code(self, args: dict[str, Any], progress: Progress) -> ToolResult:
         state, record = await self.engine.repo(args.get("repo"))
         root = Path(record.source).resolve()
-        rel, file = _inside(root, str(args["path"]))
+        rel, file = _inside(root, str(args["path"]), state.config.index.ignore_file)
         try:
             if file.stat().st_size > _MAX_FILE_BYTES:
                 raise ToolError(f"{rel} is too large to read here ({file.stat().st_size:,} bytes).")
@@ -550,7 +550,8 @@ class Tools:
         question = str(args["question"]).strip()
         focus = None
         if args.get("path"):
-            rel, _file = _inside(Path(record.source).resolve(), str(args["path"]))
+            root = Path(record.source).resolve()
+            rel, _file = _inside(root, str(args["path"]), state.config.index.ignore_file)
             focus = Focus(rel, int(args.get("line") or 1))
         text: list[str] = []
         citations: list[dict[str, Any]] = []
@@ -866,7 +867,7 @@ def _read_lines(file: Path, start: int, end: int) -> list[str]:
     return lines[start - 1 : end]
 
 
-def _inside(root: Path, path: str) -> tuple[str, Path]:
+def _inside(root: Path, path: str, ignore_file: str) -> tuple[str, Path]:
     """``path`` (relative to ``root``, or absolute inside it) as a relative path and a file.
     Ignored files are refused: they often hold secrets, and what a tool returns goes to the
     agent's model."""
@@ -882,11 +883,11 @@ def _inside(root: Path, path: str) -> tuple[str, Path]:
     if ".git" in rel.parts or not candidate.is_file():
         raise ToolError(f"No file {path!r} in the repository.")
     try:
-        hidden = is_hidden(root, rel.as_posix())
+        hidden = is_hidden(root, rel.as_posix(), ignore_file)
     except GitError as exc:
         raise ToolError(f"Can't tell whether git ignores {path!r}: {exc}") from None
     if hidden:
-        raise ToolError(f"{path!r} is ignored (.gitignore or .glowfinignore), so it isn't read.")
+        raise ToolError(f"{path!r} is ignored (.gitignore or {ignore_file}), so it isn't read.")
     return rel.as_posix(), candidate
 
 

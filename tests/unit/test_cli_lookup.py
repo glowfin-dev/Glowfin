@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -113,6 +114,21 @@ def test_matches_clone_urls_and_owner_repo(
     ):
         assert match_repo(repos, target, tmp_path).name == "api", target  # type: ignore[union-attr]
     assert match_repo(repos, "https://github.com/other/api", tmp_path) is None
+
+
+def test_web_keys_ignore_the_port(tmp_path: Path) -> None:
+    checkout = tmp_path / "api"
+    checkout.mkdir()
+    subprocess.run(["git", "init", "-q", str(checkout)], check=True)
+    subprocess.run(
+        ["git", "-C", str(checkout), "remote", "add", "origin", "git@gitea.local:me/repo.git"],
+        check=True,
+    )
+    record = _repo("c0ffee00-0000", "api", checkout)
+    assert lookup._repo_web_key(record) == "gitea.local/me/repo"
+    assert lookup._web_key("http://gitea.local:3000/me/repo") == "gitea.local/me/repo"
+    assert lookup._web_key("https://gitea.local/me/repo.git") == "gitea.local/me/repo"
+    assert match_repo([record], "http://gitea.local:3000/me/repo", tmp_path).id == "c0ffee00-0000"  # type: ignore[union-attr]
 
 
 def test_indexable_offers_the_git_checkout_or_a_safe_url(tmp_path: Path) -> None:

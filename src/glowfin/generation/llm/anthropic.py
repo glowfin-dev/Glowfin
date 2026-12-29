@@ -29,6 +29,7 @@ class AnthropicClient(BaseLLMClient):
     async def stream(
         self, messages: list[Message], system: str | None = None
     ) -> AsyncIterator[str]:
+        self.stop_reason = None
         # Anthropic takes the system prompt as a top-level arg, not a message role; omit it
         # entirely when absent rather than passing a sentinel.
         kwargs: dict[str, Any] = {
@@ -56,7 +57,9 @@ class AnthropicClient(BaseLLMClient):
                 stream = await stack.enter_async_context(self._client.messages.stream(**kwargs))
             async for text in stream.text_stream:
                 yield text
-            usage = (await stream.get_final_message()).usage
+            final = await stream.get_final_message()
+            self.stop_reason = final.stop_reason
+            usage = final.usage
         cached = usage.cache_read_input_tokens or 0
         written = usage.cache_creation_input_tokens or 0
         self.record_usage(usage.input_tokens + cached + written, usage.output_tokens, cached)

@@ -305,6 +305,67 @@ model = "large"
     assert _verdicts(repo, doc) == [("max_retries", "3", False, "2")]
 
 
+@pytest.mark.parametrize(
+    ("line", "claimed"),
+    [
+        ("max_retries = 10  # default: 2", "2"),
+        ("max_retries: 7  # the default is 2.", "2"),
+        ("max_retries = 10  # retries per request (default 2)", "2"),
+        ("max_retries = 10  # defaults to `2`, raise it on slow networks", "2"),
+        ('model = "large"  # default: "small"', "small"),
+        ("model = large  # default: small", "small"),
+        ("port_number = 80  # default: 8,080", "8,080"),
+        ("timeout = 300  # default: 30 seconds", "30 seconds"),
+        ("timeout = 300  # default 0.5 minutes, per request", "0.5 minutes"),
+        ("max_retries = 2  # the default", "2"),
+        ("max_retries = 2  # default for local runs", "2"),
+    ],
+)
+def test_config_comment_that_gives_the_default(repo: Path, line: str, claimed: str) -> None:
+    doc = f"## Generation\n\n```toml\n{line}\n```\n"
+    key = line.split()[0].rstrip(":")
+    assert [v[:3] for v in _verdicts(repo, doc)] == [(key, claimed, True)]
+
+
+def test_config_comment_with_a_stale_default(repo: Path) -> None:
+    doc = "## Generation\n\n```toml\nmax_retries = 10  # default: 3\n```\n"
+    assert _verdicts(repo, doc) == [("max_retries", "3", False, "2")]
+
+
+def test_config_comment_that_describes_the_default_is_no_claim(repo: Path) -> None:
+    doc = '## Generation\n\n```toml\nmodel = "large"  # default: see the model list\n```\n'
+    assert _verdicts(repo, doc) == []
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "Since 2.0 `max_retries` no longer defaults to 3.",
+        "Before 2.0, `max_retries` defaults to 3.",
+        "`max_retries` does not default to 3.",
+        "`max_retries` never defaults to 3.",
+    ],
+)
+def test_old_and_denied_defaults_are_no_claims(repo: Path, sentence: str) -> None:
+    assert _verdicts(repo, f"# Generation\n\n{sentence}\n") == []
+
+
+def test_a_new_default_given_instead_of_the_old_one_is_checked(repo: Path) -> None:
+    doc = "# Generation\n\n`max_retries` defaults to 4 instead of 3.\n"
+    assert _verdicts(repo, doc) == [("max_retries", "4", False, "2")]
+
+
+def test_a_table_row_that_mentions_the_past_is_checked(repo: Path) -> None:
+    doc = """\
+## Generation
+
+| Setting | Default | Description |
+|---|---|---|
+| `max_retries` | `3` | Attempts per request. Replaces the deprecated `retries`. |
+"""
+    assert _verdicts(repo, doc) == [("max_retries", "3", False, "2")]
+
+
 def test_helm_values_and_release_managed_keys(tmp_path: Path) -> None:
     chart = tmp_path / "charts/app"
     chart.mkdir(parents=True)

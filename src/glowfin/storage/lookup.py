@@ -26,20 +26,34 @@ def is_url(text: str) -> bool:
     return "://" in text or bool(re.match(r"^[\w.-]+@[\w.-]+:", text))
 
 
+def _key_from_web(web_url: str) -> str:
+    """``https://github.com:443/psf/requests`` -> ``github.com/psf/requests``."""
+    rest = web_url.split("://", 1)[1].lower()
+    host, sep, path = rest.partition("/")
+    if host.startswith("["):  # IPv6 address: [::1]:3000
+        end = host.find("]")
+        if end != -1:
+            host = host[: end + 1]
+    else:
+        host = host.split(":", 1)[0]
+    return f"{host}/{path}" if sep else host
+
+
 def _web_key(url: str) -> str | None:
     """``https://github.com/psf/requests.git`` or ``git@github.com:psf/requests`` ->
-    ``github.com/psf/requests``."""
+    ``github.com/psf/requests``. The port is left out, so a local forge on another port
+    matches the same repository."""
     from glowfin.utils.links import web_url_from_remote
 
     web = web_url_from_remote(url)
-    return web.split("://", 1)[1].lower() if web else None
+    return _key_from_web(web) if web else None
 
 
 def _repo_web_key(repo: RepoRecord) -> str | None:
     from glowfin.utils.links import forge_for
 
     forge = forge_for(str(Path(repo.source).resolve()))
-    return forge.web_url.split("://", 1)[1].lower() if forge else None
+    return _key_from_web(forge.web_url) if forge else None
 
 
 def repo_at(repos: list[RepoRecord], path: Path) -> RepoRecord | None:

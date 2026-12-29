@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -152,9 +152,9 @@ class Workspace:
     roles: dict[str, DocRole] = field(default_factory=dict)
 
     @classmethod
-    def open(cls, root: str | Path) -> Workspace:
+    def open(cls, root: str | Path, *, exclude: Iterable[str | Path] = ()) -> Workspace:
         root = Path(root).expanduser().resolve()
-        history = History(root)
+        history = History(root, exclude=exclude)
         tree = Tree.of(history.files_now())
         return cls(root, history, tree, Project.read(root, tree))
 
@@ -211,13 +211,14 @@ async def detect_drift(
     redact: bool = True,
     progress: ProgressCallback | None = None,
     on_findings: Callable[[DriftRun], None] | None = None,
+    exclude: Iterable[str | Path] = (),
 ) -> DriftRun:
     """Check ``repo``'s documentation against its code (see the module docstring).
 
     ``on_findings`` gets the run so far once the zero-token checks are done, before the
     LLM's (so a reader sees the certain findings while the slow part runs)."""
     root = Path(repo.source)
-    workspace = await asyncio.to_thread(Workspace.open, root)
+    workspace = await asyncio.to_thread(Workspace.open, root, exclude=exclude)
     docs, skipped = await asyncio.to_thread(
         documentation, workspace, state.config.index.ignore_file
     )
