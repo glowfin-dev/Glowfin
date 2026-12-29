@@ -256,7 +256,7 @@ else if ([keyPath isEqualToString:NSStringFromSelector(@selector(tasks))]) {
 
 
 def test_unknown_language_has_no_definitions(parser: TreeSitterParser) -> None:
-    parsed = parser.parse_file("a.zig", "const x = 1;\n", "zig")
+    parsed = parser.parse_file("a.nim", "const x = 1;\n", "nim")
     assert parsed.definitions == []
     assert parsed.lines == ["const x = 1;"]
 
@@ -780,3 +780,75 @@ def test_rust_blank_line_detaches_a_line_doc_comment(parser: TreeSitterParser) -
 def test_rust_other_comments_stay_attached(parser: TreeSitterParser, comment: str) -> None:
     (f,) = parser.parse_file("a.rs", f"{comment}\nfn f() {{}}\n", "rust").definitions
     assert (f.start_line, f.docstring) == (1, comment)
+
+
+def test_zig_definitions_and_calls(parser: TreeSitterParser) -> None:
+    source = """\
+const Point = struct {
+    x: i32,
+
+    /// Twice x.
+    pub fn double(self: Point) i32 {
+        return add(self.x, self.x);
+    }
+};
+
+const Color = enum { red, green };
+
+fn add(a: i32, b: i32) i32 {
+    return a + b;
+}
+"""
+    parsed = parser.parse_file("a.zig", source, "zig")
+    found = {d.qualified_name: d.kind for d in parsed.walk()}
+    assert found == {
+        "Point": "struct",
+        "Point.double": "method",
+        "Color": "enum",
+        "add": "function",
+    }
+    assert "add" in {r.name for r in parsed.references}
+
+
+def test_zig_methods_in_enums_and_generic_types(parser: TreeSitterParser) -> None:
+    source = """\
+const Color = enum {
+    red,
+    fn next(self: Color) Color {
+        return self;
+    }
+};
+
+fn List(comptime T: type) type {
+    return struct {
+        item: T,
+        fn get(self: @This()) T {
+            return self.item;
+        }
+    };
+}
+"""
+    parsed = parser.parse_file("a.zig", source, "zig")
+    assert {d.qualified_name: d.kind for d in parsed.walk()} == {
+        "Color": "enum",
+        "Color.next": "method",
+        "List": "function",
+        "List.get": "method",
+    }
+
+
+def test_zig_variable_of_an_anonymous_type_is_not_a_type(parser: TreeSitterParser) -> None:
+    source = """\
+const std = @import("std");
+var state: struct { n: u32 } = .{ .n = 0 };
+const max: usize = 10;
+"""
+    parsed = parser.parse_file("a.zig", source, "zig")
+    assert parsed.definitions == []
+    assert parsed.module_names == [(1, "std"), (2, "state"), (3, "max")]
+
+
+def test_zig_file_doc_comment_stays_with_the_file(parser: TreeSitterParser) -> None:
+    source = "//! About this file.\n/// Runs.\npub fn run() void {}\n"
+    (run,) = parser.parse_file("a.zig", source, "zig").definitions
+    assert (run.start_line, run.docstring) == (2, "/// Runs.")

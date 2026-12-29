@@ -862,6 +862,7 @@ _LANGUAGE_FAMILIES = {
     ".m": "objc",
     ".sql": "sql",
     ".dart": "dart",
+    ".zig": "zig",
 }
 
 

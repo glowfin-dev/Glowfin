@@ -54,6 +54,7 @@ _GRAMMAR_MODULES: dict[str, tuple[str, str]] = {
     "ocaml_interface": ("tree_sitter_ocaml", "language_ocaml_interface"),
     "dart": ("tree_sitter_dart", "language"),
     "lua": ("tree_sitter_lua", "language"),
+    "zig": ("tree_sitter_zig", "language"),
 }
 
 _JS_DEFINITIONS = {
@@ -74,6 +75,15 @@ _OCAML_FUNCTION_PARTS = {"parameter", "fun_expression", "function_expression", "
 
 # What names a Lua function: `f`, `M.f` or `M:m` (not `t[k]`).
 _LUA_TARGETS = frozenset({"identifier", "dot_index_expression", "method_index_expression"})
+
+# Zig types have no name of their own: `const Point = struct {...};` names them.
+_ZIG_TYPES = {
+    "struct_declaration": "struct",
+    "union_declaration": "struct",
+    "opaque_declaration": "struct",
+    "enum_declaration": "enum",
+    "error_set_declaration": "enum",
+}
 
 # Per grammar: definition node type -> symbol kind. Other nodes are traversed to reach nested
 # definitions.
@@ -195,6 +205,7 @@ _DEFINITION_TYPES: dict[str, dict[str, str]] = {
         "redirecting_factory_constructor_signature": "constructor",
     },
     "lua": {"function_declaration": "function"},
+    "zig": {"function_declaration": "function"},
 }
 
 # Call-site node types per grammar.
@@ -230,6 +241,7 @@ _CALL_TYPES: dict[str, set[str]] = {
         "redirection",
     },
     "lua": {"function_call"},
+    "zig": {"call_expression"},
 }
 
 # Kinds that hold other definitions; a function directly inside a class-like one is a method.
@@ -425,6 +437,9 @@ class _Extractor:
         if grammar in {"c", "cpp", "objc"} and kind in {"preproc_def", "preproc_function_def"}:
             name = node.child_by_field_name("name")
             return [name] if name is not None else []
+        if grammar == "zig" and kind == "variable_declaration":
+            # The first identifier is the name; later ones are its type or value.
+            return [n for n in node.named_children if n.type == "identifier"][:1]
         if grammar == "ocaml_interface" and kind in {"value_specification", "external"}:
             return [n for n in node.named_children if n.type == "value_name"]
         return []
@@ -528,6 +543,13 @@ class _Extractor:
                 for c in node.named_children
             ):
                 kind = "constructor"
+        if (
+            self.grammar == "zig"
+            and parent is not None
+            and node.parent is not None
+            and node.parent.type in _ZIG_TYPES
+        ):
+            kind = "method"  # also in an enum, or in the type a generic function returns
         definition = self._make(node, node, name or "<anonymous>", kind, parent)
         if node.type == "method_declaration" and self.grammar == "go":
             definition.parent = self._go_receiver(node)  # `func (c *Command) Run()`: Command.Run
@@ -635,6 +657,8 @@ class _Extractor:
         bound to a single variable."""
         if self.grammar == "lua":
             return self._lua_function_value(node, parent)
+        if self.grammar == "zig":
+            return self._zig_type(node, parent)
         if self.grammar not in {"javascript", "typescript", "tsx"}:
             return None
         if node.type not in {"lexical_declaration", "variable_declaration"}:
@@ -655,6 +679,20 @@ class _Extractor:
         name = self._text(name_node) if name_node is not None else "<anonymous>"
         kind = "class" if value.type == "class" else "function"
         return self._make(node, value, name, kind, parent), value
+
+    def _zig_type(self, node: Node, parent: Definition | None) -> tuple[Definition, Node] | None:
+        """``const Point = struct {...};`` is the struct ``Point``."""
+        if node.type != "variable_declaration":
+            return None
+        # Only the value counts: `var state: struct {...} = ...` declares a variable.
+        parts = node.children
+        equals = next((i for i, c in enumerate(parts) if c.type == "="), len(parts))
+        value = next((c for c in parts[equals + 1 :] if c.type in _ZIG_TYPES), None)
+        name = next((c for c in node.named_children if c.type == "identifier"), None)
+        if value is None or name is None:
+            return None
+        kind = _ZIG_TYPES[value.type]
+        return self._make(node, value, self._text(name), kind, parent), value
 
     def _make(
         self, node: Node, inner: Node, name: str, kind: str, parent: Definition | None
@@ -679,6 +717,8 @@ class _Extractor:
                 break  # a blank line separates it from the definition
             if any(c.type == "inner_doc_comment_marker" for c in sibling.children):
                 break  # `//!` and `/*! */` document the file or module around them
+            if self.grammar == "zig" and self._text(sibling).startswith("//!"):
+                break  # the same in Zig
             doc_lines.insert(0, self._text(sibling).rstrip())
             start = sibling.start_point[0]
             expected = start - 1

@@ -809,3 +809,22 @@ def test_dart_parts_are_visible_to_library_and_importers(tmp_path: Path) -> None
         assert _resolved(table, RefRow(caller, None, "State", "", 1)) == "lib/state.dart:State"
     assert table.resolve(RefRow("lib/todo.dart", None, "emit", "", 1)) is None
     assert table.imported_files("lib/state.dart", "", "main.dart") == {"lib/state.dart"}
+
+
+def test_zig_calls_stay_in_zig(tmp_path: Path) -> None:
+    parser, chunker = TreeSitterParser(), SemanticChunker(merge_tokens=0, min_tokens=1)
+    store = SymbolStore("repo", tmp_path)
+    sources = {
+        "src/main.zig": ("zig", "fn run() void {\n    parse();\n    load_config();\n}\n"),
+        "src/parse.zig": ("zig", "pub fn parse() void {}\n"),
+        "tools/config.py": ("python", "def load_config():\n    pass\n"),
+    }
+    facts = []
+    for path, (language, source) in sources.items():
+        parsed = parser.parse_file(path, source, language)
+        facts.append(file_symbols(parsed, chunker.chunk_file(parsed)))
+    store.replace_files(facts)
+    table = store.load()
+
+    assert table.resolve(_ref(table, "src/main.zig", "parse")).file == "src/parse.zig"  # type: ignore[arg-type,union-attr]
+    assert table.resolve(_ref(table, "src/main.zig", "load_config")) is None  # type: ignore[arg-type]
