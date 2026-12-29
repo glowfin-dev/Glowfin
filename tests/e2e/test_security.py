@@ -149,6 +149,22 @@ async def test_base64_tokens_work_with_cookie_and_query_login(tmp_path: Path) ->
         assert bearer.status_code == 200
 
 
+async def test_unparseable_sibling_cookie_does_not_drop_token_cookie(tmp_path: Path) -> None:
+    token = "3q2+7w/="
+    app = _app(tmp_path, api_token=SecretStr(token))
+    async with _client(app) as client:
+        ok = await client.get(
+            "/api/repos",
+            headers={"Cookie": f'prefs={{"mode":"dark"}}; glowfin_token="{token}"'},
+        )
+        assert ok.status_code == 200
+        bad = await client.get(
+            "/api/repos",
+            headers={"Cookie": 'prefs={"mode":"dark"}; glowfin_token="wrong"'},
+        )
+        assert bad.status_code == 401
+
+
 async def test_blank_token_means_no_token(tmp_path: Path) -> None:
     app = _app(tmp_path, api_token=SecretStr("  "))
     async with _client(app) as client:

@@ -22,11 +22,11 @@ import hmac
 import ipaddress
 import json
 import re
-from http.cookies import CookieError, SimpleCookie
 from typing import TYPE_CHECKING
 from urllib.parse import parse_qs, unquote, urlencode
 
 from starlette.datastructures import Headers
+from starlette.requests import cookie_parser
 from starlette.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
 
 if TYPE_CHECKING:
@@ -161,18 +161,8 @@ class AccessGuard:
         auth = headers.get("authorization", "")
         if auth.lower().startswith("bearer ") and _same_secret(auth[7:].strip(), self.token):
             return True
-        cookie_header = headers.get("cookie", "")
-        if cookie_header:
-            cookie = SimpleCookie()
-            try:
-                cookie.load(cookie_header)
-            except CookieError:
-                pass
-            else:
-                morsel = cookie.get(TOKEN_COOKIE)
-                if morsel is not None and _same_secret(morsel.value, self.token):
-                    return True
-        return False
+        supplied = cookie_parser(headers.get("cookie", "")).get(TOKEN_COOKIE)
+        return supplied is not None and _same_secret(supplied, self.token)
 
     def _token_login(self, scope: Scope) -> RedirectResponse | None:
         """``/?token=<token>`` stores the token in a cookie and drops it from the URL."""
