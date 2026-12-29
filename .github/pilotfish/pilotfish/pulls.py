@@ -8,9 +8,13 @@ The check is one job, "Pilotfish / pull request", that fails until the pull requ
   claimed by someone else;
 - a change users will notice (``feat``, ``fix``, ``perf`` or a ``!``) adds a changelog entry in
   ``changelog.d/``, unless a maintainer adds the ``skip-changelog`` label;
-- the "AI use" section is filled in (disclosure.py).
+- the "AI use" section is filled in (disclosure.py);
+- someone who opens several pull requests in a day has explained the big AI-assisted ones in a
+  comment, in their own words. Until then the pull request carries the ``needs-info`` label,
+  which makes their next comment run this check again. A review does away with the question.
 
-Problems are listed in one comment that is edited as they are fixed.
+A contributor gets one comment that lists the problems, or says that all is in order and what
+happens next. It is edited as things change, and welcomes people who are new to the project.
 """
 
 from __future__ import annotations
@@ -21,17 +25,29 @@ from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Any
 
-from . import disclosure
+from . import disclosure, pace
 from . import review as reviews
-from .core import Context, is_bot, label_path, quiet
+from .branch import earlier_heads
+from .core import Context, carry_on, is_bot, label_path, parse_time, quiet, shown
+from .follow import PR_CHECK, PR_MARKER, SORT_OUT, follow, start_again, start_held
 from .github import GitHubError
 from .issues import Outcome, fail
 from .releases import FRAGMENT_RE, FRAGMENTS_README
 
-PR_MARKER = "<!-- pilotfish:pull-request -->"
-WELCOME_MARKER = "<!-- pilotfish:welcome -->"
 _FIRST_TIMERS = frozenset({"FIRST_TIME_CONTRIBUTOR", "FIRST_TIMER"})
 _FAILED = frozenset({"failure", "cancelled", "timed_out", "startup_failure"})
+
+
+_EXPLAIN = (
+    "in your own words what was wrong, how your change fixes it, and what you checked yourself. "
+    "Please write it without AI, a few lines are enough."
+)
+_EXPLAINED_WORDS = 30
+# What isn't the author's own words in a comment: quotes, code, commands and links.
+_NOT_OWN_RE = re.compile(
+    r"<!--.*?-->|^[ \t]*(```|~~~).*?(^[ \t]*\1|\Z)|^[ \t]*[>/].*?$|https?://\S+", re.M | re.S
+)
+_WORD_RE = re.compile(r"[\u3040-\u9fff]|\w+")  # Chinese and Japanese have no spaces between words
 
 
 @dataclass
@@ -41,6 +57,7 @@ class Report:
     labels: list[str] = field(default_factory=list)  # to add
     size: str = ""
     evidence: list[str] = field(default_factory=list)  # signs of AI tools in the commits
+    explain: bool = False  # waiting for the author to explain the change in a comment
 
 
 def title_problem(title: str, types: list[str]) -> str:
@@ -102,7 +119,7 @@ def _changelog_problems(
         and PurePosixPath(str(f["filename"])).name != FRAGMENTS_README
     ]
     problems = [
-        f"`{name}` isn't a changelog entry name: use `{folder}/<issue number>.<type>.md`, where "
+        f"`{shown(name)}` isn't a changelog entry name: use `{folder}/<issue number>.<type>.md`, where "
         "the type is added, changed, deprecated, removed, fixed, security or breaking."
         for name in entries
         if not FRAGMENT_RE.match(PurePosixPath(name).name)
@@ -159,6 +176,54 @@ def _issue_problems(
             )
 
 
+def _explained(ctx: Context, number: int, author: str) -> bool:
+    for comment in ctx.comments(number):
+        if str((comment.get("user") or {}).get("login") or "").lower() == author.lower():
+            own = _NOT_OWN_RE.sub("", str(comment.get("body") or "").replace("\r", ""))
+            if len(_WORD_RE.findall(own)) >= _EXPLAINED_WORDS:
+                return True
+    return False
+
+
+def _needs_explaining(ctx: Context, pr: dict[str, Any], report: Report, labels: set[str]) -> bool:
+    """Several big AI-assisted pull requests in a day are more than anyone reads closely, so
+    their author says in their own words what each does."""
+    rules = ctx.config.pulls
+    number, author = int(pr["number"]), str(pr["user"]["login"])
+    opened = parse_time(pr.get("created_at"))
+    if (
+        rules.explain_from <= 0
+        or opened is None
+        or report.size.removeprefix("size/") not in rules.explain_sizes
+        or disclosure.LABEL not in labels | set(report.labels)
+        or ctx.can_triage(author)
+        or pace.opened_that_day(ctx, author, number, opened) + 1 < rules.explain_from
+        or _explained(ctx, number, author)
+    ):
+        return False
+    given = ctx.gh.paginate(f"{ctx.gh.base}/pulls/{number}/reviews")
+    people = {str((review.get("user") or {}).get("login") or "") for review in given}
+    return not any(reviews.may_review(ctx, name) for name in people if name)
+
+
+def _wait_for_answer(ctx: Context, event: dict[str, Any], explain: bool) -> None:
+    """Keep the ``needs-info`` label on while the question is open: with it, the author's next
+    comment takes it off again (__main__.py), and that starts this check."""
+    pr = event["pull_request"]
+    number, label = int(pr["number"]), ctx.config.issues.needs_info_label
+    waiting = any(str(x.get("name")) == label for x in pr.get("labels") or [])
+    if explain and not waiting:
+        if event.get("action") == "unlabeled" and (event.get("label") or {}).get("name") == label:
+            who = pr["user"]["login"]  # they answered, but with only a few words
+            ctx.comment(number, f"Thanks, @{who}! Can you tell us a little more? Say {_EXPLAIN}")
+        ctx.ensure_label(label, "D4C5F9", "Waiting for details from the author")
+        ctx.gh.post(f"{ctx.gh.base}/issues/{number}/labels", {"labels": [label]})
+    elif waiting and not explain:
+        asked = any(ctx.mine(c) and _EXPLAIN in str(c.get("body")) for c in ctx.comments(number))
+        if asked:  # reviewed, or made smaller; a label someone else added stays
+            ctx.gh.delete(label_path(ctx.gh.base, number, label))
+
+
 def review(ctx: Context, pr: dict[str, Any]) -> Report:
     """Everything the check says about a pull request, without changing anything."""
     number = int(pr["number"])
@@ -186,17 +251,40 @@ def review(ctx: Context, pr: dict[str, Any]) -> Report:
         report.labels.append(disclosure.LABEL)
     report.labels += area_labels(files, rules.areas)
     report.size = size_label(files, rules.sizes, rules.size_ignore)
+    report.explain = _needs_explaining(ctx, pr, report, labels)
+    if report.explain:
+        report.problems.append(
+            "This is a big change, so please help us understand it: in your next comment here, "
+            f"say {_EXPLAIN}"
+        )
     return report
 
 
-def comment_text(report: Report) -> str:
+def _unseen(ctx: Context, pr: dict[str, Any]) -> bool:
+    """Whether a contributor's pull request is open, and no maintainer or reviewer has commented
+    on it or reviewed it yet."""
+    number, author = int(pr["number"]), str(pr["user"]["login"])
+    if pr.get("state") == "closed" or ctx.is_maintainer(author):
+        return False
+    said = [*ctx.comments(number), *ctx.gh.paginate(f"{ctx.gh.base}/pulls/{number}/reviews")]
+    users = [entry.get("user") or {} for entry in said]
+    people = {str(user.get("login") or "") for user in users if not is_bot(user)}
+    return not any(reviews.may_review(ctx, name) for name in people - {"", author})
+
+
+def comment_text(report: Report, unseen: bool = False) -> str:
+    """The check's comment, which says what happens next while the pull request is ``unseen``."""
     if not report.problems:
-        lines = ["Everything in this pull request's description and files is in order. Thanks!"]
+        lines = ["Thanks for the pull request! The description and files are all in order."]
+        if unseen:
+            lines[0] += (
+                " A maintainer or reviewer will look at your changes and then start the tests."
+            )
         if report.notes:  # worth saying even when nothing blocks it
             lines += ["", *[f"Note: {note}" for note in report.notes]]
         return "\n".join(lines)
     lines = [
-        "Thanks for the pull request! Before review, please sort out:",
+        f"Thanks for the pull request! {SORT_OUT}",
         "",
         *[f"- {problem}" for problem in report.problems],
     ]
@@ -213,14 +301,14 @@ def comment_text(report: Report) -> str:
     return "\n".join(lines)
 
 
-def welcome_text(ctx: Context, author: str) -> str:
-    url = ctx.repo_url
+def welcome(ctx: Context, author: str, text: str) -> str:
+    """The check's comment on someone's first pull request."""
+    main = f"{ctx.repo_url}/blob/main"
     return (
-        f"Welcome, @{author}, and thanks for your first pull request to Glowfin! A maintainer "
-        "will review it within a few working days, and start the tests (CI) once they've looked "
-        "at the changes. Meanwhile the check below says if anything needs changing. The [contributing guide]({url}/blob/main/CONTRIBUTING.md) has the "
-        f"details, and the [AI policy]({url}/blob/main/AI_POLICY.md) covers AI tools. Comment "
-        "`/help` for the commands you can use."
+        f"Welcome to Glowfin, @{author}! {text}\n\n"
+        f"The [contributing guide]({main}/CONTRIBUTING.md) explains how we work, and the "
+        f"[AI policy]({main}/AI_POLICY.md) covers AI tools. Comment `/help` for the commands you "
+        "can use."
     )
 
 
@@ -256,24 +344,36 @@ def run_check(ctx: Context, event: dict[str, Any]) -> int:
     if is_bot(pr.get("user")) or author in disclosure.SKIPPED_BOTS:
         print(f"Skipping a pull request by {author}.")
         return 0
+    if pace.hold_back(ctx, event):
+        print(f"{author} is over the limit for new pull requests ([pace] in the settings).")
+        return 1
     report = review(ctx, pr)
     _apply_labels(ctx, pr, report)
-    reviews.on_push(ctx, pr)  # a new head commit: clear a stale /lgtm, set the review status
-    if event.get("action") == "opened" and pr.get("author_association") in _FIRST_TIMERS:
-        ctx.upsert_comment(int(pr["number"]), WELCOME_MARKER, welcome_text(ctx, author))
-    text = comment_text(report)
-    ctx.upsert_comment(
-        int(pr["number"]), PR_MARKER, text, create=bool(report.problems or report.notes)
-    )
+    same = earlier_heads(ctx, pr) if pr.get("state") != "closed" else []
+    reviews.on_push(ctx, pr, same)  # a new head: clear a stale /lgtm, set the review status
+    if same:
+        with carry_on("start the tests again"):  # /test still works
+            start_again(ctx, pr, same)
+    _wait_for_answer(ctx, event, report.explain)
+    unseen = _unseen(ctx, pr)
+    text = comment_text(report, unseen)
+    # On every run, not only for "opened": the labels added above start new runs, which cancel it.
+    if pr.get("author_association") in _FIRST_TIMERS:
+        text = welcome(ctx, author, text)
+    create = bool(report.problems or report.notes) or unseen
+    ctx.upsert_comment(int(pr["number"]), PR_MARKER, text, create=create)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as handle:
             handle.write(text + "\n")
     print(text)
+    own = frozenset({PR_CHECK})  # still running
+    with carry_on("follow this pull request"):
+        follow(ctx, pr, same, broken=bool(report.problems), ask=True)
     if report.problems:
         return 1
     # This check passes: if CI finished first, nothing else will try the merge.
-    reviews.merge_ready(ctx, [int(pr["number"])], ignore=frozenset({"pull request"}))
+    reviews.merge_ready(ctx, [int(pr["number"])], ignore=own)
     return 0
 
 
@@ -285,32 +385,47 @@ def _pull(ctx: Context, thread: dict[str, Any]) -> dict[str, Any] | None:
 
 def test(ctx: Context, thread: dict[str, Any], actor: str, args: str) -> Outcome:
     """Run CI on a contributor's pull request: GitHub holds the runs of pull requests from
-    outside contributors until a maintainer approves them, and this approves those waiting on
-    the latest commit. Each new commit waits again, so new code is always looked at first."""
+    outside contributors until someone approves them, and this approves those waiting on the
+    latest commit. Each new commit waits again, so new code is always looked at first."""
     pr = _pull(ctx, thread)
     if pr is None:
         return fail("`/test` works on pull requests.")
-    if not ctx.is_maintainer(actor):
-        return fail("Only maintainers can start the tests, once they've looked at the changes.")
+    if not reviews.may_review(ctx, actor):
+        return fail(
+            "Only maintainers and the project's reviewers can start the tests, once they've "
+            "looked at the changes."
+        )
+    if actor.lower() == str(pr["user"]["login"]).lower() and not ctx.is_maintainer(actor):
+        return fail("Someone else looks at your changes first, and then starts the tests.")
     if pr.get("state") != "open":
         return fail("This pull request isn't open.")
     sha = str(pr["head"]["sha"])
-    runs = ctx.gh.paginate(f"{ctx.gh.base}/actions/runs", key="workflow_runs", head_sha=sha)
-    waiting = [
-        run
-        for run in runs
-        if "action_required" in (run.get("status"), run.get("conclusion"))
-        and run.get("event") == "pull_request"
-    ]
+    unseen = reviews.newer_than_comment(ctx, pr)
+    if unseen:
+        return fail(unseen)
+    runs = reviews.test_runs(ctx, sha)
+    waiting = start_held(ctx, runs)
+    present = {str(run.get("name")) for run in runs}
+    absent = [f"`{name}`" for name in ctx.config.review.workflows if name not in present]
+    if present and absent:  # GitHub's list can leave a run out, and then its checks never finish
+        return fail(
+            f"GitHub doesn't show a run of {', '.join(absent)} for {sha[:7]}, so I couldn't start "
+            "it. Please comment `/test` again in a minute. If it's still missing then, close and "
+            "reopen this pull request, which makes new runs and keeps every `/lgtm`, and comment "
+            "`/test` once more."
+        )
     if not waiting:
-        if any(run.get("event") == "pull_request" for run in runs):
+        if present:
             return Outcome(message=f"The tests on {sha[:7]} have started already.")
+        if pr.get("mergeable") is False:  # GitHub makes no runs then
+            return fail(
+                f"This branch has conflicts with `{pr['base']['ref']}`, and GitHub doesn't run "
+                "the tests until they're fixed."
+            )
         return fail(
             f"Nothing is waiting to run on {sha[:7]} yet. If it was pushed a moment ago, try "
             "again in a minute."
         )
-    for run in waiting:
-        ctx.gh.post(f"{ctx.gh.base}/actions/runs/{run['id']}/approve", None)
     names = ", ".join(sorted({f"`{run.get('name')}`" for run in waiting}))
     return Outcome(message=f"Running {names} on {sha[:7]}. New commits need another `/test`.")
 
@@ -319,8 +434,8 @@ def retest(ctx: Context, thread: dict[str, Any], actor: str, args: str) -> Outco
     pr = _pull(ctx, thread)
     if pr is None:
         return fail("`/retest` works on pull requests.")
-    if actor.lower() != str(pr["user"]["login"]).lower() and not ctx.is_maintainer(actor):
-        return fail("Only the author or a maintainer can run the checks again.")
+    if actor.lower() != str(pr["user"]["login"]).lower() and not reviews.may_review(ctx, actor):
+        return fail("Only the author, maintainers and reviewers can run the checks again.")
     sha = str(pr["head"]["sha"])
     runs = ctx.gh.get(f"{ctx.gh.base}/actions/runs", head_sha=sha, per_page=100)
     latest: dict[int, dict[str, Any]] = {}

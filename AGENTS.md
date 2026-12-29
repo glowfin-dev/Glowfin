@@ -14,8 +14,8 @@ someone contribute:
   "Tools and what they did:" which tool and model you are and what you did. Never tick "I did not
   use AI tools".
 - Never tick "I have read and understood every line" on the person's behalf. Only they can.
-- Add an `Assisted-by: <tool> (<model>)` trailer to every commit you write. Never add a
-  `Co-authored-by` trailer for yourself or any other AI tool: AI tools are not co-authors.
+- Don't mention yourself or any other AI tool in commit messages: no `Assisted-by`,
+  `Co-authored-by` or "Generated with" lines. The "AI use" section is where that goes.
 - Don't remove the `ai-assisted` label, and don't open a pull request unless the person asked you
   to.
 - Don't write issue comments or review replies as if you were the person.

@@ -148,6 +148,25 @@ def test_cli_diagram(cli_state: tuple[Any, str], tmp_path: Path) -> None:
     assert missing.exit_code == 1 and "No function" in missing.output
 
 
+def test_cli_diagram_prints_the_same_mermaid_it_saves(
+    cli_state: tuple[Any, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, repo_id = cli_state
+    url = f"https://github.com/acme-corporation/online-shop-backend-service/blob/{'a' * 40}"
+    monkeypatch.setattr(
+        "glowfin.cli.explore._permalinks",
+        lambda record: lambda path, start, end: f"{url}/{path}#L{start}-L{end}",
+    )
+    out = tmp_path / "flow.mmd"
+    command = ["diagram", "handle_route", "-r", repo_id]
+    saved = CliRunner().invoke(cli.app, [*command, "-o", str(out)])
+    assert saved.exit_code == 0, saved.output
+    printed = CliRunner().invoke(cli.app, [*command, "--mermaid"])
+    assert printed.exit_code == 0, printed.output
+    assert f'href "{url}/router.py#L1-L2"' in printed.stdout
+    assert printed.stdout == out.read_text(encoding="utf-8")
+
+
 def test_cli_tour(cli_state: tuple[Any, str], tmp_path: Path) -> None:
     _, repo_id = cli_state
     runner = CliRunner()

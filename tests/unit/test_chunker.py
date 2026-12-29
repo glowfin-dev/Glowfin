@@ -14,7 +14,7 @@ from glowfin.ingestion.parser import TreeSitterParser
 
 
 def _chunks(source: str, language: str = "python", **kwargs: int) -> list:
-    path = {"python": "pkg/mod.py", "go": "a.go"}[language]
+    path = {"python": "pkg/mod.py", "go": "a.go", "rust": "src/lib.rs"}[language]
     parsed = TreeSitterParser().parse_file(path, source, language)
     return SemanticChunker(**kwargs).chunk_file(parsed)
 
@@ -52,6 +52,18 @@ def test_class_over_budget_splits_into_header_and_methods() -> None:
     assert names == [("Big", "class"), ("Big.one", "method"), ("Big.two", "method")]
     assert "LIMIT = 3" in chunks[0].body
     _assert_disjoint_and_covering(chunks, source)
+
+
+def test_rust_doc_comment_stays_in_its_methods_chunk() -> None:
+    body = "".join(f"        let value_{i} = compute(arg_{i}, other_{i});\n" for i in range(12))
+    methods = "".join(
+        f"    /// Documents {name}.\n    fn {name}(&self) {{\n{body}    }}\n"
+        for name in ("one", "two")
+    )
+    source = f"struct Big;\n\nimpl Big {{\n{methods}}}\n"
+    chunks = {c.qualified_name: c for c in _chunks(source, "rust", max_tokens=200, merge_tokens=0)}
+    assert "/// Documents two." in chunks["Big.two"].body
+    assert "/// Documents two." not in chunks["Big.one"].body
 
 
 def test_small_siblings_merge_within_budget() -> None:

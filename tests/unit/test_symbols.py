@@ -184,6 +184,23 @@ void callWorker(Worker *worker) {
     assert not target.signature.endswith(";")
 
 
+def test_a_definition_with_a_long_doc_comment_is_linked_to_its_code(tmp_path: Path) -> None:
+    docs = "".join(f"/// Line {i} explains one more thing about retries.\n" for i in range(60))
+    source = f"{docs}#[inline]\npub fn retry() {{\n    wait();\n}}\n\nfn wait() {{}}\n"
+    parsed = TreeSitterParser().parse_file("a.rs", source, "rust")
+    chunks = SemanticChunker(max_tokens=200, merge_tokens=0, min_tokens=1).chunk_file(parsed)
+    store = SymbolStore("repo", tmp_path)
+    store.replace_files([file_symbols(parsed, chunks)])
+    table = store.load()
+
+    retry = next(d for d in table.defs if d.name == "retry")
+    chunk = next(c for c in chunks if c.chunk_id == retry.chunk_id)
+    assert "pub fn retry()" in chunk.body and chunk.start_line > 1
+    assert (retry.start, retry.end) == (1, 64)  # its lines still include the comment
+    (call,) = table.refs_by_chunk[retry.chunk_id]
+    assert call.name == "wait"
+
+
 def test_objective_c_multiline_declarations_and_classes_prefer_implementations(
     tmp_path: Path,
 ) -> None:

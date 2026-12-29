@@ -143,7 +143,7 @@ def key_status(config: Config) -> dict[str, dict[str, Any]]:
         is_set = secret is not None and bool(secret.get_secret_value().strip())
         if not is_set:
             source = None
-        elif var in os.environ or _in_dotenv(var):
+        elif os.environ.get(var) or _in_dotenv(var):
             source = "environment"
         elif var in saved:
             source = "saved"

@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from glowfin.generation.identifiers import identifiers
+from glowfin.generation.validator import SENTENCE_ENDS
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -100,7 +101,9 @@ def resolve_sentence(sentence: str, excerpts: Sequence[ContextExcerpt]) -> Resol
         return " ".join(dict.fromkeys(spans))
 
     text = _REF_GROUP_RE.sub(rewrite, sentence)
-    result.text = re.sub(r"\s+([.,;:!?])", r"\1", re.sub(r"[ \t]{2,}", " ", text)).strip()
+    result.text = re.sub(
+        r"\s+([.,;:!?。！？।॥؟۔｡،؛、，；])", r"\1", re.sub(r"[ \t]{2,}", " ", text)
+    ).strip()
     return result
 
 
@@ -122,8 +125,9 @@ def repair_uncited(sentence: str, excerpts: Sequence[ContextExcerpt]) -> str | N
     if end - start + 1 > WIDE_SPAN_LINES:
         return None
     stripped = sentence.rstrip()
-    tail = stripped[-1] if stripped and stripped[-1] in ".!?" else ""
-    core = stripped[:-1].rstrip() if tail else stripped
+    core = stripped.rstrip(SENTENCE_ENDS)
+    tail = stripped[len(core) :]
+    core = core.rstrip()
     return f"{core} {_span(excerpt.file_path, start, end)}{tail or '.'}"
 
 

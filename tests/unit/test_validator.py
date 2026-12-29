@@ -200,3 +200,124 @@ def test_only_trailing_uncited_sentences_are_droppable(repo: Path) -> None:
     assert CitationValidator(repo).validate(trailing).droppable
     result = CitationValidator(repo).validate(leading)
     assert result.only_uncited and not result.droppable
+
+
+@pytest.mark.parametrize(
+    "text", ["Это простой ответ", "返回结果", "値を返す", "यह सही है", "هذه جملة مفيدة"]
+)
+def test_uncited_multilingual_claims(text: str) -> None:
+    assert split_answer(text)[0].is_claim
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["फ़ंक्शन", "مُحَمَّد", "要約：[router.py:1]", "。[router.py:1]", "Not shown: cache [router.py:1]"],
+)
+def test_fragments_remain_nonclaims(text: str) -> None:
+    assert not split_answer(text)[0].is_claim
+
+
+@pytest.mark.parametrize("end", ["。", "！", "？", "！？", "。!？", "！?！", "।", "॥", "؟"])
+def test_sentence_boundaries_without_spaces(end: str) -> None:
+    first, second = split_answer(f"第一句{end}[router.py:1]第二句 [router.py:2]。")
+    assert first.text == f"第一句{end}"
+    assert first.citations == (Citation("router.py", 1, 1),)
+    assert second.text == "第二句。"
+    assert second.citations == (Citation("router.py", 2, 2),)
+
+
+def test_cjk_punctuation_in_quotes_and_code() -> None:
+    assert len(split_answer("「本当？」と `a。b` を返す [router.py:1]。")) == 1
+
+
+@pytest.mark.parametrize("separator", ["،", "؛"])
+def test_arabic_separator_after_citation(separator: str) -> None:
+    first, second = split_answer(f"هل هذا صحيح؟[router.py:1]{separator} نعم [router.py:2].")
+    assert first.text == f"هل هذا صحيح؟{separator}"
+    assert second.text == "نعم."
+
+
+@pytest.mark.parametrize(
+    "quoted",
+    ["文字 `「` を返す [router.py:1]。", "Функция „handle“ возвращает значение [router.py:1]. "],
+)
+def test_quote_does_not_hide_uncited_following_claim(repo: Path, quoted: str) -> None:
+    result = CitationValidator(repo).validate(quoted + "次の文は根拠なし。")
+    assert not result.ok
+    assert result.uncited_sentences == ["次の文は根拠なし。"]
+
+
+@pytest.mark.parametrize("word", ["and", "or", "See also", "also"])
+def test_cited_connectors_are_not_claims(word: str) -> None:
+    first, tail = split_answer(f"The function returns the text. [C1:1], [C1:2] {word} [C1:3].")
+    assert first.is_claim
+    assert not tail.is_claim
+
+
+@pytest.mark.parametrize("quoted", ["„load”", "»load«", "„load“", "«load»"])
+def test_quote_styles_do_not_hide_uncited_claims(quoted: str) -> None:
+    first, second = split_answer(
+        f"Funkcja {quoted} zwraca wynik [C1:2]. Potem serwer usuwa wszystkie pliki."
+    )
+    assert first.citations
+    assert second.is_claim and not second.citations
+
+
+@pytest.mark.parametrize(
+    "text", ["**默认端口是八千。**", "「完了。」", "結果（完了。）", "یہ درست ہے۔", "完了｡"]
+)
+def test_closing_marks_stay_with_cited_sentence(text: str) -> None:
+    first, second = split_answer(f"{text} [C1:2]次の文は根拠なし。")
+    assert first.is_claim and first.citations
+    assert second.is_claim and not second.citations
+
+
+def test_fullwidth_parentheses_protect_internal_punctuation() -> None:
+    assert len(split_answer("結果（例。補足）を返す [C1:2]。")) == 1
+
+
+@pytest.mark.parametrize("quoted", ['"[C1:2]"', "“[C1:2]”", "«[C1:2]»", "»[C1:2]«"])
+def test_opening_quote_does_not_hide_uncited_sentence(quoted: str) -> None:
+    first, second = split_answer(f"第一句。{quoted}第二句。")
+    assert not first.citations and second.citations
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Click File » Open. Next sentence.",
+        "結果（完了。）次の文は根拠なし。",
+        "Funkcja „load.” [C1:2] Potem usuwa pliki.",
+        "**Default port is 8000.** [C1:2] Next sentence.",
+    ],
+)
+def test_delimiters_do_not_hide_next_sentence(text: str) -> None:
+    assert len(split_answer(text)) == 2
+
+
+@pytest.mark.parametrize("marker", ["*", "**", "***"])
+def test_emphasis_closes_before_next_line_citation(marker: str) -> None:
+    first, second = split_answer(f"{marker}默认端口是八千。{marker}\n[C1:2]次の文は根拠なし。")
+    assert first.citations and first.raw.startswith(f"{marker}默认端口是八千。{marker}")
+    assert second.is_claim and not second.citations
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "It matches src/*.* and *.py files [C1:3].",
+        "**Note.** [foo] is used [C1:3].",
+        "**It returns the text.** It parses the file [C1:3].",
+        "函数（真的吗？）返回文本 [C1:3]。",
+        "函数（注意！）返回文本 [C1:3]。",
+    ],
+)
+def test_internal_punctuation_keeps_the_whole_cited_answer(text: str) -> None:
+    assert [s.raw for s in split_answer(text)] == [text]
+
+
+@pytest.mark.parametrize("label", ["»load»", "File»Open", "»File»Open»", "»File » Open»", '„load"'])
+def test_quote_variants_keep_uncited_followup_separate(label: str) -> None:
+    first, second = split_answer(f"Click {label} here [C1:3]. Then delete every file.")
+    assert first.citations
+    assert second.is_claim and not second.citations

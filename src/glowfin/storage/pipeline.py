@@ -66,8 +66,9 @@ logger = get_logger("storage.pipeline")
 # indexes rebuild in full instead of mixing old and new files. 2: named module-level chunks,
 # statement-boundary windows, Go methods named after their receiver. 3: Rust impls named after
 # the implementing type (not the trait, not <anonymous> when generic), Java enum constants with
-# bodies own their methods.
-_CHUNKER_VERSION = 3
+# bodies own their methods. 4: Rust `///` doc comments kept with the definition they describe,
+# definitions linked to the chunk with their code, not one with only their doc comment.
+_CHUNKER_VERSION = 4
 # Chunks embedded between writes to the vector table (and progress saves).
 _VECTOR_BATCH = 256
 _FETCH_BATCH = 500
@@ -528,7 +529,8 @@ def file_symbols(parsed: ParsedFile, chunks: list[IndexChunk]) -> FileSymbols:
             d.kind,
             d.start_line,
             d.end_line,
-            chunk_at(d.start_line),
+            # A long doc comment can fill the chunk with the first line: link the one with the code.
+            chunk_at(d.code_line) or chunk_at(d.start_line),
             d.signature,
         )
         for d in parsed.walk()
