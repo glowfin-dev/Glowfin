@@ -132,6 +132,7 @@ class OpenAIClient(BaseLLMClient):
     async def stream(
         self, messages: list[Message], system: str | None = None
     ) -> AsyncIterator[str]:
+        self.stop_reason = None
         try:
             response = await self._create(messages, system)
         except openai.RateLimitError as exc:
@@ -159,7 +160,10 @@ class OpenAIClient(BaseLLMClient):
                 cached = _field(details, "cached_tokens") if details is not None else 0
             if not chunk.choices:
                 continue
-            delta = chunk.choices[0].delta.content
+            choice = chunk.choices[0]
+            if reason := getattr(choice, "finish_reason", None):
+                self.stop_reason = reason
+            delta = choice.delta.content
             if delta:
                 yield delta
         self.record_usage(prompt, completion, cached)

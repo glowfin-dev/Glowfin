@@ -176,6 +176,12 @@ def _replaced(statement: Statement) -> set[str] | None:
     return {span.strip() for span in re.findall(r"`([^`]+)`", after)}
 
 
+def about_the_past(statement: Statement) -> bool:
+    """Whether a statement is about the past as a whole. "`x` defaults to 5 instead of 3" names
+    the old value on purpose, but still says what the code does now."""
+    return historical(statement) and _replaced(statement) is None
+
+
 def mentions(statement: Statement, project: Project) -> list[Mention]:
     """The checkable mentions in one statement (see the module docstring)."""
     replaced: set[str] = set()

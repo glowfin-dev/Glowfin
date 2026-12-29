@@ -9,7 +9,9 @@ from pathlib import Path
 
 import httpx
 import pytest
+from git import GitCommandError
 
+import glowfin.api.code as code_module
 import glowfin.config as config_module
 import glowfin.models as models_module
 import glowfin.models.store as model_store_module
@@ -66,6 +68,53 @@ async def test_file_excerpt_with_context_and_links(tmp_path: Path) -> None:
             f"/api/repos/{repo_id}/file", params={"path": "router.py", "start": 99}
         )
         assert resp.status_code == 416
+
+
+async def test_ignored_files_are_not_served(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state = make_state(tmp_path, _GROUNDED)
+    repo_id = index_demo(state, tmp_path)
+    demo = tmp_path / "demo"
+    subprocess.run(["git", "init", "-q", str(demo)], check=True)
+    (demo / ".gitignore").write_text(".env\nlocal/\n*.log\n")
+    (demo / ".glowfinignore").write_text("private.md\n")
+    (demo / "local").mkdir()
+    hidden = [".env", "local/keys.py", "private.md"]
+    shown = ["router.py", "new.py", "kept.log"]  # new.py isn't indexed, kept.log is tracked
+    for name in hidden:
+        (demo / name).write_text("KEY=secret-value\n")
+    for name in shown[1:]:
+        (demo / name).write_text("shown\n")
+    subprocess.run(["git", "-C", str(demo), "add", "-f", "kept.log"], check=True)
+    try:
+        (demo / "link.py").symlink_to(demo / ".env")
+        hidden.append("link.py")
+    except OSError:  # Windows, without the right to make links
+        pass
+    async with client_for(create_app(state=state)) as client:
+        for name in hidden:
+            resp = await client.get(f"/api/repos/{repo_id}/file", params={"path": name})
+            assert resp.status_code == 404, name
+            assert "is ignored" in resp.json()["detail"]
+            assert "secret-value" not in resp.text
+        for name in shown:
+            resp = await client.get(f"/api/repos/{repo_id}/file", params={"path": name})
+            assert resp.status_code == 200, name
+
+        (demo / "custom.ignore").write_text("new.py\n")
+        monkeypatch.setattr(state.config.index, "ignore_file", "custom.ignore")
+        for name, code in (("new.py", 404), ("private.md", 200)):
+            resp = await client.get(f"/api/repos/{repo_id}/file", params={"path": name})
+            assert resp.status_code == code, name
+
+        def refuse(*args: object) -> bool:
+            raise GitCommandError("ls-files", 128)
+
+        monkeypatch.setattr(code_module, "is_hidden", refuse)
+        resp = await client.get(f"/api/repos/{repo_id}/file", params={"path": "router.py"})
+        assert resp.status_code == 404
+        assert "Can't tell" in resp.json()["detail"]
 
 
 async def test_file_search_and_suggestions(tmp_path: Path) -> None:

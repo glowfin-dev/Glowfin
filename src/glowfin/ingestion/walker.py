@@ -278,8 +278,8 @@ def _unignored_files(root: Path, top: Path) -> str:
         return str(Git()(C=str(root)).ls_files("--others", "--exclude-standard", "-z", env=env))
 
 
-def is_hidden(root: Path, rel: str) -> bool:
-    """Whether the repository keeps the file ``rel`` out: git ignores it, or ``.glowfinignore``
+def is_hidden(root: Path, rel: str, ignore_file: str = IGNORE_FILE) -> bool:
+    """Whether the repository keeps the file ``rel`` out: git ignores it, or ``ignore_file``
     names it. That is where local secrets usually are.
 
     Vendored and generated files, which the walker skips by default, aren't hidden: they are part
@@ -289,9 +289,9 @@ def is_hidden(root: Path, rel: str) -> bool:
     if listed is not None and rel not in (files := set(listed)):
         # Git lists a submodule or a nested checkout as one entry; it has ignore files of its own.
         nested = next((p for p in _parents(rel) if p in files or f"{p}/" in files), None)
-        if nested is None or is_hidden(root / nested, rel[len(nested) + 1 :]):
+        if nested is None or is_hidden(root / nested, rel[len(nested) + 1 :], ignore_file):
             return True
-    return IgnoreFilter.for_repo(root, use_defaults=False).is_ignored(rel)
+    return IgnoreFilter.for_repo(root, ignore_file, use_defaults=False).is_ignored(rel)
 
 
 def iter_repo_files(root: Path, ignore: IgnoreFilter) -> Iterator[Path]:
