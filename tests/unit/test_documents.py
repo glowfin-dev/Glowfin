@@ -219,6 +219,24 @@ def test_notebook_empty_source_array_still_advances_cursor() -> None:
     assert [c.name for c in cells] == ["cell 2"]
 
 
+def test_notebook_single_line_with_leading_empty_cell_keeps_later_cells() -> None:
+    # A notebook saved on one line that starts with an empty cell must not lose the rest.
+    import json
+
+    from glowfin.ingestion.documents import _notebook_cells
+
+    notebook = {
+        "cells": [
+            {"cell_type": "code", "source": []},
+            {"cell_type": "code", "source": ["x = 1\n"]},
+        ]
+    }
+    content = json.dumps(notebook)
+    lines = content.splitlines()
+    cells = _notebook_cells(content, lines)
+    assert [c.name for c in cells] == ["cell 2"]
+
+
 def test_notebook_empty_source_without_source_line_breaks() -> None:
     from glowfin.ingestion.documents import _notebook_cells
 

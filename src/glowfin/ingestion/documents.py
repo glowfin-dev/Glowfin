@@ -249,14 +249,17 @@ def _notebook_cells(content: str, lines: list[str]) -> list[Definition]:
                     cursor += 1
                 if cursor >= len(lines):
                     break
-                if lines[cursor].rstrip().endswith("["):
-                    end = cursor + 1
-                    while end < len(lines) and not lines[end].strip().startswith("]"):
-                        end += 1
-                    cursor = max(end + 1, cursor + 1)
-                else:
-                    cursor += 1
-        if not source:
+                # Only advance past this source field when it is the only one on its line.
+                # A notebook saved on a single line holds several `"source"` fields on one
+                # line; advancing past it would skip every cell after an empty first one.
+                if lines[cursor].count('"source"') == 1:
+                    if lines[cursor].rstrip().endswith("["):
+                        end = cursor + 1
+                        while end < len(lines) and not lines[end].strip().startswith("]"):
+                            end += 1
+                        cursor = max(end + 1, cursor + 1)
+                    else:
+                        cursor += 1
             continue
         # Find the `"source": [` line for this cell, then its closing bracket.
         while cursor < len(lines) and '"source"' not in lines[cursor]:
