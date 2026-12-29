@@ -24,6 +24,15 @@ def test_python_never_imports_from_the_checked_out_repository(action: str) -> No
     assert [c for c in calls if not c.startswith('"$GLOWFIN_PYTHON" -P ')] == []
 
 
+def test_action_auto_base_ref_handles_merge_commits_and_fallbacks() -> None:
+    """Case 7: --changed-since auto picks the right base for a PR checkout."""
+    text = (ROOT / "action.yml").read_text(encoding="utf-8")
+    assert 'git -C "$INPUT_PATH" rev-parse --verify --quiet "HEAD^2"' in text
+    assert 'since="$PR_BASE_SHA"' in text
+    assert 'GITHUB_BASE_REF' in text
+    assert 'origin/$GITHUB_BASE_REF' in text
+
+
 @pytest.mark.parametrize(
     "args", [["-m", "glowfin.drift.github", "--help"], ["-c", "import json"], ["-"]]
 )

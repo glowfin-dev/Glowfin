@@ -44,7 +44,9 @@ class ChangeError(ValueError):
 @dataclass(frozen=True)
 class Change:
     files: frozenset[str]
-    removed: str  # the text of every line the change removed
+    # Full shas on the first-parent history from the base (not included) to HEAD, which is where
+    # drift.history looks for the commit that removed a name. Merges of the base are left out.
+    commits: frozenset[str]
     # Words present in the code at the ref we compare with (non-doc files, vendor included).
     base_words: frozenset[bytes] = field(default_factory=frozenset)
     # File paths (and their parent folders) present at that ref.
@@ -62,39 +64,83 @@ class Change:
             return True
         if finding.kind != "reference" or not finding.subject:
             return False
-        subject = finding.subject
         evidence = finding.evidence or {}
+        # Commit-based check (links, headings, lingering names).
+        commit_check = self._removed(finding)
         mention = evidence.get("mention")
-        # Links and headings keep the commit-based check.
+        # Links and headings keep the commit-based check only.
         if mention in ("link", "anchor"):
-            return subject in self.removed
-        # Names that are still a word in the code (definition gone, word stays) keep it too.
+            return commit_check
+        # Bare name (strip docs-style decoration and qualification) for presence checks.
+        subject = finding.subject
+        bare = subject.strip()
+        if bare.startswith("--"):
+            bare = bare[2:]
+        while bare.endswith("()"):
+            bare = bare[:-2]
+        if "." in bare:
+            bare = bare.rsplit(".", 1)[-1]
+        if bare.startswith("--"):
+            bare = bare[2:]
+        while bare.endswith("()"):
+            bare = bare[:-2]
         try:
             subject_key = key(subject)
         except Exception:  # noqa: BLE001
             subject_key = None
-        if subject_key is not None and subject_key in self.now_words:
-            return subject in self.removed
-        # File paths: present at the base ref means this change removed them.
+        try:
+            bare_key = key(bare) if bare else None
+        except Exception:  # noqa: BLE001
+            bare_key = None
+        # File paths: present at the base ref (and absent now) means this change removed them.
         if mention == "path":
             normalised = subject.strip().removeprefix("./").strip("/")
-            if not self.base_paths:
-                return subject in self.removed
-            if normalised in self.base_paths:
-                return True
-            return any(p == normalised or p.endswith("/" + normalised) for p in self.base_paths)
-        # Names: present at the base ref means this change removed them.
-        if subject_key is not None:
+            presence = False
             if self.base_paths:
-                return subject_key in self.base_words
-        return subject in self.removed
+                if normalised in self.base_paths or any(
+                    p == normalised or p.endswith("/" + normalised) for p in self.base_paths
+                ):
+                    presence = True
+            if presence and self.now_words:
+                # path absence is implied by not being in files now; keep presence as is
+                pass
+            return commit_check or presence
+        # Names: present at the base ref and absent now means this change removed them.
+        presence = False
+        if self.base_paths and (subject_key is not None or bare_key is not None):
+            keys = {k for k in (subject_key, bare_key) if k is not None}
+            if keys & self.base_words:
+                # only count if absent now
+                if not (keys & self.now_words):
+                    presence = True
+                else:
+                    # lingering: defer to commit check
+                    presence = False
+        return commit_check or presence
+
+    def _removed(self, finding: DriftFinding) -> bool:
+        """Whether the change removed the name, file or heading that a finding is about."""
+        evidence = finding.evidence or {}
+        if "commit" not in evidence:  # a glob: only its target counts
+            return False
+        commit = evidence["commit"]  # None: removed in uncommitted changes
+        return commit is None or commit in self.commits
 
 
 def _words_and_paths_at_ref(root: Path, ref: str) -> tuple[frozenset[bytes], frozenset[str]]:
     """Words and paths of the code at ``ref`` (non-doc files, vendor included)."""
     try:
         listing = subprocess.run(
-            ["git", "-C", str(root), "ls-tree", "-r", "-z", "--name-only", ref],
+            [
+                "git",
+                "-C",
+                str(root),
+                "ls-tree",
+                "-r",
+                "-z",
+                "--format=%(objectsize) %(objectname) %(path)",
+                ref,
+            ],
             capture_output=True,
             encoding="utf-8",
             errors="replace",
@@ -102,33 +148,77 @@ def _words_and_paths_at_ref(root: Path, ref: str) -> tuple[frozenset[bytes], fro
         ).stdout
     except OSError:
         return frozenset(), frozenset()
-    paths: list[str] = [p for p in listing.split("\0") if p]
+    entries: list[tuple[int, str, str]] = []  # (size, sha, path)
+    for record in listing.split("\0"):
+        if not record.strip():
+            continue
+        parts = record.split(" ", 2)
+        if len(parts) != 3:
+            continue
+        try:
+            size = int(parts[0])
+        except ValueError:
+            continue
+        entries.append((size, parts[1], parts[2]))
+    paths: list[str] = [e[2] for e in entries]
     path_set: set[str] = set(paths)
     for p in paths:
         parts = p.split("/")
         for i in range(1, len(parts)):
             path_set.add("/".join(parts[:i]))
     words: set[bytes] = set()
-    for rel in paths:
+    todo: dict[str, str] = {}
+    for size, sha, rel in entries:
         if is_doc_path(rel):
             continue
+        if size > _MAX_BLOB:
+            continue
+        todo.setdefault(sha, rel)
+    blobs: dict[str, bytes] = {}
+    if todo:
         try:
-            done = subprocess.run(
-                ["git", "-C", str(root), "show", f"{ref}:{rel}"],
-                capture_output=True,
-                check=False,
+            proc = subprocess.Popen(
+                ["git", "-C", str(root), "cat-file", "--batch"],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
             )
-        except OSError:
+            assert proc.stdin is not None and proc.stdout is not None
+            proc.stdin.write(("\n".join(todo) + "\n").encode())
+            proc.stdin.close()
+            for sha in todo:
+                header = proc.stdout.readline().split()
+                if len(header) < 3 or header[1] == b"missing":
+                    if len(header) >= 3:
+                        try:
+                            proc.stdout.read(int(header[2]))
+                            proc.stdout.read(1)
+                        except (ValueError, OSError):
+                            pass
+                    continue
+                try:
+                    size = int(header[2])
+                except ValueError:
+                    continue
+                data = proc.stdout.read(size)
+                proc.stdout.read(1)
+                blobs[sha] = data
+            proc.stdout.close()
+            proc.wait()
+        except (OSError, BrokenPipeError):
+            blobs = {}
+    for size, sha, rel in entries:
+        if is_doc_path(rel):
             continue
-        if done.returncode != 0:
+        if size > _MAX_BLOB:
             continue
-        data = done.stdout
-        if len(data) > _MAX_BLOB:
+        blob = blobs.get(sha)
+        if blob is None:
             continue
-        if b"\0" in data[:8000]:
+        if b"\0" in blob[:8000]:
             continue
         manifest = bool(_MANIFEST_RE.search(rel))
-        words |= words_of(data, manifest=manifest)
+        words |= words_of(blob, manifest=manifest)
     return frozenset(words), frozenset(path_set)
 
 
@@ -159,21 +249,23 @@ def changes_since(root: str | Path, ref: str) -> Change:
     base = git("merge-base", ref, "HEAD").strip() or ref
     # Without rename detection a moved file is listed under both names, so a link to its old
     # name counts as touched.
-    files = set(git("diff", "--name-only", "--no-renames", base).split())
-    files |= set(git("ls-files", "--others", "--exclude-standard").split())
-    removed = "\n".join(
-        line[1:]
-        for line in git("diff", "-U0", base).splitlines()
-        if line.startswith("-") and not line.startswith("---")
-    )
+    files = set(git("diff", "--name-only", "--no-renames", "-z", base).split("\0"))
+    files |= set(git("ls-files", "--others", "--exclude-standard", "-z").split("\0"))
+    new = set(git("rev-list", f"{base}..HEAD").split())
+    commits = set()
+    for line in git("rev-list", "--first-parent", "--parents", f"{base}..HEAD").splitlines():
+        commit, *parents = line.split()
+        merged = parents[1:]
+        if not merged or new.intersection(merged):  # else it only merges what the base has
+            commits.add(commit)
     base_words, base_paths = _words_and_paths_at_ref(root, ref)
     try:
         now_words = frozenset(History(root).words_now()) if History(root).is_git else frozenset()
     except Exception:  # noqa: BLE001
         now_words = frozenset()
     return Change(
-        frozenset(files),
-        removed,
+        frozenset(files - {""}),
+        frozenset(commits),
         base_words=base_words,
         base_paths=base_paths,
         now_words=now_words,
