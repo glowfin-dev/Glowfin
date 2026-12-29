@@ -269,6 +269,7 @@ class SymbolTable:
         self.by_chunk: dict[str, list[DefRow]] = defaultdict(list)
         self.by_file: dict[str, list[DefRow]] = defaultdict(list)
         self._dart_visible: dict[str, set[str]] = {}
+        self._solidity_orders: dict[DefRow, list[DefRow]] = {}
         self._dart_libs: dict[str, list[str]] = defaultdict(list)
         for d in defs:
             if (
@@ -586,21 +587,32 @@ class SymbolTable:
         if not name or name in _SELF_NAMES:
             around = self.enclosing(ref.file, ref.line)
             name = around.qualified_name.split(".")[0] if around else ""
-        pending = [(name, ref.file)]
-        seen: list[DefRow] = []
-        while pending:
-            contract = self._solidity_top_level(*pending.pop())
-            if contract is None or contract in seen:
-                continue
-            seen.append(contract)
-            if ref.qualifier != "super" or len(seen) > 1:
-                for d in self.by_name.get(ref.name, ()):
-                    if d.file == contract.file and d.parent == contract.name:
-                        return d
-            bases = re.sub(r"\([^)]*\)", "", contract.signature.partition(" is ")[2])
-            # The last base comes first, as in Solidity.
-            pending += [(b.rpartition(".")[2].strip(), contract.file) for b in bases.split(",")]
+        contract = self._solidity_top_level(name, ref.file)
+        order = self._solidity_order(contract) if contract else []
+        for c in order[1:] if ref.qualifier == "super" else order:
+            for d in self.by_name.get(ref.name, ()):
+                if d.file == c.file and d.parent == c.name:
+                    return d
         return None if ref.qualifier else self._solidity_top_level(ref.name, ref.file)
+
+    def _solidity_order(self, contract: DefRow) -> list[DefRow]:
+        """``contract`` and those it inherits from, in the order Solidity searches them: its C3
+        linearization, where the last base comes first and a shared parent after all its heirs."""
+        if contract in self._solidity_orders:
+            return self._solidity_orders[contract]
+        order = self._solidity_orders[contract] = [contract]  # set first: broken code can loop
+        names = re.sub(r"\([^)]*\)", "", contract.signature.partition(" is ")[2]).split(",")
+        found = [
+            self._solidity_top_level(n.rpartition(".")[2].strip(), contract.file) for n in names
+        ]
+        bases = [b for b in reversed(found) if b]
+        rows = [*(self._solidity_order(b) for b in bases), bases]
+        while rows := [row for row in rows if row]:
+            heads = [row[0] for row in rows]
+            first = next((h for h in heads if not any(h in r[1:] for r in rows)), heads[0])
+            order.append(first)
+            rows = [[d for d in row if d != first] for row in rows]
+        return order
 
     def _solidity_top_level(self, name: str, file: str) -> DefRow | None:
         """The contract or other top-level ``name`` seen from ``file``: its own, or the only one."""

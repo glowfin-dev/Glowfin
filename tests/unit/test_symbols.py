@@ -834,6 +834,15 @@ contract Vault is Base {
     function own() external { this.known(); new Token(); }
 }
 """,
+        "src/Diamond.sol": """\
+contract Top { function f() public virtual {} function g() public virtual {} }
+contract Left is Top { function f() public virtual override { super.f(); } }
+contract Right is Top { function g() public virtual override {} }
+contract Bottom is Left, Right {
+    function f() public override { super.f(); }
+    function g() public override { ok || super.g(); !super.f(); ok ? 1 : Top.f(); }
+}
+""",
     }
     parser = TreeSitterParser()
     facts = [file_symbols(parser.parse_file(f, s, "solidity"), []) for f, s in files.items()]
@@ -844,3 +853,6 @@ contract Vault is Base {
     assert calls["Vault.outside"] == []  # not a member of Vault or the contracts above it
     assert calls["Vault.hook"] == ["Base.hook"]
     assert calls["Vault.own"] == ["Vault.known", "Token"]
+    assert calls["Left.f"] == ["Top.f"]
+    assert calls["Bottom.f"] == ["Left.f"]  # the parent both bases share comes last
+    assert calls["Bottom.g"] == ["Right.g", "Left.f", "Top.f"]

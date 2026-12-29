@@ -925,10 +925,18 @@ class _Extractor:
         if callee.type == "member_expression":
             name = self._text(callee.child_by_field_name("property"))
             owner = callee.child_by_field_name("object")
-            if owner is not None and _unwrapped(owner).type == "call_expression":
-                qualifier = self._text(_solidity_callee(_unwrapped(owner)))  # `IERC20(a).f()`
+            owner = owner and _unwrapped(owner)
+            # The grammar reads `x || super.f()` as `(x || super).f()`.
+            while owner is not None and owner.type in {
+                "binary_expression",
+                "unary_expression",
+                "ternary_expression",
+            }:
+                owner = _unwrapped(owner.named_children[-1])
+            if owner is not None and owner.type == "call_expression":
+                qualifier = self._text(_solidity_callee(owner))  # `IERC20(a).f()`
             else:
-                qualifier = self._solidity_type(node, qualifier)
+                qualifier = self._solidity_type(node, self._text(owner))
         if _IDENT_RE.fullmatch(name):
             self.references.append(Reference(name, qualifier[:80], node.start_point[0] + 1))
 
