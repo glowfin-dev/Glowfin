@@ -23,6 +23,8 @@ from glowfin.utils.links import Forge
     [
         ("app/blog/[slug]/page.tsx", "app/blog/%5Bslug%5D/page.tsx::"),
         ("docs/Getting Started.md", "docs/Getting%20Started.md::"),
+        ("a[b", "a%5Bb::"),
+        ("a]b", "a%5Db::"),
         ("a:b", "a%3Ab::"),
         ("a%20 b", "a%2520%20b::"),
         ("100%.py", "100%.py:"),
@@ -90,3 +92,34 @@ def test_drift_accepts_copied_headers_and_real_paths() -> None:
     assert "[docs/a%20b::1-2]" in header
     for text in (header, "[docs/a b:1-2]", "[C1:1-2]"):
         assert _evidence(text, [excerpt]) == excerpt.span
+
+
+def test_slice_survives_verification_display_and_copy(tmp_path: Path) -> None:
+    from glowfin.generation.citation_paths import display_citations
+
+    excerpt = ContextExcerpt("my file.py", 1, 1, "", "", "", ("return items[1::2]",))
+    (tmp_path / excerpt.file_path).write_text(excerpt.text, encoding="utf-8")
+    stream = SentenceStream([excerpt], CitationValidator(tmp_path), [excerpt.span])
+    answer = "It returns items[1::2] [my%20file.py::1]."
+    stream.feed(answer)
+    assert stream.finish() == [answer]
+    assert stream.citations == [Citation("my file.py", 1, 1)]
+    assert display_citations(answer) == "It returns items[1::2] [my file.py:1]."
+    forge = Forge("https://example.org/project", "github")
+    assert link_citations(answer, forge, "abc") == (
+        "It returns items[1::2] [my file.py:1](https://example.org/project/blob/abc/my%20file.py#L1)."
+    )
+
+
+@pytest.mark.parametrize("text", ["items[1::2]", "[name::2]", "[a%25b::2]", "[a%2520b::2]"])
+def test_unmarked_double_colons_are_plain_text(text: str) -> None:
+    from glowfin.drift.judge import _evidence
+    from glowfin.generation.citation_paths import display_citations
+
+    assert parse_citations(text) == []
+    assert display_citations(text) == text
+    assert link_citations(text, None, None) == text
+    variant = text.replace("::2", "::L2")
+    assert normalize_citations(variant) == variant
+    excerpt = ContextExcerpt("1", 1, 2, "", "", "", ("one", "two"))
+    assert _evidence(text, [excerpt]) is None

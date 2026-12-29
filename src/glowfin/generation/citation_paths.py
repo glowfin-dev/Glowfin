@@ -5,8 +5,17 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 
-# The extra colon belongs to the encoded path, so the line groups stay the same.
-CITATION_RE = re.compile(r"\[([^\[\]\s:]+:?):(\d+)(?:-(\d+))?\]")
+# A literal percent alone never requires marking. Keep slices like items[1::2] intact.
+_MARKER_ESCAPE = re.compile(r"%(?:5B|5D|20|3A)")
+
+
+def path_pattern(char: str) -> str:
+    """Match a plain path or an escaped path including its extra colon."""
+    return rf"(?:(?={char}*{_MARKER_ESCAPE.pattern}){char}+:|{char}+)"
+
+
+CITATION_PATH = path_pattern(r"[^\[\]\s:]")
+CITATION_RE = re.compile(rf"\[({CITATION_PATH}):(\d+)(?:-(\d+))?\]")
 _ESCAPES = {char: f"%{ord(char):02X}" for char in "%[] :"}
 _UNESCAPE = re.compile("|".join(_ESCAPES.values()))
 
@@ -20,7 +29,7 @@ def encode_path(path: str) -> str:
 
 def decode_path(token: str) -> str:
     """Decode marked paths once. A literal %20 in an old citation stays literal."""
-    if not token.endswith(":"):
+    if not token.endswith(":") or not _MARKER_ESCAPE.search(token):
         return token
     return _UNESCAPE.sub(lambda m: chr(int(m[0][1:], 16)), token[:-1])
 

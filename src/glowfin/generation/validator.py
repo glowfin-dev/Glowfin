@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from glowfin.generation.citation_paths import CITATION_RE as CITATION_RE
-from glowfin.generation.citation_paths import decode_path, encode_path
+from glowfin.generation.citation_paths import decode_path, encode_path, path_pattern
 from glowfin.utils.logger import get_logger
 
 logger = get_logger("generation.validator")
@@ -164,8 +164,9 @@ def _split_line(line: str) -> list[str]:
 
 _BRACKET_GROUP_RE = re.compile(r"[\[【]([^\[\]【】\n]{1,400})[\]】]")
 _DASHES = "\u2010\u2011\u2012\u2013\u2014\u2212"
+_PART_PATH = path_pattern(r"[^\s:：,;]")
 _CITATION_PART_RE = re.compile(
-    rf"^\s*([^\s:：,;]+:?)\s*[:：]\s*L?(\d+)\s*(?:[-{_DASHES}]\s*L?(\d+))?\s*$"
+    rf"^\s*({_PART_PATH})\s*[:：]\s*L?(\d+)\s*(?:[-{_DASHES}]\s*L?(\d+))?\s*$"
 )
 
 

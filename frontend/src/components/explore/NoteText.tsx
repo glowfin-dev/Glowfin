@@ -1,9 +1,16 @@
 // A tour note: `code` in the code font, and its [path:a-b] citations as small line-range buttons
 // that open those lines.
 
-import { CITATION_RE, decodeCitationPath } from "../../lib/answer";
+import {
+  CITATION_PATH,
+  CITATION_RE,
+  decodeCitationPath,
+} from "../../lib/answer";
 
-const PART_RE = /(\[[^[\]\s:]+::?\d+(?:-\d+)?\]|`[^`\n]+`)/;
+const INLINE_CODE = /`[^`\n]+`/;
+const PART_RE = new RegExp(
+  String.raw`(\[${CITATION_PATH}:\d+(?:-\d+)?\]|${INLINE_CODE.source})`,
+);
 const CITE_RE = new RegExp(`^${CITATION_RE.source}$`);
 
 /** A note: `code` in the code font, citations as small line-range buttons (with `onCite`). */

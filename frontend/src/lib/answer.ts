@@ -10,12 +10,20 @@ import type {
   StoredMessage,
 } from "./types";
 
+// Only paths with a reserved character use the extra colon. Leave items[1::2] alone.
+const MARKER_ESCAPE = /%(?:5B|5D|20|3A)/;
+const PATH_CHAR = /[^[\]\s:]/.source;
+export const CITATION_PATH = `(?:(?=${PATH_CHAR}*${MARKER_ESCAPE.source})${PATH_CHAR}+:|${PATH_CHAR}+)`;
+
 /** `[path/to/file.py:12-18]` or `[file.py:7]`, as the server writes citations. */
-export const CITATION_RE = /\[([^[\]\s:]+:?):(\d+)(?:-(\d+))?\]/g;
+export const CITATION_RE = new RegExp(
+  String.raw`\[(${CITATION_PATH}):(\d+)(?:-(\d+))?\]`,
+  "g",
+);
 
 /** Only marked paths use escapes. Old answers can contain literal %20. */
 export function decodeCitationPath(token: string): string {
-  if (!token.endsWith(":")) return token;
+  if (!token.endsWith(":") || !MARKER_ESCAPE.test(token)) return token;
   return token
     .slice(0, -1)
     .replace(/%(25|5B|5D|20|3A)/g, (_, hex: string) =>
