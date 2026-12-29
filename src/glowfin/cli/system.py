@@ -137,7 +137,7 @@ def models_list() -> None:
 
 # --- config ------------------------------------------------------------------------------------
 
-_SECTIONS = ("generation", "retrieval", "index", "drift", "ui", "server")
+_SECTIONS = ("generation", "retrieval", "index", "drift", "ui", "server", "links")
 # Short names for the settings people change most.
 _ALIASES = {
     "backend": "generation.llm_backend",

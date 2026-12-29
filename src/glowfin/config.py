@@ -223,10 +223,18 @@ class LinksConfig(BaseModel):
 
     forge: Literal["github", "gitlab", "bitbucket", "gitea"] | None = None
 
+    @field_validator("forge", mode="before")
+    @classmethod
+    def _normalise_forge(cls, value: Any) -> Any:
+        return "gitea" if value == "forgejo" else value
 
-def configured_forge(root: Path) -> str | None:
-    """Read only [links] from the indexed checkout, which may differ from the server's cwd."""
-    for path in (_resolve_toml_path(root), _resolve_user_toml_path()):
+
+def configured_forge(root: Path, detected: str) -> str:
+    """The indexed checkout can override any host. User defaults only fill in unknown hosts."""
+    paths = [_resolve_toml_path(root)]
+    if detected == "other":
+        paths.append(_resolve_user_toml_path())
+    for path in paths:
         if path is None:
             continue
         try:
@@ -236,7 +244,7 @@ def configured_forge(root: Path) -> str | None:
             continue  # An unreadable or invalid checkout setting must not break citations.
         if links.forge is not None:
             return links.forge
-    return None
+    return detected
 
 
 class UIConfig(BaseModel):

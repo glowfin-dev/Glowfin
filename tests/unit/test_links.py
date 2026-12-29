@@ -127,9 +127,21 @@ def test_forge_uses_checkout_instead_of_working_directory(
     (repo / ".glowfin.toml").write_text('[links]\nforge = "unknown"\n')
     assert forge_for(str(repo)) == Forge("https://github.com/o/r", "github")
     user_config_path().write_text('[links]\nforge = "bitbucket"\n')
-    assert forge_for(str(repo)) == Forge("https://github.com/o/r", "bitbucket")
+    assert forge_for(str(repo)) == Forge("https://github.com/o/r", "github")
     (repo / ".glowfin.toml").write_text('[links]\nforge = "gitlab"\n')
     assert forge_for(str(repo)) == Forge("https://github.com/o/r", "gitlab")
+
+
+def test_user_forge_is_a_fallback_for_unknown_hosts(tmp_path: Path) -> None:
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    subprocess.run(
+        ["git", "-C", str(tmp_path), "remote", "add", "origin", "git@git.example.com:o/r.git"],
+        check=True,
+    )
+    user_config_path().write_text('[links]\nforge = "gitlab"\n')
+    assert forge_for(str(tmp_path)) == Forge("https://git.example.com/o/r", "gitlab")
+    (tmp_path / ".glowfin.toml").write_text('[links]\nforge = "forgejo"\n')
+    assert forge_for(str(tmp_path)) == Forge("https://git.example.com/o/r", "gitea")
 
 
 def test_permalinks_of_a_subfolder_index_start_at_the_checkout_root(tmp_path: Path) -> None:

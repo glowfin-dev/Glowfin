@@ -70,7 +70,7 @@ def forge_for(source: str) -> Forge | None:
     if checkout is None:
         return None
     web, root, prefix = checkout
-    return Forge(web, configured_forge(root) or forge_kind(web), prefix)
+    return Forge(web, configured_forge(root, forge_kind(web)), prefix)
 
 
 @lru_cache(maxsize=256)
