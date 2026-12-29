@@ -132,7 +132,7 @@ Here is what the workflow does:
 - The action installs Glowfin, runs the checks that need no LLM, annotates each problem on its
   documentation line, writes the report to the job summary, and fails the job on `high`
   confidence problems.
-- On a pull request, the action compares with the pull request's base commit and reports only
+- On a pull request, the action compares with the branch it merges into and reports only
   the drift the pull request caused: in documentation it edited, pointing at code it edited, or
   naming something it removed. On a push, it checks everything.
 - `comment: "true"` keeps one comment with the report on the pull request, which is why the

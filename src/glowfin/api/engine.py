@@ -27,6 +27,7 @@ from glowfin.drift.runner import DriftRun, check_statements, detect_drift
 from glowfin.drift.statements import Statement, code_spans
 from glowfin.generation.answering import SentenceStream
 from glowfin.generation.llm import EndpointNotAllowedError, create_llm_client
+from glowfin.generation.llm.ollama import OllamaError
 from glowfin.generation.prompt import (
     PROMPT_VERSION,
     ContextExcerpt,
@@ -254,6 +255,7 @@ class LLMUnavailableError(RuntimeError):
 
 # "retryDelay": "75504s" in a provider's 429 details.
 _RETRY_DELAY_RE = re.compile(r"retry_?delay\W+(\d+)s", re.IGNORECASE)
+_OLLAMA_MODEL_RE = re.compile(r"model ['\"]([\w./:-]+)['\"]")
 
 
 def _unconfigured_message(raw: str) -> str:
@@ -292,6 +294,15 @@ def friendly_llm_error(exc: Exception) -> tuple[str, str]:
             "llm_unconfigured",
         )
     if "model" in text and (status_code == 404 or "does not exist" in text or "not found" in text):
+        if isinstance(exc, OllamaError):
+            # A local model is usually just not downloaded yet, not retired.
+            named = _OLLAMA_MODEL_RE.search(str(exc))
+            model = named.group(1) if named else "<model>"
+            return (
+                f"Ollama doesn't have this model. Pull it with `ollama pull {model}`, or set "
+                "`llm_model` under [generation] in .glowfin.toml to one it has.",
+                "llm_model_unavailable",
+            )
         # Providers retire models; retrying can't help, so say exactly what to change.
         return (
             "The configured model is not available from the LLM provider (it may have been "
