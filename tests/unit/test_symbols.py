@@ -809,3 +809,50 @@ def test_dart_parts_are_visible_to_library_and_importers(tmp_path: Path) -> None
         assert _resolved(table, RefRow(caller, None, "State", "", 1)) == "lib/state.dart:State"
     assert table.resolve(RefRow("lib/todo.dart", None, "emit", "", 1)) is None
     assert table.imported_files("lib/state.dart", "", "main.dart") == {"lib/state.dart"}
+
+
+def test_solidity_calls_link_only_to_a_known_contract() -> None:
+    files = {
+        "src/Base.sol": """\
+contract Root { function _init() internal {} }
+contract Base is Root {
+    modifier only() { _; }
+    function hook() internal virtual { _init(); }
+}
+""",
+        "src/Token.sol": """\
+interface IToken { function transfer(address to) external; }
+contract Token is IToken { function transfer(address to) public {} }
+""",
+        "src/Vault.sol": """\
+contract Vault is Base {
+    IToken token;
+    function known() external only { token.transfer(a); hook(); _init(); }
+    function unknown(address a) external { a.transfer(1); item.transfer(a); find().transfer(a); }
+    function outside() external { transfer(a); }
+    function hook() internal override { super.hook(); }
+    function own() external { this.known(); new Token(); }
+}
+""",
+        "src/Diamond.sol": """\
+contract Top { function f() public virtual {} function g() public virtual {} }
+contract Left is Top { function f() public virtual override { super.f(); } }
+contract Right is Top { function g() public virtual override {} }
+contract Bottom is Left, Right {
+    function f() public override { super.f(); }
+    function g() public override { ok || super.g(); !super.f(); ok ? 1 : Top.f(); }
+}
+""",
+    }
+    parser = TreeSitterParser()
+    facts = [file_symbols(parser.parse_file(f, s, "solidity"), []) for f, s in files.items()]
+    table = SymbolTable([d for f in facts for d in f.defs], [r for f in facts for r in f.refs], [])
+    calls = {d.qualified_name: [c.qualified_name for _, c in table.calls_in(d)] for d in table.defs}
+    assert calls["Vault.known"] == ["Base.only", "IToken.transfer", "Vault.hook", "Root._init"]
+    assert calls["Vault.unknown"] == []
+    assert calls["Vault.outside"] == []  # not a member of Vault or the contracts above it
+    assert calls["Vault.hook"] == ["Base.hook"]
+    assert calls["Vault.own"] == ["Vault.known", "Token"]
+    assert calls["Left.f"] == ["Top.f"]
+    assert calls["Bottom.f"] == ["Left.f"]  # the parent both bases share comes last
+    assert calls["Bottom.g"] == ["Right.g", "Left.f", "Top.f"]

@@ -145,7 +145,7 @@ Claude Desktop are in [Coding agents](https://glowfin-dev.github.io/Glowfin/docs
 ## Supported languages and platforms
 
 **Code:** Python, Go, JavaScript, TypeScript, Rust, C, C++, Java, Ruby, PHP, C#, Kotlin, Swift,
-Objective-C, Dart, Bash, OCaml, Lua and SQL, split by syntax tree. **Docs and config:** Markdown,
+Objective-C, Dart, Bash, OCaml, Lua, Solidity and SQL, split by syntax tree. **Docs and config:** Markdown,
 reStructuredText, TOML, YAML, JSON, INI, makefiles and Jupyter notebooks. See
 [Supported languages](https://glowfin-dev.github.io/Glowfin/docs/reference/languages/).
 

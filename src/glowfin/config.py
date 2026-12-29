@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import os
 import re
+import tomllib
 from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
@@ -73,9 +74,10 @@ def credentials_path() -> Path:
     return config_dir() / "credentials.env"
 
 
-def _resolve_toml_path() -> Path | None:
+def _resolve_toml_path(root: Path = Path(".")) -> Path | None:
     """The project's config file, or ``None`` if there is none."""
     for candidate in _TOML_CANDIDATES:
+        candidate = root / candidate
         if candidate.is_file():
             return candidate
     return None
@@ -128,6 +130,7 @@ class IndexConfig(BaseModel):
             "sql",
             "dart",
             "lua",
+            "solidity",
         ]
     )
     # Also index docs, configuration and build files (README, docs/, pyproject.toml, Dockerfile,
@@ -216,6 +219,35 @@ class DriftConfig(BaseModel):
 Editor = Literal["vscode", "cursor", "windsurf", "zed", "idea", "pycharm", "sublime", "none"]
 
 
+class LinksConfig(BaseModel):
+    """Link format for repositories whose host name does not identify the forge."""
+
+    forge: Literal["github", "gitlab", "bitbucket", "gitea"] | None = None
+
+    @field_validator("forge", mode="before")
+    @classmethod
+    def _normalise_forge(cls, value: Any) -> Any:
+        return "gitea" if value == "forgejo" else value
+
+
+def configured_forge(root: Path, detected: str) -> str:
+    """The indexed checkout can override any host. User defaults only fill in unknown hosts."""
+    paths = [_resolve_toml_path(root)]
+    if detected == "other":
+        paths.append(_resolve_user_toml_path())
+    for path in paths:
+        if path is None:
+            continue
+        try:
+            with path.open("rb") as file:
+                links = LinksConfig.model_validate(tomllib.load(file).get("links", {}))
+        except (OSError, ValueError):
+            continue  # An unreadable or invalid checkout setting must not break citations.
+        if links.forge is not None:
+            return links.forge
+    return detected
+
+
 class UIConfig(BaseModel):
     """``[ui]``: how the web app and the CLI link to code."""
 
@@ -301,6 +333,7 @@ class Config(BaseSettings):
     drift: DriftConfig = Field(default_factory=DriftConfig)
     server: ServerConfig = Field(default_factory=ServerConfig)
     ui: UIConfig = Field(default_factory=UIConfig)
+    links: LinksConfig = Field(default_factory=LinksConfig)
 
     # Filled in by _ProjectSource, by setting name ("base_url", "ollama_base_url").
     refused_endpoints: dict[str, RefusedEndpoint] = Field(default_factory=dict, exclude=True)

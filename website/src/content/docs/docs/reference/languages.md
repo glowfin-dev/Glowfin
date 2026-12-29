@@ -33,6 +33,7 @@ extensions are skipped.
 | SQL | `sql` | `.sql` |
 | Dart | `dart` | `.dart` |
 | Lua | `lua` | `.lua` |
+| Solidity | `solidity` | `.sol` |
 
 Documentation, configuration and build files:
 

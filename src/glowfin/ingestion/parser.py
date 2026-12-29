@@ -54,6 +54,7 @@ _GRAMMAR_MODULES: dict[str, tuple[str, str]] = {
     "ocaml_interface": ("tree_sitter_ocaml", "language_ocaml_interface"),
     "dart": ("tree_sitter_dart", "language"),
     "lua": ("tree_sitter_lua", "language"),
+    "solidity": ("tree_sitter_solidity", "language"),
 }
 
 _JS_DEFINITIONS = {
@@ -195,6 +196,20 @@ _DEFINITION_TYPES: dict[str, dict[str, str]] = {
         "redirecting_factory_constructor_signature": "constructor",
     },
     "lua": {"function_declaration": "function"},
+    "solidity": {
+        "contract_declaration": "class",
+        "library_declaration": "class",
+        "interface_declaration": "interface",
+        "struct_declaration": "struct",
+        "enum_declaration": "enum",
+        "event_definition": "type",
+        "error_declaration": "type",
+        "user_defined_type_definition": "type",
+        "function_definition": "function",
+        "modifier_definition": "function",
+        "constructor_definition": "constructor",
+        "fallback_receive_definition": "function",
+    },
 }
 
 # Call-site node types per grammar.
@@ -230,6 +245,7 @@ _CALL_TYPES: dict[str, set[str]] = {
         "redirection",
     },
     "lua": {"function_call"},
+    "solidity": {"call_expression", "emit_statement", "revert_statement", "modifier_invocation"},
 }
 
 # Kinds that hold other definitions; a function directly inside a class-like one is a method.
@@ -743,6 +759,8 @@ class _Extractor:
                     break
                 parts.append(f"{self._text(child)}:")
             return "".join(parts) or None
+        if node.type in {"constructor_definition", "fallback_receive_definition"}:
+            return self._text(node.children[0])  # Solidity: `constructor`, `receive`, `fallback`
         if node.type == "impl_item":  # Rust: the implementing type, not the trait or generics
             return self._rust_type_name(node.child_by_field_name("type"))
         if node.type == "type_declaration":  # Go: the name lives in the type_spec
@@ -872,6 +890,8 @@ class _Extractor:
             return self._ocaml_reference(node)
         if self.grammar == "dart":
             return self._dart_reference(node)
+        if self.grammar == "solidity":
+            return self._solidity_reference(node)
         callee: Node | None
         if node.type == "message_expression":  # Objective-C: `[receiver doThing:value]`
             callee = node
@@ -894,6 +914,52 @@ class _Extractor:
         name, qualifier = self._callee_parts(callee, node)
         if name:
             self.references.append(Reference(name, qualifier, node.start_point[0] + 1))
+
+    def _solidity_reference(self, node: Node) -> None:
+        """``f()``, ``token.f()``, ``new C()``, ``emit E()``, ``revert E()`` and modifiers. A
+        variable or a cast in front is recorded as its type: ``IERC20.f`` for ``token.f()``."""
+        callee = _solidity_callee(node)
+        if callee is None:
+            return
+        qualifier, _, name = self._text(callee).rpartition(".")
+        if callee.type == "member_expression":
+            name = self._text(callee.child_by_field_name("property"))
+            owner = callee.child_by_field_name("object")
+            owner = owner and _unwrapped(owner)
+            # The grammar reads `x || super.f()` as `(x || super).f()`.
+            while owner is not None and owner.type in {
+                "binary_expression",
+                "unary_expression",
+                "ternary_expression",
+            }:
+                owner = _unwrapped(owner.named_children[-1])
+            if owner is not None and owner.type == "call_expression":
+                qualifier = self._text(_solidity_callee(owner))  # `IERC20(a).f()`
+            else:
+                qualifier = self._solidity_type(node, self._text(owner))
+        if _IDENT_RE.fullmatch(name):
+            self.references.append(Reference(name, qualifier[:80], node.start_point[0] + 1))
+
+    def _solidity_type(self, node: Node, name: str) -> str:
+        """The type the variable ``name`` is declared with around ``node``, or ``name`` itself."""
+        scope = node.parent
+        while scope is not None:
+            nodes = list(scope.named_children)
+            for n in nodes:
+                if n.type in {
+                    "statement",
+                    "variable_declaration_statement",
+                    "variable_declaration_tuple",
+                    "return_type_definition",
+                }:
+                    nodes.extend(n.named_children)
+                elif (
+                    n.type in {"parameter", "variable_declaration", "state_variable_declaration"}
+                    and self._text(n.child_by_field_name("name")) == name
+                ):
+                    return self._text(n.child_by_field_name("type"))
+            scope = scope.parent
+        return name
 
     def _ocaml_reference(self, node: Node) -> None:
         """``f x``, ``Foo.f x``, ``obj#f x``, ``x |> f`` and ``f @@ x``."""
@@ -1122,6 +1188,22 @@ class _Extractor:
         if node is None:
             return ""
         return self.source[node.start_byte : node.end_byte].decode("utf-8", errors="replace")
+
+
+def _unwrapped(node: Node) -> Node:
+    """What a Solidity ``expression``, ``f{value: 1}`` or ``new C`` node holds."""
+    while node.type in {"expression", "struct_expression", "new_expression"} and node.children:
+        node = (node.named_children or node.children)[0]
+    return node
+
+
+def _solidity_callee(node: Node) -> Node | None:
+    """What a Solidity call, ``emit``, ``revert`` or modifier names (none: a bare ``revert()``)."""
+    for field_name in ("function", "name", "error"):
+        callee = node.child_by_field_name(field_name)
+        if callee is not None:
+            return _unwrapped(callee)
+    return node.named_children[0] if node.type == "modifier_invocation" else None
 
 
 def _ocaml_names(pattern: Node) -> Iterator[Node]:
