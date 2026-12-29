@@ -60,6 +60,36 @@ def test_an_existing_unindexed_folder_still_matches_by_name(
     assert match_repo(repos, "api", elsewhere).source == str(tmp_path / "api")  # type: ignore[union-attr]
 
 
+def test_a_subfolder_never_hides_another_repository(
+    repos: list[RepoRecord], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = tmp_path / "app"
+    for name in ("web", "acme/api", "a1b2", "svc"):
+        (app / name).mkdir(parents=True)
+    repos.append(_repo("77770000-0000", "app", app))
+    monkeypatch.setattr(
+        lookup,
+        "_repo_web_key",
+        lambda repo: "github.com/acme/api" if repo.name == "api" else None,
+    )
+    monkeypatch.chdir(app)
+    for target, name in (("web", "Web"), ("acme/api", "api"), ("a1b2", "api")):
+        assert match_repo(repos, target, app).name == name, target  # type: ignore[union-attr]
+    for target in ("./web", "svc"):  # nothing else is meant: the surrounding repository
+        assert match_repo(repos, target, app).name == "app", target  # type: ignore[union-attr]
+        assert match_repo(repos, target, app, inside=False) is None, target
+    assert match_repo(repos, ".", app, inside=False).name == "app"  # type: ignore[union-attr]
+
+
+def test_an_exact_folder_beats_another_repositorys_name(
+    repos: list[RepoRecord], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "tools" / "web").mkdir()
+    repos.append(_repo("66660000-0000", "frontend", tmp_path / "tools" / "web"))
+    monkeypatch.chdir(tmp_path / "tools")
+    assert match_repo(repos, "web", tmp_path / "tools").name == "frontend"  # type: ignore[union-attr]
+
+
 def test_same_name_and_folder_picks_the_latest(tmp_path: Path) -> None:
     twins = [
         _repo("11110000", "app", tmp_path, updated="2026-10-01"),

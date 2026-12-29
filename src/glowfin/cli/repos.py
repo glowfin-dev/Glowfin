@@ -477,6 +477,13 @@ def remove(
     config = get_config()
     metadata = _common.metadata_store()
     record = _common.resolve_repo(repo, metadata)
+    # Deleting needs the repository itself to be named, not just a path inside it.
+    if repo and match_repo(metadata.list_repos(), repo, Path.cwd(), inside=False) is None:
+        raise _fail(
+            f"{repo} is inside {record.name}, not a repository of its own. To remove all of "
+            f"{record.name}: glowfin remove {record.id[:8]}",
+            2,
+        )
     chats = len(metadata.list_conversations(record.id))
     made_by_us = is_clone(record.source, config.data_dir) or is_snapshot(
         record.source, config.data_dir
