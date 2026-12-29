@@ -3,7 +3,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { api } from "../lib/api";
+import { api, retryInterval } from "../lib/api";
 import type { Conversation } from "../lib/types";
 
 export const conversationsKey = (repoId: string) =>
@@ -29,6 +29,7 @@ export function useConversation(
     queryFn: () => api.getConversation(repoId as string, id as string),
     enabled: Boolean(repoId && id),
     retry: false,
+    refetchInterval: ({ state }) => retryInterval(state.error),
   });
 }
 

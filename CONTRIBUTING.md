@@ -199,17 +199,15 @@ Maintainers' own pull requests run CI straight away.
 
 Pilotfish squash-merges a pull request once it has:
 
-1. **`/lgtm`** ("looks good to me") from two people other than its author: maintainers or the
-   project's reviewers who read the code and found it right. Pushing new commits clears both,
+1. **`/lgtm`** ("looks good to me") from someone other than its author: a maintainer or one of
+   the project's reviewers read the code and found it right. Pushing new commits clears it,
    since the new code hasn't been reviewed. GitHub's "Update branch" button doesn't;
 2. **`/approve`** from one maintainer: the project wants the change;
 3. no **`/hold`**, no review by a maintainer that still requests changes, and every check
    passing. Your `/lgtm` also takes back your own request for changes.
 
-A maintainer's own pull request needs one `/lgtm`, and so do those by Dependabot and Pilotfish. A
-maintainer reviewing someone else's pull request can comment `/merge`, which gives their `/lgtm`
-and `/approve` at once; `/test` and `/merge` in one comment run CI and merge when it passes and
-the other `/lgtm` is there.
+One of each is enough. A maintainer reviewing someone else's pull request can comment `/merge`,
+which gives both at once; `/test` and `/merge` in one comment run CI and merge when it passes.
 The **Pilotfish / review** status on the pull request shows what's still missing.
 
 `main` is protected: changes reach it only through pull requests, merged as one squashed commit,
