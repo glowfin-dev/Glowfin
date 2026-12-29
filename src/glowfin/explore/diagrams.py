@@ -422,7 +422,9 @@ def _heavy_threshold(edges: list[Edge]) -> int | None:
 
 
 def _escape(text: str) -> str:
-    return text.replace('"', "#quot;").replace("<", "#lt;").replace(">", "#gt;")
+    return (
+        text.replace('"', "#quot;").replace("<", "#lt;").replace(">", "#gt;").replace("`", "#96;")
+    )
 
 
 def _short(path: str, width: int = 38) -> str:

@@ -127,6 +127,7 @@ class IndexConfig(BaseModel):
             "ocaml",
             "sql",
             "dart",
+            "lua",
         ]
     )
     # Also index docs, configuration and build files (README, docs/, pyproject.toml, Dockerfile,
@@ -255,6 +256,7 @@ class Config(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
+        env_ignore_empty=True,  # Compose passes empty strings for unset provider keys.
         extra="ignore",
         case_sensitive=False,
     )

@@ -51,6 +51,7 @@ dependencies = [
     "tree-sitter-objc>=3.0.2",
     "tree-sitter-bash>=0.25.1",
     "tree-sitter-ocaml>=0.26.0",
+    "tree-sitter-lua>=0.5.0",
     "tree-sitter-dart==0.1.0",
     # Local models run on ONNX Runtime from their official ONNX exports (no PyTorch, no
     # trust_remote_code). See src/glowfin/models/.
