@@ -26,7 +26,7 @@ from rich.text import Text
 
 from glowfin.cli import _common, warm
 from glowfin.cli._app import QUESTIONS, app, console, err
-from glowfin.cli._common import REPO_HELP, complete_repo, emit_json, print_usage
+from glowfin.cli._common import REPO_HELP, complete_repo, emit_json, print_table, print_usage
 from glowfin.cli.repos import index_offer
 from glowfin.utils.shell import shell_quote
 
@@ -517,6 +517,11 @@ def guide(
         async for event in answer_events(state, record, question):
             if event["event"] == "token":
                 text.append(json.loads(event["data"])["text"])
+            elif event["event"] == "error":
+                error = json.loads(event["data"])
+                if error["type"] not in {"not_found", "validation_failed"}:
+                    err.print(Text(error["message"], style="red"))
+                    raise typer.Exit(1)
         return "".join(text).strip()
 
     version = f" at commit {record.head_sha[:10]}" if record.head_sha else ""
@@ -533,7 +538,7 @@ def guide(
             parts += ["", f"## {heading}", "", body or "_Not found in this codebase._"]
     markdown = "\n".join(parts) + "\n"
     if out is None:
-        console.print(Text(markdown))
+        sys.stdout.write(markdown)
     else:
         out.write_text(markdown, encoding="utf-8")
         err.print(f"Wrote {escape(str(out))}")
@@ -637,7 +642,7 @@ def usage(
             shares.append(
                 f"{row['model']}: {total / limit:.0%} of Groq's free {limit:,} tokens a day"
             )
-    console.print(table)
+    print_table(table)
     for line in shares:
         console.print(line)
     if budget:

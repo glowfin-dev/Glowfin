@@ -18,12 +18,14 @@ import typer
 from rich.console import Console
 from rich.markup import escape
 
-from glowfin.cli._app import err
+from glowfin.cli._app import console, err
 from glowfin.storage.lookup import AmbiguousRepoError, indexable, is_url, match_repo
 from glowfin.storage.lookup import repo_at as repo_at  # for the commands
 from glowfin.utils.shell import shell_quote
 
 if TYPE_CHECKING:
+    from rich.table import Table
+
     from glowfin.models import ModelSpec
     from glowfin.storage.metadata import MetadataStore, RepoRecord
 
@@ -193,6 +195,16 @@ def code_link(editor: str, root: str | Path, file: str, line: int = 1) -> str:
 
 def emit_json(data: Any) -> None:
     sys.stdout.write(json.dumps(data, indent=2, default=str, ensure_ascii=False) + "\n")
+
+
+def print_table(table: Table) -> None:
+    """Print a table: fitted to a terminal, or with every cell in full when output is piped."""
+    if console.is_terminal:
+        console.print(table)
+        return
+    unlimited = console.options.update(max_width=sys.maxsize)
+    table.width = console.measure(table, options=unlimited).maximum
+    console.print(table, crop=False)
 
 
 def print_usage(data: dict[str, Any], out: Console) -> None:
