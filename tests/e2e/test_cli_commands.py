@@ -349,10 +349,18 @@ def test_config_set_show_unset(indexed: tuple[Any, str]) -> None:
     assert run("config", "set", "model", "llama-3.3-70b").exit_code == 0
     assert run("config", "set", "budget", "150,000").exit_code == 0
     assert run("config", "set", "drift.ci_mode", "yes").exit_code == 0
+    assert run("config", "set", "links.forge", "gitlab").exit_code == 0
     shown = json.loads(run("config", "show", "--json").stdout)["settings"]
     assert shown["generation"]["llm_model"] == "llama-3.3-70b"
     assert shown["generation"]["daily_token_budget"] == 150_000
     assert shown["drift"]["ci_mode"] is True
+    assert shown["links"]["forge"] == "gitlab"
+    assert run("config", "set", "links.forge", "forgejo").exit_code == 0
+    shown = json.loads(run("config", "show", "--json").stdout)["settings"]
+    assert shown["links"]["forge"] == "gitea"
+    assert run("config", "unset", "links.forge").exit_code == 0
+    shown = json.loads(run("config", "show", "--json").stdout)["settings"]
+    assert shown["links"]["forge"] is None
 
     bad = run("config", "set", "editor", "notepad")
     assert bad.exit_code == 2 and "Can't set ui.editor" in bad.stderr

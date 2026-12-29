@@ -2,12 +2,21 @@
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 import pytest
 
+from glowfin.config import user_config_path
 from glowfin.generation.export import link_citations
-from glowfin.utils.links import Forge, editor_url, forge_kind, permalink, web_url_from_remote
+from glowfin.utils.links import (
+    Forge,
+    editor_url,
+    forge_for,
+    forge_kind,
+    permalink,
+    web_url_from_remote,
+)
 
 
 @pytest.mark.parametrize(
@@ -16,6 +25,15 @@ from glowfin.utils.links import Forge, editor_url, forge_kind, permalink, web_ur
         ("git@github.com:owner/repo.git", "https://github.com/owner/repo"),
         ("https://github.com/owner/repo.git", "https://github.com/owner/repo"),
         ("https://user:token@gitlab.com/group/sub/repo", "https://gitlab.com/group/sub/repo"),
+        ("http://localhost:3000/me/repo.git", "http://localhost:3000/me/repo"),
+        ("http://gitea:3000/me/repo.git", "http://gitea:3000/me/repo"),
+        ("http://[::1]:3000/me/repo.git", None),
+        ("https://git.example.com/me/repo.git", "https://git.example.com/me/repo"),
+        ("https://git.example.com/@team/repo.git", "https://git.example.com/@team/repo"),
+        (
+            "https://user:token@git.example.com/@team/repo.git",
+            "https://git.example.com/@team/repo",
+        ),
         ("ssh://git@bitbucket.org:22/team/repo.git", "https://bitbucket.org/team/repo"),
         ("/srv/git/repo.git", None),
         ("", None),
@@ -79,10 +97,63 @@ def test_citations_become_links() -> None:
     assert link_citations(text, None, "abc") == text
 
 
-def test_permalinks_of_a_subfolder_index_start_at_the_checkout_root(tmp_path: Path) -> None:
-    import subprocess
+@pytest.mark.parametrize(
+    ("kind", "suffix"),
+    [
+        ("gitlab", "-/blob/abc/api/main.py#L1-3"),
+        ("gitea", "src/commit/abc/api/main.py#L1-L3"),
+        ("bitbucket", "src/abc/api/main.py#lines-1:3"),
+        ("github", "blob/abc/api/main.py#L1-L3"),
+    ],
+)
+def test_checkout_forge_overrides_host_for_subfolders(
+    tmp_path: Path, kind: str, suffix: str
+) -> None:
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    subprocess.run(
+        ["git", "-C", str(tmp_path), "remote", "add", "origin", "git@git.example.com:o/r.git"],
+        check=True,
+    )
+    (tmp_path / "api").mkdir()
+    (tmp_path / ".glowfin.toml").write_text(f'[links]\nforge = "{kind}"\n')
+    user_config_path().write_text('[links]\nforge = "gitea"\n')
+    forge = forge_for(str(tmp_path / "api"))
+    assert forge is not None and forge.kind == kind
+    assert permalink(forge, "abc", "main.py", 1, 3) == f"https://git.example.com/o/r/{suffix}"
 
-    from glowfin.utils.links import forge_for
+
+def test_forge_uses_checkout_instead_of_working_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".glowfin.toml").write_text('[links]\nforge = "gitlab"\n')
+    repo = tmp_path / "repo"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    subprocess.run(
+        ["git", "-C", str(repo), "remote", "add", "origin", "git@github.com:o/r.git"], check=True
+    )
+    assert forge_for(str(repo)) == Forge("https://github.com/o/r", "github")
+    (repo / ".glowfin.toml").write_text('[links]\nforge = "unknown"\n')
+    assert forge_for(str(repo)) == Forge("https://github.com/o/r", "github")
+    user_config_path().write_text('[links]\nforge = "bitbucket"\n')
+    assert forge_for(str(repo)) == Forge("https://github.com/o/r", "github")
+    (repo / ".glowfin.toml").write_text('[links]\nforge = "gitlab"\n')
+    assert forge_for(str(repo)) == Forge("https://github.com/o/r", "gitlab")
+
+
+def test_user_forge_is_a_fallback_for_unknown_hosts(tmp_path: Path) -> None:
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    subprocess.run(
+        ["git", "-C", str(tmp_path), "remote", "add", "origin", "git@git.example.com:o/r.git"],
+        check=True,
+    )
+    user_config_path().write_text('[links]\nforge = "gitlab"\n')
+    assert forge_for(str(tmp_path)) == Forge("https://git.example.com/o/r", "gitlab")
+    (tmp_path / ".glowfin.toml").write_text('[links]\nforge = "forgejo"\n')
+    assert forge_for(str(tmp_path)) == Forge("https://git.example.com/o/r", "gitea")
+
+
+def test_permalinks_of_a_subfolder_index_start_at_the_checkout_root(tmp_path: Path) -> None:
 
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     subprocess.run(

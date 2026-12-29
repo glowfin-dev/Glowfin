@@ -106,7 +106,7 @@ def drift(
     settings = _drift_settings()
     min_confidence = min_confidence or settings.min_confidence
     fail_on = fail_on or settings.fail_on
-    reporter, root = asyncio.run(_drift_report(path, repo, no_llm))
+    reporter, root = asyncio.run(_drift_report(path, repo, no_llm, baseline=baseline))
     reporter.min_confidence = min_confidence
     if dismiss:
         already = {f.fingerprint for f in reporter.findings if f.suppressed}
@@ -170,9 +170,12 @@ def _drift_settings() -> Any:
     return get_config().drift
 
 
-async def _drift_report(path: str, repo: str | None, no_llm: bool) -> tuple[Any, Path]:
+async def _drift_report(
+    path: str, repo: str | None, no_llm: bool, *, baseline: Path | None = None
+) -> tuple[Any, Path]:
     from glowfin.drift.reporter import DriftReporter
 
+    exclude = (baseline.resolve(),) if baseline is not None else ()
     if no_llm and repo is None:
         from glowfin.config import get_config
         from glowfin.drift.runner import OfflineState, detect_drift
@@ -184,7 +187,9 @@ async def _drift_report(path: str, repo: str | None, no_llm: bool) -> tuple[Any,
             raise typer.Exit(1)
         record = RepoRecord(id="offline", name=root.name, source=str(root))
         with err.status("Checking the docs ..."):
-            run = await detect_drift(OfflineState(get_config(), root), record, llm=None)
+            run = await detect_drift(
+                OfflineState(get_config(), root), record, llm=None, exclude=exclude
+            )
         from glowfin.drift.docset import repo_dismissals
 
         reporter = DriftReporter(
@@ -221,7 +226,9 @@ async def _drift_report(path: str, repo: str | None, no_llm: bool) -> tuple[Any,
             spinner.update(f"{_DRIFT_STAGES.get(stage, stage)} ...")
 
         try:
-            reporter = await run_drift(state, record, use_llm=not no_llm, progress=progress)
+            reporter = await run_drift(
+                state, record, use_llm=not no_llm, progress=progress, exclude=exclude
+            )
         except (IndexOutdatedError, LLMUnavailableError) as exc:
             err.print(f"[red]{escape(str(exc))}[/red]")
             raise typer.Exit(1) from None
