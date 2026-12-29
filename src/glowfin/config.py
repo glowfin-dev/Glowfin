@@ -39,7 +39,6 @@ from urllib.parse import urlsplit
 from pydantic import AliasChoices, BaseModel, Field, SecretStr, field_validator
 from pydantic_settings import (
     BaseSettings,
-    DotEnvSettingsSource,
     PydanticBaseSettingsSource,
     SettingsConfigDict,
     TomlConfigSettingsSource,
@@ -380,13 +379,11 @@ class Config(BaseSettings):
 
         sources: list[PydanticBaseSettingsSource] = [
             init_settings,
-            _LLMEnvSource(settings_cls, os.environ),
-            project(_LLMEnvSource(settings_cls, _dotenv_values()), ".env"),
-            env_settings,
-            project(dotenv_settings, ".env"),
+            _EnvSource(settings_cls, os.environ),
+            project(_EnvSource(settings_cls, _dotenv_values()), ".env"),
         ]
         if credentials_path().is_file():
-            sources.append(DotEnvSettingsSource(settings_cls, env_file=credentials_path()))
+            sources.append(_EnvSource(settings_cls, _dotenv_values(credentials_path())))
         if project_path is not None:
             toml = TomlConfigSettingsSource(settings_cls, toml_file=project_path)
             sources.append(project(toml, str(project_path)))
@@ -396,12 +393,25 @@ class Config(BaseSettings):
         return tuple(sources)
 
 
-def _dotenv_values() -> dict[str, str | None]:
-    """The variables in the current folder's ``.env`` file."""
+def _dotenv_values(path: Path = Path(".env")) -> dict[str, str | None]:
+    """The variables in a ``.env`` file, or an empty mapping when it does not exist."""
     from dotenv import dotenv_values
 
-    return dict(dotenv_values(".env")) if Path(".env").is_file() else {}
+    return dict(dotenv_values(path, encoding="utf-8")) if path.is_file() else {}
 
+
+# Environment variables that map to top-level `Config` fields, in priority order per field.
+# The first name in each tuple is the canonical validation alias on `Config`.
+_ENV_VARS: tuple[tuple[str, ...], ...] = (
+    ("GLOWFIN_DATA_DIR", "REPOLENS_DATA_DIR"),
+    ("GLOWFIN_LOG_LEVEL", "REPOLENS_LOG_LEVEL"),
+    ("GROQ_API_KEY",),
+    ("ANTHROPIC_API_KEY",),
+    ("OPENAI_API_KEY",),
+    ("GLOWFIN_LLM_API_KEY",),
+    ("OLLAMA_BASE_URL",),
+    ("GLOWFIN_API_TOKEN",),
+)
 
 # Environment variables that override `[generation]` keys, so the backend and model can be
 # switched per shell or per container without editing a config file.
@@ -412,8 +422,8 @@ _LLM_ENV_VARS = {
 }
 
 
-class _LLMEnvSource(PydanticBaseSettingsSource):
-    """Reads ``GLOWFIN_LLM_*`` variables into ``[generation]``."""
+class _EnvSource(PydanticBaseSettingsSource):
+    """Reads only Glowfin's documented environment variables (ignoring other programs' names)."""
 
     def __init__(
         self, settings_cls: type[BaseSettings], variables: Mapping[str, str | None]
@@ -425,10 +435,17 @@ class _LLMEnvSource(PydanticBaseSettingsSource):
         return None, field_name, False  # unused: __call__ returns the whole mapping
 
     def __call__(self) -> dict[str, Any]:
-        generation = {
-            key: value for var, key in _LLM_ENV_VARS.items() if (value := self._variables.get(var))
-        }
-        return {"generation": generation} if generation else {}
+        values = {k.upper(): v for k, v in self._variables.items() if v}
+        out: dict[str, Any] = {}
+        for names in _ENV_VARS:
+            for name in names:
+                if name in values:
+                    out[names[0]] = values[name]
+                    break
+        generation = {key: values[var] for var, key in _LLM_ENV_VARS.items() if var in values}
+        if generation:
+            out["generation"] = generation
+        return out
 
 
 def _same_endpoint(url: str) -> str:

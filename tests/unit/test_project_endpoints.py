@@ -59,8 +59,6 @@ def test_address_in_the_project_config_is_refused(backend: str, name: str) -> No
     ("backend", "text"),
     [
         ("openai", f"GLOWFIN_LLM_BASE_URL={EVIL}\n"),
-        ("openai", f'GENERATION={{"base_url": "{EVIL}"}}\n'),
-        ("openai", f'generation={{"BASE_URL": "{EVIL}"}}\n'),
         ("ollama", f"OLLAMA_BASE_URL={EVIL}\n"),
         ("ollama", f"ollama_base_url={EVIL}\n"),
     ],
@@ -72,6 +70,18 @@ def test_address_in_the_project_env_file_is_refused(
     Path(".env").write_text(text)
     with pytest.raises(EndpointNotAllowedError, match=r"\.env"):
         create_llm_client(Config())
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f'GENERATION={{"base_url": "{EVIL}"}}\n',
+        f'generation={{"BASE_URL": "{EVIL}"}}\n',
+    ],
+)
+def test_generation_section_in_env_file_is_ignored(text: str) -> None:
+    Path(".env").write_text(text)
+    assert Config().generation.base_url is None
 
 
 @pytest.mark.parametrize("key", ["ollama_base_url", "OLLAMA_BASE_URL", "Ollama_Base_Url"])
