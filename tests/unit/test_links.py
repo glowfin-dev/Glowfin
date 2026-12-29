@@ -16,6 +16,9 @@ from glowfin.utils.links import Forge, editor_url, forge_kind, permalink, web_ur
         ("git@github.com:owner/repo.git", "https://github.com/owner/repo"),
         ("https://github.com/owner/repo.git", "https://github.com/owner/repo"),
         ("https://user:token@gitlab.com/group/sub/repo", "https://gitlab.com/group/sub/repo"),
+        ("http://gitea.local:3000/me/repo.git", "http://gitea.local:3000/me/repo"),
+        ("https://user:token@git.corp.com:8443/team/r.git", "https://git.corp.com:8443/team/r"),
+        ("git://git.corp.com:9418/team/r.git", "https://git.corp.com/team/r"),
         ("ssh://git@bitbucket.org:22/team/repo.git", "https://bitbucket.org/team/repo"),
         ("/srv/git/repo.git", None),
         ("", None),
@@ -42,6 +45,7 @@ def test_permalinks_per_forge() -> None:
     ("web", "kind"),
     [
         ("https://codeberg.org/o/r", "gitea"),
+        ("https://codeberg.org:443/o/r", "gitea"),
         ("https://gitea.com/o/r", "gitea"),
         ("https://forgejo.example.org/o/r", "gitea"),
         ("https://git.example.org/o/r", "other"),

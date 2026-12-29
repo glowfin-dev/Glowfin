@@ -29,15 +29,19 @@ class Forge:
 
 
 def web_url_from_remote(remote: str) -> str | None:
-    """The browsable https URL for a git remote URL, or ``None`` if it isn't a web host."""
+    """The browsable web URL for a git remote URL, or ``None`` if it isn't a web host."""
     remote = remote.strip()
     if not remote:
         return None
+    scheme = "https"
     if remote.startswith(("https://", "http://", "ssh://", "git://")):
-        rest = remote.split("://", 1)[1]
-        host_path = rest.split("@", 1)[-1]  # drop user[:token]@
-        host, _, path = host_path.partition("/")
-        host = host.split(":", 1)[0]  # drop :port (ssh ports aren't the web port)
+        transport, rest = remote.split("://", 1)
+        authority, _, path = rest.partition("/")
+        host = authority.rsplit("@", 1)[-1]  # drop user[:token]@
+        if transport in ("http", "https"):
+            scheme = transport
+        else:
+            host = host.split(":", 1)[0]  # SSH and git ports are not web ports
     else:
         match = _SCP_RE.match(remote)
         if not match:
@@ -46,11 +50,11 @@ def web_url_from_remote(remote: str) -> str | None:
     path = path.strip("/").removesuffix(".git")
     if not host or not path or "." not in host:
         return None
-    return f"https://{host}/{path}"
+    return f"{scheme}://{host}/{path}"
 
 
 def forge_kind(web_url: str) -> str:
-    host = web_url.split("://", 1)[-1].split("/", 1)[0].lower()
+    host = web_url.split("://", 1)[-1].split("/", 1)[0].partition(":")[0].lower()
     if host == "github.com" or host.startswith("github."):
         return "github"
     if "gitlab" in host:
