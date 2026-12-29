@@ -163,6 +163,21 @@ can't call it, and DNS-rebinding tricks are refused.
 |---|---|---|
 | `editor` | `"vscode"` | Where "Open in editor" links (web app) and clickable citations (CLI) open files: `vscode`, `cursor`, `windsurf`, `zed`, `idea`, `pycharm`, `sublime` or `none`. |
 
+### `[links]`
+
+| Key | Default | Purpose |
+|---|---|---|
+| `forge` | Detect from the host | Choose the citation link format: `github`, `gitlab`, `bitbucket` or `gitea` (also for Forgejo). |
+
+For example, if `git.example.com` runs GitLab, add this to `.glowfin.toml` at the root of
+the checkout, even when indexing a subfolder. The host and repository path still come from
+the Git remote named `origin`.
+
+```toml
+[links]
+forge = "gitlab"
+```
+
 ## Ignoring files
 
 `.glowfinignore` uses gitignore syntax and is applied before any file is read. What is always

@@ -14,6 +14,8 @@ from functools import lru_cache
 from pathlib import Path
 from urllib.parse import quote
 
+from glowfin.config import configured_forge
+
 _SCP_RE = re.compile(r"^(?:[\w.-]+@)?([\w.-]+):(?!//)(.+)$")  # git@github.com:owner/repo.git
 
 
@@ -62,9 +64,18 @@ def forge_kind(web_url: str) -> str:
     return "other"
 
 
-@lru_cache(maxsize=256)
 def forge_for(source: str) -> Forge | None:
-    """The forge of the checkout at ``source`` (from its ``origin`` remote), if any."""
+    """Cache Git metadata but pick up changes to the checkout's link settings."""
+    checkout = _checkout(str(Path(source).resolve()))
+    if checkout is None:
+        return None
+    web, root, prefix = checkout
+    return Forge(web, configured_forge(root) or forge_kind(web), prefix)
+
+
+@lru_cache(maxsize=256)
+def _checkout(source: str) -> tuple[str, Path, str] | None:
+    """Return the origin's web URL, checkout root and indexed folder's prefix."""
     try:
         result = subprocess.run(
             ["git", "-C", source, "config", "--get", "remote.origin.url"],
@@ -90,7 +101,10 @@ def forge_for(source: str) -> Forge | None:
         ).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         prefix = ""
-    return Forge(web, forge_kind(web), prefix)
+    root = Path(source)
+    for _ in Path(prefix).parts:
+        root = root.parent
+    return web, root, prefix
 
 
 def permalink(forge: Forge, commit: str, path: str, start: int, end: int | None = None) -> str:

@@ -322,7 +322,7 @@ def check_configuration() -> list[str]:
     page = (DOCS / "reference" / "configuration.md").read_text(encoding="utf-8")
     problems = []
     defaults = Config.model_construct()
-    for section in ("index", "retrieval", "generation", "drift", "server", "ui"):
+    for section in ("index", "retrieval", "generation", "drift", "server", "ui", "links"):
         heading = re.search(rf"^### `\[{section}\]`\n(.*?)(?=^### |^## |\Z)", page, re.S | re.M)
         if heading is None:
             problems.append(f"configuration.md: no section for [{section}]")
