@@ -20,7 +20,8 @@ import { RepoStatusDot } from "../components/repos/RepoStatusDot";
 import { ConfirmDialog } from "../components/ui/Dialog";
 import { Menu } from "../components/ui/Menu";
 import { useDeleteRepo, useRepos } from "../hooks/useRepos";
-import { api } from "../lib/api";
+import { useLastError } from "../hooks/useLastError";
+import { api, connectionErrorMessage } from "../lib/api";
 import { indexPercent, meaningSearch, shortSha } from "../lib/repos";
 import type { Repo } from "../lib/types";
 import { cn, formatEta, relativeTime } from "../lib/utils";
@@ -211,6 +212,7 @@ function RepoRow({ repo }: { repo: Repo }) {
 
 export function ReposPage() {
   const repos = useRepos();
+  const error = useLastError(repos, "repos");
   const { openDialog } = useShell();
   const list = repos.data ?? [];
 
@@ -234,7 +236,7 @@ export function ReposPage() {
       />
       <div className="mx-auto w-full max-w-[1240px] px-4 pb-16 pt-4 sm:px-6">
         <div className="max-w-3xl">
-          {repos.isLoading && (
+          {repos.isLoading && !error && (
             <div className="flex justify-center py-16">
               <Loader2
                 size={20}
@@ -243,10 +245,19 @@ export function ReposPage() {
               />
             </div>
           )}
-          {repos.isError && (
-            <p className="py-10 text-sm text-danger">
-              Couldn't load the repositories: {repos.error.message}
-            </p>
+          {error && (
+            <div className="flex flex-col items-center gap-3 py-10 text-center">
+              <p role="alert" className="text-sm text-danger">
+                Couldn't load the repositories: {connectionErrorMessage(error)}
+              </p>
+              <button
+                type="button"
+                onClick={() => void repos.refetch()}
+                className="btn-secondary"
+              >
+                Try again
+              </button>
+            </div>
           )}
           {repos.isSuccess && list.length === 0 && (
             <div className="flex flex-col items-center gap-3 rounded-2xl border border-dashed border-border-default px-6 py-16 text-center">

@@ -6,6 +6,8 @@ import { Navigate, Route, Routes, useParams } from "react-router-dom";
 import { AppShell } from "./components/shell/AppShell";
 import { TokenPrompt } from "./components/shell/TokenPrompt";
 import { useRepos } from "./hooks/useRepos";
+import { useLastError } from "./hooks/useLastError";
+import { connectionErrorMessage } from "./lib/api";
 import { readPref } from "./lib/storage";
 import { BriefsPage } from "./pages/BriefsPage";
 import { WelcomePage } from "./pages/WelcomePage";
@@ -47,14 +49,14 @@ const page = (element: ReactNode) => (
 /** "/": setup on first run, else the last repository opened (or the first one). */
 function Home() {
   const repos = useRepos();
-  if (repos.isLoading) return <Loading />;
-  if (repos.isError) {
+  const error = useLastError(repos, "repos");
+  if (error) {
     // Not a first run: the list couldn't be read (the server may want its token, see
     // TokenPrompt, or be down).
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
-        <p className="text-sm text-text-secondary">
-          Couldn&apos;t load your repositories: {repos.error.message}
+        <p role="alert" className="text-sm text-text-secondary">
+          Couldn&apos;t load your repositories: {connectionErrorMessage(error)}
         </p>
         <button
           type="button"
@@ -66,6 +68,7 @@ function Home() {
       </div>
     );
   }
+  if (repos.isLoading) return <Loading />;
   const list = repos.data ?? [];
   if (list.length === 0) return <Navigate to="/welcome" replace />;
   const last = readPref<string | null>("lastRepo", null);

@@ -16,9 +16,10 @@ what, how decisions are made, and how contributors take on more of the project.
 - **Users** run Glowfin. Bug reports, questions and ideas from users shape the project.
 - **Contributors** open issues, answer questions, review, write code or improve the docs. Anyone
   can be one; [CONTRIBUTING.md](/docs/project/contributing/) explains how.
-- **Reviewers** are contributors trusted to review code. They give `/lgtm` on pull requests (see
-  [Review and merging](/docs/project/contributing/#review-and-merging)) without needing write access, and
-  are listed under `[review] reviewers` in `.github/pilotfish.toml`.
+- **Reviewers** are contributors trusted to review code. They start the tests with `/test` and
+  give `/lgtm` on pull requests (see [Review and merging](/docs/project/contributing/#review-and-merging))
+  without needing write access, and are listed under `[review] reviewers` in
+  `.github/pilotfish.toml`.
 - **Maintainers** have write access. They triage issues, approve and merge pull requests, cut
   releases, handle security reports and Code of Conduct reports, and set the project's direction.
 
@@ -33,8 +34,8 @@ Both are code owners of the repository, so every pull request asks both for a re
 
 ## How decisions are made
 
-- **Everyday changes** are decided in pull requests: `/lgtm` from two people other than the
-  author (one for a maintainer's own pull request) and `/approve` from one maintainer.
+- **Everyday changes** are decided in pull requests: one `/lgtm` from someone other than the
+  author and one `/approve` from a maintainer.
 - **Larger changes** (new features, changes to the CLI, configuration or HTTP API, new
   dependencies, anything breaking) start as an issue. While the approach is open the issue is
   labelled `needs-decision`, and nobody can claim it.

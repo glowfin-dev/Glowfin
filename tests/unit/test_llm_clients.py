@@ -17,6 +17,7 @@ from pydantic import SecretStr
 from glowfin.config import Config
 from glowfin.generation.llm import create_llm_client
 from glowfin.generation.llm.anthropic import AnthropicClient
+from glowfin.generation.llm.ollama import OllamaClient
 from glowfin.generation.llm.openai import GroqClient, OpenAIClient, is_daily_limit
 
 
@@ -437,3 +438,132 @@ async def test_anthropic_temperature_goes_through_the_real_sdk() -> None:
         assert await client.complete(_HI) == "ok"
     assert sent == [0.0, None]
     assert client.usage.as_dict()["completion_tokens"] == 2
+
+
+# ----- Ollama backend -----
+
+
+def _install_ollama(
+    monkeypatch: pytest.MonkeyPatch,
+    lines: list[dict[str, Any]],
+    *,
+    status: int = 200,
+) -> list[dict[str, Any]]:
+    """Fake an Ollama ``/api/chat`` server via ``httpx.MockTransport``.
+
+    Patches ``httpx.AsyncClient.__init__`` so that every client created during the
+    test talks to an in-memory transport instead of the network.  Returns captured
+    request bodies for assertion.
+    """
+    captured: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(json.loads(request.content))
+        body = "\n".join(json.dumps(line) for line in lines) + "\n"
+        return httpx.Response(status, text=body)
+
+    _orig = httpx.AsyncClient.__init__
+
+    def _patched(self: Any, **kwargs: Any) -> None:
+        kwargs["transport"] = httpx.MockTransport(handler)
+        _orig(self, **kwargs)
+
+    monkeypatch.setattr(httpx.AsyncClient, "__init__", _patched)
+    return captured
+
+
+async def test_ollama_streams_text_and_records_usage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Streamed tokens are concatenated; usage is recorded from the final chunk."""
+    captured = _install_ollama(
+        monkeypatch,
+        [
+            {"message": {"content": "Hel"}, "done": False},
+            {"message": {"content": "lo"}, "done": False},
+            {
+                "message": {"content": ""},
+                "done": True,
+                "prompt_eval_count": 100,
+                "eval_count": 20,
+            },
+        ],
+    )
+    client = OllamaClient("http://localhost:11434/", "llama3.2")
+    assert await client.complete([{"role": "user", "content": "hi"}]) == "Hello"
+    assert client.last_usage.as_dict() == {
+        "prompt_tokens": 100,
+        "cached_tokens": 0,
+        "completion_tokens": 20,
+        "calls": 1,
+    }
+    req = captured[0]
+    assert req["model"] == "llama3.2"
+    assert req["stream"] is True
+    assert req["messages"] == [{"role": "user", "content": "hi"}]
+    assert "options" not in req
+
+
+async def test_ollama_prepends_system_message(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When *system* is passed, it appears as the first message in the payload."""
+    captured = _install_ollama(
+        monkeypatch,
+        [
+            {
+                "message": {"content": "ok"},
+                "done": True,
+                "prompt_eval_count": 10,
+                "eval_count": 2,
+            },
+        ],
+    )
+    client = OllamaClient("http://localhost:11434", "llama3.2")
+    assert (
+        await client.complete(
+            [{"role": "user", "content": "hi"}], system="Be brief."
+        )
+        == "ok"
+    )
+    messages = captured[0]["messages"]
+    assert messages[0] == {"role": "system", "content": "Be brief."}
+    assert messages[1] == {"role": "user", "content": "hi"}
+
+
+async def test_ollama_sends_temperature_option(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``options.temperature`` is included only when temperature is set."""
+    done_line = {
+        "message": {"content": "ok"},
+        "done": True,
+        "prompt_eval_count": 5,
+        "eval_count": 1,
+    }
+    captured = _install_ollama(monkeypatch, [done_line])
+    client = OllamaClient("http://localhost:11434", "llama3.2")
+    # Default: no temperature, no options key.
+    await client.complete([{"role": "user", "content": "a"}])
+    assert "options" not in captured[0]
+    # With temperature set, options.temperature is sent.
+    client.temperature = 0.7
+    await client.complete([{"role": "user", "content": "b"}])
+    assert captured[1]["options"] == {"temperature": 0.7}
+
+async def test_ollama_handles_missing_usage_counts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When ``prompt_eval_count`` / ``eval_count`` are absent, record zeros."""
+    _install_ollama(
+        monkeypatch,
+        [{"message": {"content": "hi"}, "done": True}],
+    )
+    client = OllamaClient("http://localhost:11434", "llama3.2")
+    assert await client.complete([{"role": "user", "content": "hi"}]) == "hi"
+    assert client.last_usage.as_dict() == {
+        "prompt_tokens": 0,
+        "cached_tokens": 0,
+        "completion_tokens": 0,
+        "calls": 1,
+    }
