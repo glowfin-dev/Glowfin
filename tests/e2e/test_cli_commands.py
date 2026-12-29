@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import stat
 import sys
@@ -437,3 +438,68 @@ def test_a_branch_that_moved_updates_its_version(indexed: tuple[Any, str], tmp_p
     assert not Path(first["source"]).exists()
     names = [r["name"] for r in json.loads(run("list", "--json").stdout)]
     assert names.count("proj@main") == 1
+
+
+def _cp1252_stream() -> tuple[io.BytesIO, io.TextIOWrapper]:
+    raw = io.BytesIO()
+    return raw, io.TextIOWrapper(raw, encoding="cp1252", errors="strict", line_buffering=True)
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected_symbol", "expected_text", "expected_exit"),
+    [
+        (["glowfin", "list"], "●", "demo", 0),
+        (["glowfin", "index", "demo"], "✓", "demo", 0),
+        (["glowfin", "doctor", "--offline"], "✓", "Glowfin", 1),
+    ],
+)
+def test_main_reconfigures_cp1252_stdio_for_commands(
+    indexed: tuple[Any, str],
+    monkeypatch: pytest.MonkeyPatch,
+    argv: list[str],
+    expected_symbol: str,
+    expected_text: str,
+    expected_exit: int,
+) -> None:
+    """Redirected cp1252 streams (Windows pipes/files) must not crash on Unicode symbols."""
+    if argv[1] == "list":
+        monkeypatch.chdir("demo")
+    out_raw, out_stream = _cp1252_stream()
+    err_raw, err_stream = _cp1252_stream()
+    monkeypatch.setattr(sys, "stdout", out_stream)
+    monkeypatch.setattr(sys, "stderr", err_stream)
+    monkeypatch.setattr(sys, "argv", argv)
+
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main()
+    assert exc_info.value.code == expected_exit
+
+    out_stream.flush()
+    err_stream.flush()
+    stdout = out_raw.getvalue().decode("utf-8")
+    assert expected_symbol in stdout
+    assert expected_text in stdout
+    assert out_stream.encoding.lower() == "utf-8"
+    assert err_stream.encoding.lower() == "utf-8"
+
+
+def test_main_reconfigures_cp1252_stdio_for_error_panel(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The fallback error panel uses `✗` and must also print cleanly on cp1252 streams."""
+    out_raw, out_stream = _cp1252_stream()
+    err_raw, err_stream = _cp1252_stream()
+    monkeypatch.setattr(sys, "stdout", out_stream)
+    monkeypatch.setattr(sys, "stderr", err_stream)
+    monkeypatch.setattr(cli, "app", lambda: (_ for _ in ()).throw(RuntimeError("boom")))
+
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main()
+
+    assert exc_info.value.code == 1
+    out_stream.flush()
+    err_stream.flush()
+    stdout = out_raw.getvalue().decode("utf-8")
+    assert "✗" in stdout
+    assert "boom" in stdout
+    assert "Traceback" not in stdout

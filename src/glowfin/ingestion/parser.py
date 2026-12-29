@@ -607,8 +607,8 @@ class _Extractor:
         table = target.child_by_field_name("table")
         definition = self._make(outer, inner, self._text(name), kind, parent)
         if table is not None:
-            owner = self._text(table)
-            definition.parent = f"{definition.parent}.{owner}" if definition.parent else owner
+            # A table function is absolute (`M.inner`), even inside another function (#220).
+            definition.parent = self._text(table)
         return definition, inner
 
     def _go_receiver(self, node: Node) -> str:

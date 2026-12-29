@@ -116,6 +116,7 @@ class SentenceStream:
     gaps: list[str] = field(default_factory=list)  # "Not shown" notes, released at the end
     dropped: list[DroppedSentence] = field(default_factory=list)
     stats: StreamStats = field(default_factory=StreamStats)
+    cut: bool = False  # an unfinished last sentence was left out
     _done: int = 0  # sentences of `text` already decided
 
     def feed(self, token: str) -> list[str]:
@@ -141,6 +142,7 @@ class SentenceStream:
             last = sentences[-1].text.rstrip().rstrip(")］]）」』”’»\"'*")
             if not last.endswith(tuple(SENTENCE_ENDS)):
                 sentences.pop()
+                self.cut = True
         released = self._decide([s.raw for s in sentences[self._done :]])
         if self.kept:  # notes only accompany an answer; alone they mean "not found"
             notes = [g for g in self.gaps if self._about_the_question(g)]

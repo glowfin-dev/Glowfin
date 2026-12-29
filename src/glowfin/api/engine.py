@@ -807,7 +807,9 @@ async def answer_events(
         if llm.notice:
             notices.append(llm.notice)
             llm.notice = None
-        if truncated and not (stream.is_not_found or stream.only_gaps):
+        searchable = stream.is_not_found or (stream.only_gaps and not stream.cut)
+        retryable = stream.dropped and not stream.kept and attempt < attempts
+        if truncated and not searchable and not retryable:
             message = "The answer was cut off at the token limit."
             if generation.llm_backend != "ollama":
                 message += " Raise max_answer_tokens or lower reasoning_effort."
@@ -819,7 +821,7 @@ async def answer_events(
                 return
         if stream.kept:
             break
-        if stream.is_not_found or stream.only_gaps:
+        if searchable:
             names = stream.look_for or ([stream.missing] if stream.missing else [])
             if names and not followed_up:
                 followed_up = True
