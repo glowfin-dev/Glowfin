@@ -1122,6 +1122,8 @@ class _Extractor:
             # Perl: `$obj->greet(...)`, `Foo->new`. The invocant is the qualifier; symbols
             # linking decides whether it names a known package (see storage/symbols).
             name = self._text(call.child_by_field_name("method"))
+            if name.startswith("$"):
+                return "", ""  # The method name is only known at runtime.
             qualifier = self._text(call.child_by_field_name("invocant")).replace("::", ".")
         elif callee is call:  # name/object stored as fields on the call (Java, PHP, Ruby)
             name_node = call.child_by_field_name("name") or call.child_by_field_name("method")

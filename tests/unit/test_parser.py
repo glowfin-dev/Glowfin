@@ -265,6 +265,11 @@ Foo::helper("x");
     assert ("helper", "Foo") in references
 
 
+def test_perl_dynamic_method_is_not_a_named_call(parser: TreeSitterParser) -> None:
+    parsed = parser.parse_file("Foo.pm", "$self->$handler(1);", "perl")
+    assert "handler" not in {ref.name for ref in parsed.references}
+
+
 def test_perl_nested_package_parenless_call_and_block_scope(parser: TreeSitterParser) -> None:
     source = """\
 package Zoo::Dog;
