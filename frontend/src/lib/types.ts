@@ -16,7 +16,14 @@ export interface Repo {
   updated_at: string;
   /** Browsable URL of the `origin` remote, when it is a web host. */
   web_url?: string | null;
-  forge?: "github" | "gitlab" | "bitbucket" | "gitea" | "other" | null;
+  forge?:
+    | "github"
+    | "gitlab"
+    | "bitbucket"
+    | "gitea"
+    | "azure"
+    | "other"
+    | null;
   /** Latest indexing event while the repo is being indexed (also while a ready repo is still
    * being embedded). */
   progress?: IndexProgressEvent | null;
