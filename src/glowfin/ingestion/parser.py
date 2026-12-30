@@ -936,7 +936,97 @@ class _Extractor:
             return
         name, qualifier = self._callee_parts(callee, node)
         if name:
+            if (
+                self.grammar == "rust"
+                and callee.type == "identifier"
+                and self._rust_local(node, name)
+            ):
+                return
+            # Keep Rust paths distinct from object methods with the same qualifier.
+            if self.grammar == "rust" and callee.type == "scoped_identifier" and qualifier:
+                qualifier += "::"
             self.references.append(Reference(name, qualifier, node.start_point[0] + 1))
+
+    def _rust_binds(self, pattern: Node | None, name: str) -> bool:
+        if pattern is None:
+            return False
+        if pattern.type in {"identifier", "shorthand_field_identifier"}:
+            return self._text(pattern) == name
+        if pattern.type not in {
+            "tuple_pattern",
+            "tuple_struct_pattern",
+            "struct_pattern",
+            "field_pattern",
+            "slice_pattern",
+            "reference_pattern",
+            "ref_pattern",
+            "mut_pattern",
+            "captured_pattern",
+            "or_pattern",
+            "match_pattern",
+        }:
+            return False
+        excluded = [pattern.child_by_field_name(field) for field in ("type", "condition")]
+        field_name = pattern.child_by_field_name("name")
+        if field_name is not None and field_name.type != "shorthand_field_identifier":
+            excluded.append(field_name)
+        return any(
+            self._rust_binds(child, name)
+            for child in pattern.named_children
+            if child not in excluded
+        )
+
+    def _rust_local(self, node: Node, name: str) -> bool:
+        inner, scope = node, node.parent
+        while scope is not None:
+            if scope.type == "block":
+                for child in scope.named_children:
+                    if child == inner:
+                        break
+                    if child.type == "let_declaration":
+                        pattern = child.child_by_field_name("pattern")
+                        if self._rust_binds(pattern, name):
+                            return True
+            if scope.type == "for_expression" and inner == scope.child_by_field_name("body"):
+                if self._rust_binds(scope.child_by_field_name("pattern"), name):
+                    return True
+            if scope.type == "match_arm":
+                pattern = scope.child_by_field_name("pattern")
+                guard = pattern.child_by_field_name("condition") if pattern is not None else None
+                value = scope.child_by_field_name("value")
+                if (guard is not None and node.start_byte >= guard.start_byte) or (
+                    value is not None and node.start_byte >= value.start_byte
+                ):
+                    if self._rust_binds(pattern, name):
+                        return True
+            if scope.type in {"if_expression", "while_expression"}:
+                condition = scope.child_by_field_name("condition")
+                body = scope.child_by_field_name(
+                    "consequence" if scope.type == "if_expression" else "body"
+                )
+                in_body = inner == body
+                if condition is not None and (inner == condition or in_body):
+                    parts = (
+                        condition.named_children if condition.type == "let_chain" else [condition]
+                    )
+                    for part in parts:
+                        if (
+                            part.type == "let_condition"
+                            and (in_body or part.end_byte <= node.start_byte)
+                            and self._rust_binds(part.child_by_field_name("pattern"), name)
+                        ):
+                            return True
+            if scope.type in {"function_item", "closure_expression"}:
+                parameters = scope.child_by_field_name("parameters")
+                if parameters is not None:
+                    for parameter in parameters.named_children:
+                        pattern = parameter.child_by_field_name("pattern") or parameter
+                        if self._rust_binds(pattern, name):
+                            return True
+                if scope.type == "function_item":
+                    break
+            inner, scope = scope, scope.parent
+        return False
 
     def _solidity_reference(self, node: Node) -> None:
         """``f()``, ``token.f()``, ``new C()``, ``emit E()``, ``revert E()`` and modifiers. A
@@ -1083,9 +1173,36 @@ class _Extractor:
         qualifier = _WS_RE.sub("", qualifier).lstrip("$")[:80]
         return name, qualifier
 
+    def _rust_import(self, node: Node, prefix: list[str]) -> None:
+        if node.type == "scoped_use_list":
+            path = node.child_by_field_name("path")
+            items = node.child_by_field_name("list")
+            if path is not None and items is not None:
+                for item in items.named_children:
+                    self._rust_import(item, prefix + self._text(path).split("::"))
+            return
+        if node.type == "use_list":
+            for item in node.named_children:
+                self._rust_import(item, prefix)
+            return
+        alias = node.child_by_field_name("alias") if node.type == "use_as_clause" else None
+        path = node.child_by_field_name("path") if alias is not None else node
+        if path is None or path.type == "use_wildcard":
+            return
+        parts = prefix + self._text(path).split("::")
+        if parts[-1] == "self" and prefix:
+            parts.pop()
+        if len(parts) < 2 or parts[0] not in {"crate", "self", "super"}:
+            return
+        name = self._text(alias) if alias is not None else parts[-1]
+        if name != "_" and all(_IDENT_RE.fullmatch(part) for part in parts):
+            self.imports.append(Import(name, ".".join(parts[:-1]), parts[-1]))
+
     def _is_import(self, node: Node) -> bool:
         if self.grammar == "dart":
             return node.type in {"import_or_export", "part_directive"}
+        if self.grammar == "rust" and node.type == "use_declaration":
+            return True
         return node.type in {
             "import_statement",
             "import_from_statement",
@@ -1097,7 +1214,13 @@ class _Extractor:
         }
 
     def _import(self, node: Node) -> None:
-        if self.grammar == "python":
+        if self.grammar == "rust":
+            # shortcut: file-scope uses only, upgrade when imports can retain lexical scope.
+            if node.parent is not None and node.parent.type == "source_file":
+                argument = node.child_by_field_name("argument")
+                if argument is not None:
+                    self._rust_import(argument, [])
+        elif self.grammar == "python":
             self._python_import(node)
         elif self.grammar in {"javascript", "typescript", "tsx"}:
             self._js_import(node)

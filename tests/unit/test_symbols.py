@@ -296,6 +296,149 @@ def _resolved(table: SymbolTable, ref: RefRow) -> str | None:
     return f"{target.file}:{target.qualified_name}" if target else None
 
 
+def test_rust_use_paths_resolve_without_guessing(tmp_path: Path) -> None:
+    sources = {
+        "src/lib.rs": """\
+use crate::storage::index;
+use crate::storage::index as idx;
+use crate::storage::{other::{self, build as make}};
+use crate::missing::build as missing;
+use crate::storage::other::go as perform;
+use crate::storage::other::Foo as F;
+use std::fs;
+use external::thing;
+use crate::storage::*;
+mod inline { use crate::storage::index as hidden; }
+fn run() { index::build(); idx::build(); idx::sub::build(); idx::missing::build(); idx::ghost(); other::build(); F::new(); make(); missing(); perform(); }
+fn local() { use crate::storage::index as local; local::build(); }
+""",
+        "src/storage/index.rs": "pub fn build() {} mod nested { pub fn ghost() {} }",
+        "src/storage/index/sub.rs": "pub fn build() {}",
+        "src/storage/other/mod.rs": "pub fn build() {} pub fn go() {} struct Foo; impl Foo { fn new() {} }",
+    }
+    parser, chunker = TreeSitterParser(), SemanticChunker(merge_tokens=0, min_tokens=1)
+    store = SymbolStore("rust", tmp_path)
+    facts = []
+    for path, source in sources.items():
+        parsed = parser.parse_file(path, source, "rust")
+        if path == "src/lib.rs":
+            assert {i.name for i in parsed.imports} == {
+                "index",
+                "idx",
+                "other",
+                "make",
+                "missing",
+                "perform",
+                "F",
+            }
+        facts.append(file_symbols(parsed, chunker.chunk_file(parsed)))
+    store.replace_files(facts)
+    table = store.load()
+    refs = {(r.qualifier, r.name): r for r in table.refs}
+    for qualifier in ("index::", "idx::"):
+        assert _resolved(table, refs[qualifier, "build"]) == "src/storage/index.rs:build"
+    assert _resolved(table, refs["other::", "build"]) == "src/storage/other/mod.rs:build"
+    assert _resolved(table, refs["", "make"]) == "src/storage/other/mod.rs:build"
+    assert _resolved(table, refs["", "missing"]) is None
+    assert _resolved(table, refs["", "perform"]) == "src/storage/other/mod.rs:go"
+    assert _resolved(table, refs["idx.missing::", "build"]) is None
+    assert _resolved(table, refs["idx.sub::", "build"]) == "src/storage/index/sub.rs:build"
+    assert _resolved(table, refs["idx::", "ghost"]) is None
+    assert _resolved(table, refs["F::", "new"]) == "src/storage/other/mod.rs:Foo.new"
+    target = next(
+        d for d in table.defs if d.file == "src/storage/other/mod.rs" and d.name == "build"
+    )
+    assert any(ref.name == "make" for ref, _ in table.call_sites(target))
+    assert refs["", "make"].chunk_id in table.callers(target.chunk_id)  # type: ignore[arg-type]
+
+
+def test_rust_destructured_binding_does_not_link_import_alias(tmp_path: Path) -> None:
+    parser, chunker = TreeSitterParser(), SemanticChunker(merge_tokens=0, min_tokens=1)
+    sources = {
+        "src/lib.rs": "use crate::a::build as make;\nfn run() { make(); let (make, _) = (|| {}, 1); make(); }\n",
+        "src/a.rs": "pub fn build() {}\n",
+    }
+    store = SymbolStore("rust", tmp_path)
+    store.replace_files(
+        [
+            file_symbols(parsed, chunker.chunk_file(parsed))
+            for path, source in sources.items()
+            for parsed in [parser.parse_file(path, source, "rust")]
+        ]
+    )
+    table = store.load()
+    refs = [r for r in table.refs if r.name == "make"]
+    assert len(refs) == 1
+    assert _resolved(table, refs[0]) == "src/a.rs:build"
+
+
+def test_rust_relative_paths_and_cache_are_per_file() -> None:
+    table = SymbolTable(
+        [
+            _d("a/src/foo/child.rs", "build"),
+            _d("a/src/foo.rs", "foo"),
+            _d("b/src/foo/child.rs", "build"),
+            _d("a/src/sibling.rs", "build"),
+            _d("a/src/foo/nested/item.rs", "build"),
+        ],
+        [],
+        [],
+    )
+    assert table.module_files("crate.foo.child", "a/src/lib.rs") == ["a/src/foo/child.rs"]
+    assert table.module_files("crate::foo::child", "a/src/lib.rs") == ["a/src/foo/child.rs"]
+    assert table.module_files("crate.foo.child", "b/src/main.rs") == ["b/src/foo/child.rs"]
+    assert table.module_files("self.child", "a/src/foo.rs") == ["a/src/foo/child.rs"]
+    assert table.module_files("super.sibling", "a/src/foo/mod.rs") == ["a/src/sibling.rs"]
+    assert table.module_files("super.super.super.sibling", "a/src/foo/nested/item.rs") == [
+        "a/src/sibling.rs"
+    ]
+    assert table.module_files("super.sibling", "a/src/lib.rs") == []
+    assert table.module_files("self", "a/src/foo.rs") == ["a/src/foo.rs"]
+    assert table.imported_files("crate.foo", "child", "a/src/lib.rs") == {"a/src/foo/child.rs"}
+    assert table.imported_files("crate.foo", "child", "b/src/lib.rs") == {"b/src/foo/child.rs"}
+
+    refs = [
+        _r("a/src/foo.rs", "build", "child::"),
+        _r("a/src/foo/mod.rs", "build", "sibling::"),
+        _r("b/src/main.rs", "build", "child::"),
+    ]
+    table.refs.extend(refs)
+    table.imports[refs[0].file]["child"] = ("self", "child")
+    table.imports[refs[1].file]["sibling"] = ("super", "sibling")
+    table.imports[refs[2].file]["child"] = ("crate.foo", "child")
+    assert _resolved(table, refs[0]) == "a/src/foo/child.rs:build"
+    assert _resolved(table, refs[1]) == "a/src/sibling.rs:build"
+    assert _resolved(table, refs[2]) == "b/src/foo/child.rs:build"
+
+
+def test_rust_module_alias_does_not_capture_object_method(tmp_path: Path) -> None:
+    parser, chunker = TreeSitterParser(), SemanticChunker(merge_tokens=0, min_tokens=1)
+    store = SymbolStore("rust", tmp_path)
+    facts = []
+    for path, source in {
+        "src/lib.rs": (
+            "use crate::a as idx; struct Worker; impl Worker { fn build(&self) {} } "
+            "fn run(idx: Worker) { idx.build(); idx::build(); }"
+        ),
+        "src/a.rs": "pub fn build() {}",
+    }.items():
+        parsed = parser.parse_file(path, source, "rust")
+        facts.append(file_symbols(parsed, chunker.chunk_file(parsed)))
+    store.replace_files(facts)
+    table = store.load()
+    method, path = table.refs
+    assert method.qualifier == "idx"
+    assert path.qualifier == "idx::"
+    assert table.resolve(method) is None
+    assert _resolved(table, path) == "src/a.rs:build"
+
+
+def test_rust_unimported_calls_keep_legacy_resolution() -> None:
+    table = SymbolTable([_d("src/a.rs", "build")], [], [])
+    assert _resolved(table, _r("src/lib.rs", "build", "worker")) == "src/a.rs:build"
+    assert _resolved(table, _r("src/lib.rs", "build", "module::")) == "src/a.rs:build"
+
+
 def test_go_builtins_and_other_modules_are_not_this_repositorys_code() -> None:
     table = SymbolTable(
         [

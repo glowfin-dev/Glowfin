@@ -23,7 +23,7 @@ import sqlite3
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from glowfin.languages import EXTENSION_LANGUAGES
@@ -141,7 +141,8 @@ _GO_RECEIVER_RE = re.compile(r"func\s*\(\s*(\w+)\s+\*?\s*(\w+)")
 _RECEIVER_FAMILIES = frozenset({"go", "python", "js", "rust"})
 # Languages whose bare calls reach only their own module's names, imported names and (Go) their
 # package's, and whose imports the parser records. Elsewhere (C, Rust, Java's inherited methods,
-# Ruby, PHP) a name defined once in the repository is still followed.
+# Ruby, PHP) a name defined once in the repository is still followed; Rust also resolves explicit
+# intra-crate imports.
 _IMPORT_FAMILIES = frozenset({"go", "python", "js"})
 _JS_EXTENSIONS = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".mts", ".cjs", ".cts")
 # Callers scanned per name; a name referenced more often than this is too generic to follow.
@@ -297,6 +298,11 @@ class SymbolTable:
         self.imports: dict[str, dict[str, tuple[str, str]]] = defaultdict(dict)
         for file, name, module, original in imports:
             self.imports[file][name] = (module, original)
+        for r in refs:
+            if _language_family(r.file) == "rust" and not r.qualifier:
+                binding = self.imports.get(r.file, {}).get(r.name)
+                if binding is not None and binding[1] and binding[1] != r.name:
+                    self.refs_by_name[binding[1]].append(r)
         self._opens: dict[str, list[tuple[str, int, int]]] = defaultdict(list)
         for file, module, start, end in opens:
             self._opens[file].append((module, start, end))
@@ -461,6 +467,41 @@ class SymbolTable:
         if _language_family(ref.file) == "solidity":
             return self._solidity_resolve(ref)
         family = _language_family(ref.file)
+        rust_path = family == "rust" and ref.qualifier.endswith("::")
+        if rust_path:
+            ref = replace(ref, qualifier=ref.qualifier.removesuffix("::"))
+        if family == "rust" and (rust_path or not ref.qualifier):
+            root = ref.qualifier.split(".", 1)[0] if ref.qualifier else ref.name
+            binding = self.imports.get(ref.file, {}).get(root)
+            if binding is not None:
+                module, original = binding
+                if ref.qualifier:
+                    suffix = ref.qualifier.partition(".")[2]
+                    path = f"{module}.{original}" + (f".{suffix}" if suffix else "")
+                    rust_files = set(self.module_files(path, ref.file))
+                else:
+                    rust_files = self.imported_files(module, original, ref.file) or set()
+                wanted = ref.name if ref.qualifier else original
+                parent = ""
+                if ref.qualifier and not rust_files and "." not in ref.qualifier:
+                    parents = self.module_files(module, ref.file)
+                    types = [
+                        d
+                        for d in self.by_name.get(original, [])
+                        if d.file in parents and d.kind in _TYPE_KINDS and not d.parent
+                    ]
+                    if len(types) == 1:
+                        rust_files = {types[0].file}
+                        parent = original
+                found = [
+                    d
+                    for d in self.by_name.get(wanted, [])
+                    if d.file in rust_files
+                    and _language_family(d.file) == "rust"
+                    and d.parent == parent
+                    and (parent or d.kind != "method")
+                ]
+                return found[0] if len(found) == 1 else None
         candidates = _same_language(self.by_name.get(ref.name, []), ref.file)
         if family == "dart" and len(candidates) > 1:
             candidates = prefer_dart_classes(candidates)
@@ -476,7 +517,7 @@ class SymbolTable:
         if ref.qualifier in _SELF_NAMES:  # `self.run()`; not `self.items.append()`
             same = [d for d in candidates if d.file == ref.file]
             return same[0] if len(same) == 1 else None
-        imported = self.imports.get(ref.file, {})
+        imported = {} if family == "rust" else self.imports.get(ref.file, {})
         if ref.qualifier:
             if root in imported:
                 files = self.imported_files(*imported[root], ref.file)
@@ -683,7 +724,9 @@ class SymbolTable:
         key = (
             module,
             original,
-            from_file if module.startswith(".") or _language_family(from_file) == "dart" else "",
+            from_file
+            if module.startswith(".") or _language_family(from_file) in {"dart", "rust"}
+            else "",
         )
         if key in self._imported_cache:
             return self._imported_cache[key]
@@ -764,7 +807,9 @@ class SymbolTable:
         """Files in this repository that an import of ``module`` from ``from_file`` refers to."""
         key = (
             module,
-            from_file if module.startswith(".") or _language_family(from_file) == "dart" else "",
+            from_file
+            if module.startswith(".") or _language_family(from_file) in {"dart", "rust"}
+            else "",
         )
         if key in self._module_cache:
             return self._module_cache[key]
@@ -776,6 +821,47 @@ class SymbolTable:
         if not module:
             return []
         base_dir = posixpath.dirname(from_file)
+        if _language_family(from_file) == "rust":
+            parts = module.replace("::", ".").split(".")
+            if parts[0] not in {"crate", "self", "super"} or not all(
+                re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", part) for part in parts
+            ):
+                return []
+            # shortcut: conventional src layouts only, upgrade when Cargo target paths are indexed.
+            folders = from_file.split("/")[:-1]
+            if "src" not in folders:
+                return []
+            root = "/".join(folders[: len(folders) - folders[::-1].index("src")])
+            stem = posixpath.splitext(from_file)[0]
+            current = (
+                base_dir
+                if posixpath.basename(from_file) in {"lib.rs", "main.rs", "mod.rs"}
+                else stem
+            )
+            if parts[0] == "crate":
+                target = root
+                parts = parts[1:]
+            else:
+                target = current
+                if parts[0] == "self":
+                    parts = parts[1:]
+                while parts and parts[0] == "super":
+                    if target == root:
+                        return []
+                    target = posixpath.dirname(target)
+                    parts = parts[1:]
+            if any(part in {"crate", "self", "super"} for part in parts):
+                return []
+            if not parts and module == "self":
+                return [from_file] if from_file in self.files else []
+            target = posixpath.join(target, *parts)
+            candidates = (
+                [f"{target}/lib.rs", f"{target}/main.rs"]
+                if target == root
+                else [f"{target}.rs", f"{target}/mod.rs"]
+            )
+            found = [file for file in candidates if file in self.files]
+            return found if len(found) == 1 else []
         if _language_family(from_file) == "dart":
             if module.startswith("dart:"):
                 return []
@@ -864,8 +950,13 @@ class SymbolTable:
                         type_lines[(owner.file, owner.start)].add((ref.file, ref.line))
                 if target.kind in _TYPE_KINDS:
                     type_lines[(target.file, target.start)].add((ref.file, ref.line))
-            if ref.qualifier and ref.qualifier[:1].isupper():
-                owner = self._type_named(ref.qualifier.split(".", 1)[0].split("(", 1)[0], ref.file)
+            qualifier = (
+                ref.qualifier.removesuffix("::")
+                if _language_family(ref.file) == "rust"
+                else ref.qualifier
+            )
+            if qualifier and qualifier[:1].isupper():
+                owner = self._type_named(qualifier.split(".", 1)[0].split("(", 1)[0], ref.file)
                 if owner is not None and owner.file != ref.file:
                     type_lines[(owner.file, owner.start)].add((ref.file, ref.line))
         for key, lines in type_lines.items():

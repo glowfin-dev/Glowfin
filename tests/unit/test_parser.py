@@ -354,6 +354,133 @@ public enum Policy {
     assert "Policy.PLAIN" not in defs  # a plain constant isn't a definition
 
 
+def test_rust_use_imports_are_file_scoped(parser: TreeSitterParser) -> None:
+    parsed = parser.parse_file(
+        "src/lib.rs",
+        "use crate::storage::{index as idx, other::{self, build as make}};\n"
+        "use std::fs; use crate::storage::*;\n"
+        "mod nested { use crate::storage::hidden; }\n"
+        "fn f() { use crate::storage::local; }\n",
+        "rust",
+    )
+    assert {(i.name, i.module, i.original) for i in parsed.imports} == {
+        ("idx", "crate.storage", "index"),
+        ("other", "crate.storage", "other"),
+        ("make", "crate.storage.other", "build"),
+    }
+
+
+def test_rust_local_values_shadow_bare_calls(parser: TreeSitterParser) -> None:
+    parsed = parser.parse_file(
+        "src/lib.rs",
+        """\
+use crate::a::build as make;
+fn parameter(make: fn()) { make(); }
+fn local() {
+    make();
+    let make = make();
+    make();
+}
+fn closure() { let f = |make: fn()| make(); }
+fn block() {
+    { let make = || {}; make(); }
+    make();
+}
+fn outer(make: fn()) { fn inner() { make(); } }
+""",
+        "rust",
+    )
+    assert [(r.name, r.line) for r in parsed.references] == [
+        ("make", 4),
+        ("make", 5),
+        ("make", 11),
+        ("make", 13),
+    ]
+
+
+def test_rust_destructured_bindings_and_control_flow_scopes(parser: TreeSitterParser) -> None:
+    source = """\
+use crate::a::build as make;
+fn parameter((make, _): (fn(), i32)) { make(); }
+fn closure() { let f = |(make, _): (fn(), i32)| make(); }
+fn local() {
+    make();
+    let (make, _) = (make(), 1);
+    make();
+}
+fn loops() {
+    for make in make() { make(); }
+    make();
+}
+fn matches(x: Option<fn()>) {
+    match x { Some(make) if make() => make(), _ => make() };
+    make();
+}
+fn conditions() {
+    if let Some(make) = make() { make(); } else { make(); }
+    while let Some(make) = make() { make(); }
+    make();
+}
+fn labels(x: Foo) {
+    match x { make { other: value } => make(), Foo { make: value } => make(), path::make => make() };
+}
+fn fields(x: Foo) {
+    let Foo { field: make, other, .. } = x;
+    make(); other();
+}
+fn chain() {
+    if let Some(make) = make() && make() { make(); } else { make(); }
+    while let Some(make) = make() && make() { make(); }
+    make();
+}
+"""
+    refs = [(r.name, r.line) for r in parser.parse_file("src/lib.rs", source, "rust").references]
+    assert refs == [
+        ("make", 5),
+        ("make", 6),
+        ("make", 10),
+        ("make", 11),
+        ("make", 14),
+        ("make", 15),
+        ("make", 18),
+        ("make", 18),
+        ("make", 19),
+        ("make", 20),
+        ("make", 23),
+        ("make", 23),
+        ("make", 23),
+        ("make", 30),
+        ("make", 30),
+        ("make", 31),
+        ("make", 32),
+    ]
+
+
+def test_rust_let_chain_bindings_are_sequential(parser: TreeSitterParser) -> None:
+    source = """\
+fn f() {
+    if let Some(make) = make() && make() && let Some(next) = next() && next() {
+        make(); next();
+    } else { make(); next(); }
+    make(); next();
+}
+"""
+    refs = [(r.name, r.line) for r in parser.parse_file("src/lib.rs", source, "rust").references]
+    assert refs == [("make", 2), ("next", 2), ("make", 4), ("next", 4), ("make", 5), ("next", 5)]
+
+
+def test_rust_captured_patterns_bind_names(parser: TreeSitterParser) -> None:
+    source = """\
+fn f(x: Option<fn()>) {
+    let make @ _ = || {};
+    make();
+    match x { other @ Some(_) => other(), _ => other() };
+}
+"""
+    refs = [(r.name, r.line) for r in parser.parse_file("src/lib.rs", source, "rust").references]
+    assert refs == [("other", 4)]
+
+
 def test_rust_impls_are_named_by_the_implementing_type(parser: TreeSitterParser) -> None:
     source = """\
 struct Printer<W> { w: W }
