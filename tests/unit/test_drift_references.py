@@ -13,6 +13,7 @@ from glowfin.drift.history import History
 from glowfin.drift.references import check_references
 from glowfin.drift.runner import Workspace
 from glowfin.drift.statements import read_statements
+from glowfin.languages import EXTENSION_LANGUAGES
 
 PYPROJECT = '[project]\nname = "tool"\n\n[project.scripts]\ntool = "pkg.cli:main"\n'
 
@@ -120,6 +121,24 @@ def test_removed_flag_and_env_var(workspace: Workspace) -> None:
 def test_renamed_file_suggests_the_new_path(workspace: Workspace) -> None:
     assert _stale(workspace, "Run `scripts/run.sh`.") == [
         ("path", "scripts/run.sh", "scripts/start.sh", "high")
+    ]
+
+
+def test_a_renamed_file_is_stale_whatever_its_language(tmp_path: Path) -> None:
+    """Capital letters matter: `src/loader.kts` also passes for a folder, `src/Loader.kts` doesn't."""
+    (tmp_path / "src").mkdir()
+    for extension in EXTENSION_LANGUAGES:
+        text = f"one {extension}\ntwo {extension}\nthree {extension}\n"
+        (tmp_path / "src" / f"Loader{extension}").write_text(text)
+    _git(tmp_path, "init", "-q", ".")
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "-qm", "First version")
+    for extension in EXTENSION_LANGUAGES:
+        _git(tmp_path, "mv", f"src/Loader{extension}", f"src/Reader{extension}")
+    _git(tmp_path, "commit", "-qm", "Rename the loaders")
+    page = "\n\n".join(f"The loader is in `src/Loader{e}`." for e in EXTENSION_LANGUAGES)
+    assert _stale(Workspace.open(tmp_path), page) == [
+        ("path", f"src/Loader{e}", f"src/Reader{e}", "high") for e in EXTENSION_LANGUAGES
     ]
 
 

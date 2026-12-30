@@ -10,8 +10,26 @@ import type {
   StoredMessage,
 } from "./types";
 
+// Only paths with a reserved character use the extra colon. Leave items[1::2] alone.
+const MARKER_ESCAPE = /%(?:5B|5D|20|3A)/;
+const PATH_CHAR = /[^[\]\s:]/.source;
+export const CITATION_PATH = `(?:(?=${PATH_CHAR}*${MARKER_ESCAPE.source})${PATH_CHAR}+:|${PATH_CHAR}+)`;
+
 /** `[path/to/file.py:12-18]` or `[file.py:7]`, as the server writes citations. */
-export const CITATION_RE = /\[([^[\]\s:]+):(\d+)(?:-(\d+))?\]/g;
+export const CITATION_RE = new RegExp(
+  String.raw`\[(${CITATION_PATH}):(\d+)(?:-(\d+))?\]`,
+  "g",
+);
+
+/** Only marked paths use escapes. Old answers can contain literal %20. */
+export function decodeCitationPath(token: string): string {
+  if (!token.endsWith(":") || !MARKER_ESCAPE.test(token)) return token;
+  return token
+    .slice(0, -1)
+    .replace(/%(25|5B|5D|20|3A)/g, (_, hex: string) =>
+      String.fromCharCode(parseInt(hex, 16)),
+    );
+}
 
 export interface NumberedCitation {
   n: number;
@@ -47,7 +65,7 @@ export function numberCitations(
   const out: NumberedCitation[] = [];
   const seen = new Set<string>();
   for (const match of content.matchAll(CITATION_RE)) {
-    const file = match[1];
+    const file = decodeCitationPath(match[1]);
     const start = Number(match[2]);
     const end = match[3] ? Number(match[3]) : start;
     const key = citationKey(file, start, end);
@@ -83,7 +101,11 @@ export function splitSentences(content: string): Sentence[] {
     const keys: string[] = [];
     for (const m of text.matchAll(CITATION_RE)) {
       keys.push(
-        citationKey(m[1], Number(m[2]), m[3] ? Number(m[3]) : Number(m[2])),
+        citationKey(
+          decodeCitationPath(m[1]),
+          Number(m[2]),
+          m[3] ? Number(m[3]) : Number(m[2]),
+        ),
       );
     }
     const plain = text
@@ -226,7 +248,8 @@ export function answerMarkdown(
 ): string {
   return content.replace(
     CITATION_RE,
-    (_m, file: string, s: string, e?: string) => {
+    (_m, token: string, s: string, e?: string) => {
+      const file = decodeCitationPath(token);
       const start = Number(s);
       const end = e ? Number(e) : start;
       const label = citationLabel({ file, start, end });

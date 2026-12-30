@@ -21,16 +21,16 @@ import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from glowfin.generation.citation_paths import CITATION_RE as CITATION_RE
+from glowfin.generation.citation_paths import decode_path, encode_path, path_pattern
 from glowfin.utils.logger import get_logger
 
 logger = get_logger("generation.validator")
 
-# Matches a citation span like [src/pkg/router.py:42-67] or [main.go:10] (single line).
-CITATION_RE = re.compile(r"\[([^\[\]\s:]+):(\d+)(?:-(\d+))?\]")
 _WORD_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _FENCE_RE = re.compile(r"```.*?(?:```|$)", re.S)
 _LIST_MARKER_RE = re.compile(r"^(?:[-*+]|\d+[.)])\s+")
-_LEADING_CITES_RE = re.compile(r"^(?:\s*\[[^\[\]\s:]+:\d+(?:-\d+)?\][\s,;.、，；،؛。！？।॥؟۔｡]*)+")
+_LEADING_CITES_RE = re.compile(rf"^(?:\s*{CITATION_RE.pattern}[\s,;.、，；،؛。！？।॥؟۔｡]*)+")
 # Keep punctuation runs together so a following citation attaches to the whole sentence.
 SENTENCE_ENDS = ".!?。！？।॥؟۔｡"
 _BOUNDARY_RE = re.compile(r"[.!?](?=\s|[*）」』”»«“\"])|[。！？।॥؟۔｡][!?。！？।॥؟۔｡]*")
@@ -164,8 +164,9 @@ def _split_line(line: str) -> list[str]:
 
 _BRACKET_GROUP_RE = re.compile(r"[\[【]([^\[\]【】\n]{1,400})[\]】]")
 _DASHES = "\u2010\u2011\u2012\u2013\u2014\u2212"
+_PART_PATH = path_pattern(r"[^\s:：,;]")
 _CITATION_PART_RE = re.compile(
-    rf"^\s*([^\s:：,;]+)\s*[:：]\s*L?(\d+)\s*(?:[-{_DASHES}]\s*L?(\d+))?\s*$"
+    rf"^\s*({_PART_PATH})\s*[:：]\s*L?(\d+)\s*(?:[-{_DASHES}]\s*L?(\d+))?\s*$"
 )
 
 
@@ -276,10 +277,12 @@ class ValidationResult:
         """Explain the problems to the model so a retry can fix them."""
         lines = ["Your previous answer failed the citation check:"]
         for cit in self.invalid_citations:
-            lines.append(f"- [{cit.file}:{cit.start}-{cit.end}] does not exist in the repository.")
+            lines.append(
+                f"- [{encode_path(cit.file)}:{cit.start}-{cit.end}] does not exist in the repository."
+            )
         for cit in self.out_of_context:
             lines.append(
-                f"- [{cit.file}:{cit.start}-{cit.end}] cites lines that are not in the excerpts."
+                f"- [{encode_path(cit.file)}:{cit.start}-{cit.end}] cites lines that are not in the excerpts."
             )
         for sentence in self.uncited_sentences[:5]:
             lines.append(f'- This sentence has no citation: "{sentence}"')
@@ -308,7 +311,7 @@ def parse_citations(answer_text: str) -> list[Citation]:
     seen: set[tuple[str, int, int]] = set()
     citations: list[Citation] = []
     for match in CITATION_RE.finditer(answer_text):
-        file = match.group(1)
+        file = decode_path(match.group(1))
         start = int(match.group(2))
         end = int(match.group(3)) if match.group(3) else start
         key = (file, start, end)

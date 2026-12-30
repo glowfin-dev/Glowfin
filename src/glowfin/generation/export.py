@@ -6,7 +6,7 @@ import re
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
-from glowfin.generation.validator import CITATION_RE
+from glowfin.generation.citation_paths import CITATION_RE, decode_path, display_citations
 from glowfin.utils.links import Forge, permalink
 
 if TYPE_CHECKING:
@@ -16,10 +16,10 @@ if TYPE_CHECKING:
 def link_citations(text: str, forge: Forge | None, commit: str | None) -> str:
     """Replace ``[path:10-12]`` citations with Markdown links to those lines."""
     if forge is None or not commit:
-        return text
+        return display_citations(text)
 
     def repl(m: re.Match[str]) -> str:
-        file, start = m.group(1), int(m.group(2))
+        file, start = decode_path(m.group(1)), int(m.group(2))
         end = int(m.group(3) or start)
         label = f"{file}:{start}" + (f"-{end}" if end != start else "")
         return f"[{label}]({permalink(forge, commit, file, start, end)})"

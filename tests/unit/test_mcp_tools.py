@@ -599,3 +599,19 @@ def test_every_tool_has_a_consistent_schema(tmp_path: Path) -> None:
     outside = {t.name for t in tools if t.open_world}  # an LLM or GitHub
     assert outside == {"ask", "check_statement", "locate_issue", "drift_report", "index_repository"}
     assert [t.name for t in tools if not t.read_only] == ["index_repository"]
+
+
+async def test_ask_displays_marked_paths_in_text_and_data(
+    code_repo: tuple[Engine, RepoRecord], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import glowfin.api.engine
+
+    engine, _ = code_repo
+    monkeypatch.setattr(
+        glowfin.api.engine,
+        "answer_events",
+        fake_answer(("token", {"text": "See [docs/a%20b::1]."})),
+    )
+    result = await Tools(engine).ask({"question": "How?"}, no_progress())
+    assert result.text.startswith("See [docs/a b:1].")
+    assert result.data is not None and result.data["answer"] == "See [docs/a b:1]."

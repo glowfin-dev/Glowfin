@@ -105,7 +105,7 @@ _STAND_INS = frozenset(
 # Languages whose values are often written without quotes. In the others, an unquoted value is an
 # expression. An unknown language counts as one of these.
 _CODE = frozenset(
-    "c cpp csharp dart go java javascript kotlin objc ocaml php python ruby rust sql swift "
+    "c cpp csharp dart go java javascript kotlin objc ocaml php python ruby rust solidity sql swift "
     "typescript notebook".split()
 )
 _WORD_RE = re.compile(r"v?\d{1,4}[a-z]?|[a-z0-9]{1,3}|[A-Za-z]?[a-z]+|[A-Z]+")

@@ -170,13 +170,15 @@ def mcp_tools() -> str:
 
 
 def languages() -> str:
-    from glowfin.ingestion.walker import DOC_EXTENSIONS, EXTENSION_LANGUAGES
+    from glowfin.ingestion.walker import DOC_EXTENSIONS
+    from glowfin.languages import EXTENSION_LANGUAGES
 
     names = {
         "python": "Python", "go": "Go", "javascript": "JavaScript", "typescript": "TypeScript",
         "rust": "Rust", "c": "C", "cpp": "C++", "java": "Java", "ruby": "Ruby", "php": "PHP",
         "csharp": "C#", "kotlin": "Kotlin", "swift": "Swift", "objc": "Objective-C",
-        "bash": "Bash", "ocaml": "OCaml", "sql": "SQL", "dart": "Dart", "lua": "Lua", "zig": "Zig",
+        "bash": "Bash", "ocaml": "OCaml", "sql": "SQL", "dart": "Dart", "lua": "Lua",
+        "solidity": "Solidity", "zig": "Zig",
         "markdown": "Markdown", "rst": "reStructuredText", "toml": "TOML", "yaml": "YAML",
         "json": "JSON", "ini": "INI",
     }  # fmt: skip
@@ -322,7 +324,7 @@ def check_configuration() -> list[str]:
     page = (DOCS / "reference" / "configuration.md").read_text(encoding="utf-8")
     problems = []
     defaults = Config.model_construct()
-    for section in ("index", "retrieval", "generation", "drift", "server", "ui"):
+    for section in ("index", "retrieval", "generation", "drift", "server", "ui", "links"):
         heading = re.search(rf"^### `\[{section}\]`\n(.*?)(?=^### |^## |\Z)", page, re.S | re.M)
         if heading is None:
             problems.append(f"configuration.md: no section for [{section}]")

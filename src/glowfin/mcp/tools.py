@@ -545,6 +545,7 @@ class Tools:
 
     async def ask(self, args: dict[str, Any], progress: Progress) -> ToolResult:
         from glowfin.api.engine import Focus, answer_events
+        from glowfin.generation.citation_paths import display_citations
 
         state, record = await self.engine.repo(args.get("repo"))
         question = str(args["question"]).strip()
@@ -578,7 +579,7 @@ class Tools:
                 usage = data
             elif kind == "error":
                 error = data
-        answer = "".join(text).strip()
+        answer = display_citations("".join(text).strip())
         if error is not None and not answer:
             if error.get("type") == "not_found":
                 return ToolResult(

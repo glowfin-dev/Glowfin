@@ -71,6 +71,7 @@ from glowfin.drift.values import (
 )
 from glowfin.generation.prompt import ContextExcerpt, select_context
 from glowfin.generation.redact import redact_excerpts
+from glowfin.languages import CODE_SUFFIXES, any_suffix
 from glowfin.retrieval.router import is_test_path
 from glowfin.utils.files import OutsideRepoError, repo_file
 from glowfin.utils.logger import get_logger
@@ -728,8 +729,8 @@ async def _anchor_hits(store: Any, anchors: list[str]) -> tuple[list[IndexChunk]
 
 _SECTION_CHUNKS = 2
 _FILE_NAME_RE = re.compile(
-    r"(?<![\w/.-])((?:[\w.-]+/)*[\w-]+\.(?:py|go|rs|ts|tsx|js|jsx|mjs|java|kt|rb|php|cs|c|h|cc|"
-    r"cpp|hpp|swift|scala|sh|dart|m|ml|mli))(?![\w/-])"
+    r"(?<![\w/.-])((?:[\w.-]+/)*[\w-]+\."
+    rf"{any_suffix(CODE_SUFFIXES | {'scala'})})(?![\w/-])"
 )
 
 

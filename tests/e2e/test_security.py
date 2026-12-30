@@ -127,6 +127,44 @@ async def test_the_token_cookie_is_secure_over_https(tmp_path: Path) -> None:
         assert "secure" in signed_in.headers["set-cookie"].lower()
 
 
+async def test_base64_tokens_work_with_cookie_and_query_login(tmp_path: Path) -> None:
+    token = "3q2+7w/="
+    app = _app(tmp_path, api_token=SecretStr(token))
+    async with _client(app) as client:
+        signed_in = await client.post("/api/session", json={"token": token})
+        assert signed_in.status_code == 204
+        assert (await client.get("/api/repos")).status_code == 200
+    async with _client(app) as client:
+        login = await client.get(f"/?token={token}&view=home")
+        assert login.status_code == 303
+        assert login.headers["location"] == "/?view=home"
+        assert (await client.get("/api/repos")).status_code == 200
+    async with _client(app) as client:
+        login = await client.get("/?token=3q2%2B7w%2F%3D")
+        assert login.status_code == 303
+        assert login.headers["location"] == "/"
+        assert (await client.get("/api/repos")).status_code == 200
+    async with _client(app) as client:
+        bearer = await client.get("/api/repos", headers={"Authorization": f"Bearer {token}"})
+        assert bearer.status_code == 200
+
+
+async def test_unparseable_sibling_cookie_does_not_drop_token_cookie(tmp_path: Path) -> None:
+    token = "3q2+7w/="
+    app = _app(tmp_path, api_token=SecretStr(token))
+    async with _client(app) as client:
+        ok = await client.get(
+            "/api/repos",
+            headers={"Cookie": f'prefs={{"mode":"dark"}}; glowfin_token="{token}"'},
+        )
+        assert ok.status_code == 200
+        bad = await client.get(
+            "/api/repos",
+            headers={"Cookie": 'prefs={"mode":"dark"}; glowfin_token="wrong"'},
+        )
+        assert bad.status_code == 401
+
+
 async def test_blank_token_means_no_token(tmp_path: Path) -> None:
     app = _app(tmp_path, api_token=SecretStr("  "))
     async with _client(app) as client:

@@ -26,6 +26,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from glowfin.languages import EXTENSION_LANGUAGES
 from glowfin.storage.paths import symbols_db_path
 
 _SCHEMA = """
@@ -269,6 +270,7 @@ class SymbolTable:
         self.by_chunk: dict[str, list[DefRow]] = defaultdict(list)
         self.by_file: dict[str, list[DefRow]] = defaultdict(list)
         self._dart_visible: dict[str, set[str]] = {}
+        self._solidity_orders: dict[DefRow, list[DefRow]] = {}
         self._dart_libs: dict[str, list[str]] = defaultdict(list)
         for d in defs:
             if (
@@ -456,6 +458,8 @@ class SymbolTable:
     def _resolve(self, ref: RefRow) -> DefRow | None:
         if _language_family(ref.file) == "ocaml":
             return self._ocaml_resolve(ref)
+        if _language_family(ref.file) == "solidity":
+            return self._solidity_resolve(ref)
         family = _language_family(ref.file)
         candidates = _same_language(self.by_name.get(ref.name, []), ref.file)
         if family == "dart" and len(candidates) > 1:
@@ -473,6 +477,16 @@ class SymbolTable:
             same = [d for d in candidates if d.file == ref.file]
             return same[0] if len(same) == 1 else None
         imported = self.imports.get(ref.file, {})
+        if family == "zig":
+            names = [*ref.qualifier.split("."), ref.name] if ref.qualifier else [ref.name]
+            if names[0] in imported:
+                files, target = self._zig_target(names, ref.file)
+                if files is None or files:  # outside code, or a file of this repository
+                    return target
+            elif ref.qualifier:  # a type of this file: `List.init()`
+                here = [d for d in candidates if d.file == ref.file and d.parent == ref.qualifier]
+                if len(here) == 1:
+                    return here[0]
         if ref.qualifier:
             if root in imported:
                 files = self.imported_files(*imported[root], ref.file)
@@ -577,6 +591,71 @@ class SymbolTable:
             return None  # other packages only as `pkg.Name`
         return candidates[0] if len(candidates) == 1 else None
 
+    def _solidity_resolve(self, ref: RefRow) -> DefRow | None:
+        """What `f()`, `super.f()` or `IERC20.f()` (a call on a variable of that type) reaches: a
+        member of that contract or the ones it inherits from, or, for `f()`, a top-level name."""
+        name = ref.qualifier
+        if not name or name in _SELF_NAMES:
+            around = self.enclosing(ref.file, ref.line)
+            name = around.qualified_name.split(".")[0] if around else ""
+        contract = self._solidity_top_level(name, ref.file)
+        order = self._solidity_order(contract) if contract else []
+        for c in order[1:] if ref.qualifier == "super" else order:
+            for d in self.by_name.get(ref.name, ()):
+                if d.file == c.file and d.parent == c.name:
+                    return d
+        return None if ref.qualifier else self._solidity_top_level(ref.name, ref.file)
+
+    def _solidity_order(self, contract: DefRow) -> list[DefRow]:
+        """``contract`` and those it inherits from, in the order Solidity searches them: its C3
+        linearization, where the last base comes first and a shared parent after all its heirs."""
+        if contract in self._solidity_orders:
+            return self._solidity_orders[contract]
+        order = self._solidity_orders[contract] = [contract]  # set first: broken code can loop
+        names = re.sub(r"\([^)]*\)", "", contract.signature.partition(" is ")[2]).split(",")
+        found = [
+            self._solidity_top_level(n.rpartition(".")[2].strip(), contract.file) for n in names
+        ]
+        bases = [b for b in reversed(found) if b]
+        rows = [*(self._solidity_order(b) for b in bases), bases]
+        while rows := [row for row in rows if row]:
+            heads = [row[0] for row in rows]
+            first = next((h for h in heads if not any(h in r[1:] for r in rows)), heads[0])
+            order.append(first)
+            rows = [[d for d in row if d != first] for row in rows]
+        return order
+
+    def _solidity_top_level(self, name: str, file: str) -> DefRow | None:
+        """The contract or other top-level ``name`` seen from ``file``: its own, or the only one."""
+        found = [d for d in self.by_name.get(name, ()) if not d.parent and d.file.endswith(".sol")]
+        found = [d for d in found if d.file == file] or found
+        return found[0] if len({d.file for d in found}) == 1 else None
+
+    def _zig_target(
+        self, names: list[str], from_file: str, depth: int = 0
+    ) -> tuple[set[str] | None, DefRow | None]:
+        """What ``names`` (``["Uri", "parse"]``), starting at an import of ``from_file``, reaches:
+        the files the import names (``None``: outside code, empty: can't be placed) and the
+        definition there, following files that pass an import on."""
+        module, original = self.imports[from_file][names[0]]
+        files = self.imported_files(module, original, from_file)
+        if not files:
+            return files, None
+        path = [*(original.split(".") if original else []), *names[1:]]
+        if not path:
+            return files, None
+        owner = ".".join(path[:-1])
+        found = first_overloads([d for d in self.by_name.get(path[-1], []) if d.file in files])
+        exact = [d for d in found if d.parent == owner]
+        if len(exact) == 1:
+            return files, exact[0]
+        for file in files:  # `pub const Server = @import("Server.zig");`
+            if depth < 5 and path[0] in self.imports.get(file, {}):
+                again, target = self._zig_target(path, file, depth + 1)
+                if again is None or target is not None:
+                    return again, target
+        return files, None
+
     def _ocaml_resolve(self, ref: RefRow) -> DefRow | None:
         """What `run x`, `Foo.run x` or `obj#run` reaches. A function is looked for in the modules
         around the call, from the inside out, then in those open there, last one first. A file is
@@ -639,7 +718,9 @@ class SymbolTable:
         key = (
             module,
             original,
-            from_file if module.startswith(".") or _language_family(from_file) == "dart" else "",
+            from_file
+            if module.startswith(".") or _language_family(from_file) in {"dart", "zig"}
+            else "",
         )
         if key in self._imported_cache:
             return self._imported_cache[key]
@@ -669,6 +750,8 @@ class SymbolTable:
         """Whether an import names another project's code: a Python, Java or JS/TS package the
         repository doesn't contain, or a Go path outside the repository's own modules."""
         family = _language_family(from_file)
+        if family == "zig":
+            return module in {"std", "builtin"}
         if family == "dart":
             if module.startswith("dart:"):
                 return True
@@ -720,7 +803,9 @@ class SymbolTable:
         """Files in this repository that an import of ``module`` from ``from_file`` refers to."""
         key = (
             module,
-            from_file if module.startswith(".") or _language_family(from_file) == "dart" else "",
+            from_file
+            if module.startswith(".") or _language_family(from_file) in {"dart", "zig"}
+            else "",
         )
         if key in self._module_cache:
             return self._module_cache[key]
@@ -732,6 +817,11 @@ class SymbolTable:
         if not module:
             return []
         base_dir = posixpath.dirname(from_file)
+        if _language_family(from_file) == "zig":  # a path, relative to the file, or a module name
+            if not module.endswith(".zig"):
+                return []
+            target = posixpath.normpath(posixpath.join(base_dir, module))
+            return [target] if target in self.files else []
         if _language_family(from_file) == "dart":
             if module.startswith("dart:"):
                 return []
@@ -843,26 +933,19 @@ def _segment_match(path: str, dotted: str) -> bool:
     return index == 0 or path[index - 1] == "/"
 
 
-# Source files whose code can call each other's definitions, by extension. A call in one family
-# never resolves to a definition in another (`text.replace(...)` in TypeScript is not a Python
-# function that happens to be called `replace`).
+# Languages whose code can call each other's definitions. Any other language is a family of its
+# own. A call in one family never resolves to a definition in another (`text.replace(...)` in
+# TypeScript is not a Python function that happens to be called `replace`).
+_SHARED_FAMILIES = {
+    **dict.fromkeys(("javascript", "typescript"), "js"),
+    **dict.fromkeys(("c", "cpp"), "c"),
+    **dict.fromkeys(("java", "kotlin"), "jvm"),
+    "bash": "shell",
+}
 _LANGUAGE_FAMILIES = {
-    **dict.fromkeys((".py", ".pyi", ".pyx", ".ipynb"), "python"),
-    **dict.fromkeys((".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"), "js"),
-    **dict.fromkeys((".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx"), "c"),
-    **dict.fromkeys((".java", ".kt", ".kts", ".scala"), "jvm"),
-    **dict.fromkeys((".sh", ".bash", ".zsh"), "shell"),
-    ".go": "go",
-    ".rs": "rust",
-    ".rb": "ruby",
-    ".php": "php",
-    ".cs": "csharp",
-    ".swift": "swift",
-    **dict.fromkeys((".ml", ".mli"), "ocaml"),
-    ".m": "objc",
-    ".sql": "sql",
-    ".dart": "dart",
-    ".zig": "zig",
+    **{ext: _SHARED_FAMILIES.get(lang, lang) for ext, lang in EXTENSION_LANGUAGES.items()},
+    **dict.fromkeys((".pyx", ".ipynb"), "python"),
+    ".scala": "jvm",
 }
 
 

@@ -23,9 +23,10 @@ import ipaddress
 import json
 import re
 from typing import TYPE_CHECKING
-from urllib.parse import parse_qs, urlencode
+from urllib.parse import parse_qs, unquote, urlencode
 
 from starlette.datastructures import Headers
+from starlette.requests import cookie_parser
 from starlette.responses import JSONResponse, PlainTextResponse, RedirectResponse, Response
 
 if TYPE_CHECKING:
@@ -160,18 +161,22 @@ class AccessGuard:
         auth = headers.get("authorization", "")
         if auth.lower().startswith("bearer ") and _same_secret(auth[7:].strip(), self.token):
             return True
-        for part in headers.get("cookie", "").split(";"):
-            name, _, value = part.strip().partition("=")
-            if name == TOKEN_COOKIE and _same_secret(value, self.token):
-                return True
-        return False
+        supplied = cookie_parser(headers.get("cookie", "")).get(TOKEN_COOKIE)
+        return supplied is not None and _same_secret(supplied, self.token)
 
     def _token_login(self, scope: Scope) -> RedirectResponse | None:
         """``/?token=<token>`` stores the token in a cookie and drops it from the URL."""
-        query = parse_qs(scope.get("query_string", b"").decode("latin-1"))
-        supplied = query.pop("token", [None])[0]
+        raw_query = scope.get("query_string", b"").decode("latin-1")
+        supplied: str | None = None
+        for part in raw_query.split("&"):
+            key, sep, value = part.partition("=")
+            if sep and unquote(key) == "token":
+                supplied = unquote(value)
+                break
         if supplied is None or self.token is None or not _same_secret(supplied, self.token):
             return None
+        query = parse_qs(raw_query)
+        query.pop("token", None)
         target = scope.get("path", "/") + (f"?{urlencode(query, doseq=True)}" if query else "")
         response = RedirectResponse(target, status_code=303)
         self._set_token_cookie(response, scope)

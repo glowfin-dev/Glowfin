@@ -36,6 +36,7 @@ from dataclasses import dataclass
 from itertools import accumulate
 from typing import TYPE_CHECKING, Any
 
+from glowfin.generation.citation_paths import CITATION_PATH, decode_path, mark_known_paths
 from glowfin.generation.citations import label
 from glowfin.generation.prompt import format_excerpt
 from glowfin.retrieval.router import is_test_path
@@ -379,14 +380,16 @@ def _batches(pending: list[tuple[int, Item]]) -> list[list[tuple[int, Item]]]:
 
 def _evidence(text: str, excerpts: list[ContextExcerpt]) -> tuple[str, int, int] | None:
     """The cited ``[C2:41-44]`` (or ``[path:41-44]``) span, clamped to what was shown."""
-    for match in re.finditer(r"\[\s*(C\d+|[^\[\]\s:]+)\s*:\s*(\d+)(?:\s*-\s*(\d+))?\s*\]", text):
+    text = mark_known_paths(text, (e.file_path for e in excerpts))
+    for match in re.finditer(rf"\[\s*({CITATION_PATH})\s*:\s*(\d+)(?:\s*-\s*(\d+))?\s*\]", text):
         ref, start = match.group(1), int(match.group(2))
         end = int(match.group(3) or start)
         if ref.startswith("C") and ref[1:].isdigit():
             index = int(ref[1:]) - 1
             candidates = [excerpts[index]] if 0 <= index < len(excerpts) else []
         else:
-            candidates = [e for e in excerpts if e.file_path == ref]
+            path = decode_path(ref)
+            candidates = [e for e in excerpts if e.file_path == path]
         for excerpt in candidates:
             lo, hi = max(start, excerpt.start_line), min(end, excerpt.end_line)
             if lo <= hi:

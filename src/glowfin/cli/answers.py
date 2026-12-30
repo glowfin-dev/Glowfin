@@ -28,6 +28,12 @@ from glowfin.cli import _common, warm
 from glowfin.cli._app import QUESTIONS, app, console, err
 from glowfin.cli._common import REPO_HELP, complete_repo, emit_json, print_table, print_usage
 from glowfin.cli.repos import index_offer
+from glowfin.generation.citation_paths import (
+    CITATION_RE,
+    citation_label,
+    decode_path,
+    display_citations,
+)
 from glowfin.utils.shell import shell_quote
 
 if TYPE_CHECKING:
@@ -41,7 +47,7 @@ _REPO_OPTION = typer.Option(
 # glowfin.generation.validator.GAP_PREFIX, which isn't imported here to keep start-up fast.
 GAP_PREFIX = "Not shown:"
 # A citation as the answer shows it ([path:12-14]) or inline code (`name`).
-_MARKUP_RE = re.compile(r"\[(?P<file>[^\[\]\s:]+):(?P<start>\d+)(?:-\d+)?\]|`(?P<code>[^`\n]+)`")
+_MARKUP_RE = re.compile(CITATION_RE.pattern + r"|`(?P<code>[^`\n]+)`")
 
 
 def styled_answer(chunk: str, link: Callable[[str, int], str]) -> Text:
@@ -55,10 +61,11 @@ def styled_answer(chunk: str, link: Callable[[str, int], str]) -> Text:
     for match in _MARKUP_RE.finditer(chunk):
         text.append(chunk[pos : match.start()])
         if match.group("code"):
-            text.append(match.group("code"), style="bold")
+            text.append(display_citations(match.group("code")), style="bold")
         else:
-            url = link(match.group("file"), int(match.group("start")))
-            text.append(match.group(0), style=Style(color="cyan", link=url))
+            path = decode_path(match[1])
+            url = link(path, int(match[2]))
+            text.append(citation_label(match, path), style=Style(color="cyan", link=url))
         pos = match.end()
     text.append(chunk[pos:])
     return text
@@ -216,7 +223,7 @@ class AnswerPrinter:
         return {
             "repo": {"id": self.record.id, "name": self.record.name},
             "question": question,
-            "answer": self.answer,
+            "answer": display_citations(self.answer),
             "citations": self.citations,
             "grounding": self.grounding,
             "usage": self.usage,
@@ -527,7 +534,7 @@ def guide(
                 elif data["type"] not in {"not_found", "validation_failed"}:
                     err.print(Text(data["message"], style="red"))
                     raise typer.Exit(1)
-        answer = "".join(text).strip() or "_Not found in this codebase._"
+        answer = display_citations("".join(text).strip()) or "_Not found in this codebase._"
         return "\n\n".join([answer, *notices])
 
     version = f" at commit {record.head_sha[:10]}" if record.head_sha else ""

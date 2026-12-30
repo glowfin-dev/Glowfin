@@ -54,6 +54,7 @@ _GRAMMAR_MODULES: dict[str, tuple[str, str]] = {
     "ocaml_interface": ("tree_sitter_ocaml", "language_ocaml_interface"),
     "dart": ("tree_sitter_dart", "language"),
     "lua": ("tree_sitter_lua", "language"),
+    "solidity": ("tree_sitter_solidity", "language"),
     "zig": ("tree_sitter_zig", "language"),
 }
 
@@ -205,6 +206,20 @@ _DEFINITION_TYPES: dict[str, dict[str, str]] = {
         "redirecting_factory_constructor_signature": "constructor",
     },
     "lua": {"function_declaration": "function"},
+    "solidity": {
+        "contract_declaration": "class",
+        "library_declaration": "class",
+        "interface_declaration": "interface",
+        "struct_declaration": "struct",
+        "enum_declaration": "enum",
+        "event_definition": "type",
+        "error_declaration": "type",
+        "user_defined_type_definition": "type",
+        "function_definition": "function",
+        "modifier_definition": "function",
+        "constructor_definition": "constructor",
+        "fallback_receive_definition": "function",
+    },
     "zig": {"function_declaration": "function"},
 }
 
@@ -241,6 +256,7 @@ _CALL_TYPES: dict[str, set[str]] = {
         "redirection",
     },
     "lua": {"function_call"},
+    "solidity": {"call_expression", "emit_statement", "revert_statement", "modifier_invocation"},
     "zig": {"call_expression"},
 }
 
@@ -377,6 +393,8 @@ class _Extractor:
         self.imports: list[Import] = []
 
     def run(self, root: Node) -> ParsedFile:
+        if self.grammar == "zig":
+            self._zig_imports(root)  # first: a call checks whether its name is from `std`
         definitions = self._collect(root, parent=None)
         return ParsedFile(
             self.path,
@@ -783,6 +801,8 @@ class _Extractor:
                     break
                 parts.append(f"{self._text(child)}:")
             return "".join(parts) or None
+        if node.type in {"constructor_definition", "fallback_receive_definition"}:
+            return self._text(node.children[0])  # Solidity: `constructor`, `receive`, `fallback`
         if node.type == "impl_item":  # Rust: the implementing type, not the trait or generics
             return self._rust_type_name(node.child_by_field_name("type"))
         if node.type == "type_declaration":  # Go: the name lives in the type_spec
@@ -912,6 +932,8 @@ class _Extractor:
             return self._ocaml_reference(node)
         if self.grammar == "dart":
             return self._dart_reference(node)
+        if self.grammar == "solidity":
+            return self._solidity_reference(node)
         callee: Node | None
         if node.type == "message_expression":  # Objective-C: `[receiver doThing:value]`
             callee = node
@@ -931,9 +953,206 @@ class _Extractor:
                 callee = node.named_children[0]
         if callee is None:
             return
+        if (
+            self.grammar == "zig"
+            and callee.type == "field_expression"
+            and callee.child_by_field_name("object") is None
+        ):
+            return self._zig_short_call(node, callee)
         name, qualifier = self._callee_parts(callee, node)
+        if self.grammar == "zig" and qualifier and self._zig_local_std(node, qualifier):
+            return
         if name:
             self.references.append(Reference(name, qualifier, node.start_point[0] + 1))
+
+    def _solidity_reference(self, node: Node) -> None:
+        """``f()``, ``token.f()``, ``new C()``, ``emit E()``, ``revert E()`` and modifiers. A
+        variable or a cast in front is recorded as its type: ``IERC20.f`` for ``token.f()``."""
+        callee = _solidity_callee(node)
+        if callee is None:
+            return
+        qualifier, _, name = self._text(callee).rpartition(".")
+        if callee.type == "member_expression":
+            name = self._text(callee.child_by_field_name("property"))
+            owner = callee.child_by_field_name("object")
+            owner = owner and _unwrapped(owner)
+            # The grammar reads `x || super.f()` as `(x || super).f()`.
+            while owner is not None and owner.type in {
+                "binary_expression",
+                "unary_expression",
+                "ternary_expression",
+            }:
+                owner = _unwrapped(owner.named_children[-1])
+            if owner is not None and owner.type == "call_expression":
+                qualifier = self._text(_solidity_callee(owner))  # `IERC20(a).f()`
+            else:
+                qualifier = self._solidity_type(node, self._text(owner))
+        if _IDENT_RE.fullmatch(name):
+            self.references.append(Reference(name, qualifier[:80], node.start_point[0] + 1))
+
+    def _solidity_type(self, node: Node, name: str) -> str:
+        """The type the variable ``name`` is declared with around ``node``, or ``name`` itself."""
+        scope = node.parent
+        while scope is not None:
+            nodes = list(scope.named_children)
+            for n in nodes:
+                if n.type in {
+                    "statement",
+                    "variable_declaration_statement",
+                    "variable_declaration_tuple",
+                    "return_type_definition",
+                }:
+                    nodes.extend(n.named_children)
+                elif (
+                    n.type in {"parameter", "variable_declaration", "state_variable_declaration"}
+                    and self._text(n.child_by_field_name("name")) == name
+                ):
+                    return self._text(n.child_by_field_name("type"))
+            scope = scope.parent
+        return name
+
+    def _zig_local_std(self, call: Node, qualifier: str) -> bool:
+        """Whether ``log`` in ``log.debug()`` is a function's own ``const`` made from the standard
+        library: ``const log = std.log.scoped(.x);``. The nearest declaration before the call
+        decides, so another function's ``log`` is not affected."""
+        root = qualifier.split(".")[0]
+        std = {i.name for i in self.imports if i.module == "std"}
+        scope = call.parent
+        while scope is not None:
+            if scope.type == "block":
+                for node in scope.named_children:
+                    if node.type != "variable_declaration" or node.end_byte > call.start_byte:
+                        continue
+                    parts = node.children
+                    names = [self._text(c) for c in parts if c.type == "identifier"]
+                    equals = next((i for i, c in enumerate(parts) if c.type == "="), None)
+                    if not names or names[0] != root or equals is None:
+                        continue
+                    value: Node | None = parts[equals + 1]
+                    # `std.json.parseFromSliceLeaky(Config, ...)` returns the project's `Config`.
+                    if (
+                        value is not None
+                        and value.type == "call_expression"
+                        and any(
+                            a.type == "identifier" and self._text(a)[:1].isupper()
+                            for a in value.named_children
+                            if a != value.child_by_field_name("function")
+                        )
+                    ):
+                        return False
+                    while value is not None and value.type in {
+                        "field_expression",
+                        "call_expression",
+                    }:
+                        field_name = "object" if value.type == "field_expression" else "function"
+                        value = value.child_by_field_name(field_name)
+                    if value is None:
+                        return False
+                    return self._text(value) in std or self._text(value) == '@import("std")'
+            scope = scope.parent
+        return False
+
+    def _zig_short_call(self, call: Node, callee: Node) -> None:
+        """``const list: List = .init(gpa);`` calls ``List.init``, and ``return .init(gpa);``
+        calls the ``init`` of the function's return type. Without a type written in one of those
+        places, ``.init()`` could be any type's, so it is not recorded."""
+        value = call
+        while value.parent is not None and (
+            value.parent.type in {"try_expression", "catch_expression"}
+            # `.init() orelse return`; not the fallback in `other orelse .init()`.
+            or (
+                value.parent.type == "binary_expression"
+                and value.parent.child_by_field_name("left") == value
+                and any(c.type == "orelse" for c in value.parent.children)
+            )
+        ):
+            value = value.parent
+        holder = value.parent
+        if holder is not None and holder.type == "return_expression":
+            while holder is not None and holder.type != "function_declaration":
+                holder = holder.parent
+        elif holder is not None and holder.type not in {"variable_declaration", "container_field"}:
+            return
+        if holder is None:
+            return
+        declared = holder.child_by_field_name("type")
+        while declared is not None and declared.type in {
+            "nullable_type",
+            "pointer_type",
+            "error_union_type",
+            "call_expression",  # a generic type: `std.ArrayList(u8)`
+        }:
+            field_name = "function" if declared.type == "call_expression" else None
+            declared = (
+                declared.child_by_field_name(field_name)
+                if field_name
+                else (declared.named_children[-1] if declared.named_children else None)
+            )
+        if declared is None:
+            return
+        qualifier = self._text(declared)
+        if qualifier == "@This":
+            qualifier = "Self"
+        elif declared.type not in {"identifier", "field_expression"}:
+            return
+        name = self._text(callee.child_by_field_name("member"))
+        if _IDENT_RE.fullmatch(name):
+            qualifier = _WS_RE.sub("", qualifier)[:80]
+            self.references.append(Reference(name, qualifier, call.start_point[0] + 1))
+
+    def _zig_imports(self, root: Node) -> None:
+        """``const x = @import("x.zig");`` and the names made from it (``const T = x.T;``,
+        ``const testing = std.testing;``). Zig declarations have no order, so aliases are
+        followed until no more are found."""
+        declarations: list[tuple[int, int, Node]] = []
+        stack = [(root, 0)]
+        while stack:
+            node, depth = stack.pop()
+            if node.type == "variable_declaration":
+                declarations.append((depth, node.start_byte, node))
+            inside = node.type == "block"
+            stack.extend((child, depth + inside) for child in node.named_children)
+        bound: dict[str, tuple[str, str]] = {}
+        aliases: list[tuple[str, str, list[str], bool]] = []
+        for depth, _, node in sorted(declarations, key=lambda item: item[:2]):  # outermost first
+            parts = node.children
+            equals = next((i for i, c in enumerate(parts) if c.type == "="), None)
+            if equals is None or equals + 1 >= len(parts) or any(c.type == "var" for c in parts):
+                continue
+            name = next((self._text(c) for c in parts[:equals] if c.type == "identifier"), "")
+            value: Node | None = parts[equals + 1]
+            path: list[str] = []
+            called = False
+            while value is not None and value.type in {"field_expression", "call_expression"}:
+                if value.type == "call_expression":
+                    called = True
+                    value = value.child_by_field_name("function")
+                else:
+                    path.insert(0, self._text(value.child_by_field_name("member")))
+                    value = value.child_by_field_name("object")
+            # A call's result is followed only for a container's own `const`: a type made by a
+            # generic function (`const Map = lib.Map(u8);`), or a value from the standard
+            # library (`const log = std.log.scoped(.x);`).
+            if not name or value is None or (called and depth):
+                continue
+            if value.type == "identifier":
+                aliases.append((name, self._text(value), path, called))
+            elif value.type == "builtin_function" and self._text(value).startswith("@import"):
+                text = self._text(value)
+                module = text.partition('"')[2].rpartition('"')[0]
+                if module and (not called or name[:1].isupper() or module == "std"):
+                    bound.setdefault(name, (module, ".".join(path)))
+        found = True
+        while found:
+            found = False
+            for name, base, path, called in aliases:
+                if name not in bound and base in bound:
+                    module, original = bound[base]
+                    if called and not name[:1].isupper() and module != "std":
+                        continue  # any other function's result could be any type
+                    bound[name] = (module, ".".join(p for p in [original, *path] if p))
+                    found = True
+        self.imports.extend(Import(name, *target) for name, target in bound.items())
 
     def _ocaml_reference(self, node: Node) -> None:
         """``f x``, ``Foo.f x``, ``obj#f x``, ``x |> f`` and ``f @@ x``."""
@@ -1162,6 +1381,22 @@ class _Extractor:
         if node is None:
             return ""
         return self.source[node.start_byte : node.end_byte].decode("utf-8", errors="replace")
+
+
+def _unwrapped(node: Node) -> Node:
+    """What a Solidity ``expression``, ``f{value: 1}`` or ``new C`` node holds."""
+    while node.type in {"expression", "struct_expression", "new_expression"} and node.children:
+        node = (node.named_children or node.children)[0]
+    return node
+
+
+def _solidity_callee(node: Node) -> Node | None:
+    """What a Solidity call, ``emit``, ``revert`` or modifier names (none: a bare ``revert()``)."""
+    for field_name in ("function", "name", "error"):
+        callee = node.child_by_field_name(field_name)
+        if callee is not None:
+            return _unwrapped(callee)
+    return node.named_children[0] if node.type == "modifier_invocation" else None
 
 
 def _ocaml_names(pattern: Node) -> Iterator[Node]:

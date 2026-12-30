@@ -574,3 +574,22 @@ async def test_regenerate_excludes_old_answer_from_model_history(tmp_path: Path)
     assert "It strips slashes" in prompt
     assert "Routing calls resolve with the path" not in prompt
     assert prompt.rstrip().endswith(f"Question: {_QUERY}")
+
+
+async def test_retry_can_cite_a_shown_path_directly(tmp_path: Path) -> None:
+    from tests.e2e.conftest import write_demo_repo
+
+    repo = write_demo_repo(tmp_path)
+    path = "my [router].py"
+    (repo / "router.py").rename(repo / path)
+    state = make_state(tmp_path, "unused")
+    llm = _ScriptedLLM([_BAD_CITATION, _GROUNDED.replace("router.py", path)])
+    state.llm_factory = lambda: llm
+    repo_id = state.pipeline.index(repo, name="demo").repo_id
+    async with client_for(create_app(state=state)) as client:
+        events = await collect_sse(
+            client, "POST", f"/api/repos/{repo_id}/ask", json={"query": "how does routing work"}
+        )
+    assert len(llm.calls) == 2
+    assert "[my%20%5Brouter%5D.py::1-2]" in _text(events)
+    assert next(d["file"] for e, d in events if e == "citation") == path

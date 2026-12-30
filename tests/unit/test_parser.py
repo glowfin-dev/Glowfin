@@ -459,6 +459,65 @@ def test_lua_function_values_that_name_nothing_are_left_out(
     assert parser.parse_file("a.lua", source, "lua").definitions == []
 
 
+def test_solidity_definitions_and_calls(parser: TreeSitterParser) -> None:
+    source = """\
+/// Holds tokens.
+contract Vault is Base(1) {
+    IERC20 token;
+    event Sent(address to);
+    error Empty();
+    struct Item { uint256 id; }
+    modifier only() { _check(); _; }
+    constructor() Owned(msg.sender) {}
+    function pay(Pool pool, address a) external only returns (uint256) {
+        if (a == address(0)) revert Empty();
+        token.transfer(a, 1);
+        pool.lock{value: 1}(a);
+        (Item memory item, Pool other) = find();
+        other.lock(a);
+        IERC20(a).approve(a, 1);
+        SafeMath.add(1, 2);
+        new Pool(a);
+        emit Sent(a);
+    }
+    receive() external payable {}
+}
+interface IERC20 { function transfer(address to, uint256 n) external; }
+library SafeMath {}
+function free() {}
+"""
+    parsed = parser.parse_file("Vault.sol", source, "solidity")
+    assert [(d.qualified_name, d.kind, d.start_line) for d in parsed.walk()] == [
+        ("Vault", "class", 1),
+        ("Vault.Sent", "type", 4),
+        ("Vault.Empty", "type", 5),
+        ("Vault.Item", "struct", 6),
+        ("Vault.only", "method", 7),
+        ("Vault.constructor", "constructor", 8),
+        ("Vault.pay", "method", 9),
+        ("Vault.receive", "method", 20),
+        ("IERC20", "interface", 22),
+        ("IERC20.transfer", "method", 22),
+        ("SafeMath", "class", 23),
+        ("free", "function", 24),
+    ]
+    assert [(r.qualifier, r.name) for r in parsed.references] == [
+        ("", "_check"),
+        ("", "Owned"),
+        ("", "only"),
+        ("", "Empty"),
+        ("IERC20", "transfer"),  # a variable is recorded as its type
+        ("Pool", "lock"),
+        ("", "find"),
+        ("Pool", "lock"),
+        ("IERC20", "approve"),
+        ("", "IERC20"),
+        ("SafeMath", "add"),
+        ("", "Pool"),
+        ("", "Sent"),
+    ]
+
+
 def test_dart_object_creation_and_cascades(parser: TreeSitterParser) -> None:
     source = """void build() {
   const Text('x');

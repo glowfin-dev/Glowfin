@@ -55,6 +55,18 @@ def _ref(table: SymbolTable, file: str, name: str) -> object:
     return next(r for r in table.refs if r.file == file and r.name == name)
 
 
+def test_lua_and_rake_calls_stay_in_their_language() -> None:
+    defs = [
+        DefRow("tool.py", "publish", "", "function", 1, 2, "p"),
+        DefRow("tasks.rb", "release", "", "function", 1, 2, "r"),
+    ]
+    lua = RefRow("init.lua", "l", "publish", "", 1)
+    rake = RefRow("build.rake", "k", "release", "", 1)
+    table = SymbolTable(defs, [lua, rake], [])
+    assert table.resolve(lua) is None
+    assert table.resolve(rake) == defs[1]
+
+
 def test_calls_resolve_through_imports_and_the_same_file(tmp_path: Path) -> None:
     table = _table(tmp_path)
     assert table.resolve(_ref(table, "pkg/service.py", "Store")).file == "pkg/store.py"  # type: ignore[arg-type,union-attr]
@@ -811,20 +823,234 @@ def test_dart_parts_are_visible_to_library_and_importers(tmp_path: Path) -> None
     assert table.imported_files("lib/state.dart", "", "main.dart") == {"lib/state.dart"}
 
 
-def test_zig_calls_stay_in_zig(tmp_path: Path) -> None:
+def test_solidity_calls_link_only_to_a_known_contract() -> None:
+    files = {
+        "src/Base.sol": """\
+contract Root { function _init() internal {} }
+contract Base is Root {
+    modifier only() { _; }
+    function hook() internal virtual { _init(); }
+}
+""",
+        "src/Token.sol": """\
+interface IToken { function transfer(address to) external; }
+contract Token is IToken { function transfer(address to) public {} }
+""",
+        "src/Vault.sol": """\
+contract Vault is Base {
+    IToken token;
+    function known() external only { token.transfer(a); hook(); _init(); }
+    function unknown(address a) external { a.transfer(1); item.transfer(a); find().transfer(a); }
+    function outside() external { transfer(a); }
+    function hook() internal override { super.hook(); }
+    function own() external { this.known(); new Token(); }
+}
+""",
+        "src/Diamond.sol": """\
+contract Top { function f() public virtual {} function g() public virtual {} }
+contract Left is Top { function f() public virtual override { super.f(); } }
+contract Right is Top { function g() public virtual override {} }
+contract Bottom is Left, Right {
+    function f() public override { super.f(); }
+    function g() public override { ok || super.g(); !super.f(); ok ? 1 : Top.f(); }
+}
+""",
+    }
+    parser = TreeSitterParser()
+    facts = [file_symbols(parser.parse_file(f, s, "solidity"), []) for f, s in files.items()]
+    table = SymbolTable([d for f in facts for d in f.defs], [r for f in facts for r in f.refs], [])
+    calls = {d.qualified_name: [c.qualified_name for _, c in table.calls_in(d)] for d in table.defs}
+    assert calls["Vault.known"] == ["Base.only", "IToken.transfer", "Vault.hook", "Root._init"]
+    assert calls["Vault.unknown"] == []
+    assert calls["Vault.outside"] == []  # not a member of Vault or the contracts above it
+    assert calls["Vault.hook"] == ["Base.hook"]
+    assert calls["Vault.own"] == ["Vault.known", "Token"]
+    assert calls["Left.f"] == ["Top.f"]
+    assert calls["Bottom.f"] == ["Left.f"]  # the parent both bases share comes last
+    assert calls["Bottom.g"] == ["Right.g", "Left.f", "Top.f"]
+
+
+def _zig_table(tmp_path: Path, files: dict[str, str]) -> SymbolTable:
     parser, chunker = TreeSitterParser(), SemanticChunker(merge_tokens=0, min_tokens=1)
     store = SymbolStore("repo", tmp_path)
-    sources = {
-        "src/main.zig": ("zig", "fn run() void {\n    parse();\n    load_config();\n}\n"),
-        "src/parse.zig": ("zig", "pub fn parse() void {}\n"),
-        "tools/config.py": ("python", "def load_config():\n    pass\n"),
-    }
     facts = []
-    for path, (language, source) in sources.items():
+    for path, source in files.items():
+        language = "python" if path.endswith(".py") else "zig"
         parsed = parser.parse_file(path, source, language)
         facts.append(file_symbols(parsed, chunker.chunk_file(parsed)))
     store.replace_files(facts)
-    table = store.load()
+    return store.load()
 
-    assert table.resolve(_ref(table, "src/main.zig", "parse")).file == "src/parse.zig"  # type: ignore[arg-type,union-attr]
-    assert table.resolve(_ref(table, "src/main.zig", "load_config")) is None  # type: ignore[arg-type]
+
+def _zig_calls(table: SymbolTable, file: str) -> list[tuple[str, str | None]]:
+    out = []
+    for ref in sorted((r for r in table.refs if r.file == file), key=lambda r: r.line):
+        target = table.resolve(ref)
+        found = f"{target.file}:{target.qualified_name}" if target else None
+        out.append((ref.name, found))
+    return out
+
+
+def test_zig_calls_stay_in_zig(tmp_path: Path) -> None:
+    table = _zig_table(
+        tmp_path,
+        {
+            "src/main.zig": "fn run() void {\n    parse();\n    load_config();\n}\n",
+            "src/parse.zig": "pub fn parse() void {}\n",
+            "tools/config.py": "def load_config():\n    pass\n",
+        },
+    )
+
+    assert _zig_calls(table, "src/main.zig") == [
+        ("parse", "src/parse.zig:parse"),
+        ("load_config", None),
+    ]
+
+
+def test_zig_calls_follow_imports_and_aliases(tmp_path: Path) -> None:
+    main = """\
+fn run() !void {
+    try std.testing.expectEqual(1, 1);
+    try expectEqual(2, 2);
+    _ = Uri.parse("a");
+    _ = lib.Server.start();
+    _ = Server.start();
+}
+
+const std = @import("std");
+const testing = std.testing;
+const expectEqual = testing.expectEqual;
+const Uri = @import("net/Uri.zig");
+const lib = @import("net/lib.zig");
+const Server = lib.Server;
+"""
+    table = _zig_table(
+        tmp_path,
+        {
+            "src/main.zig": main,
+            "src/check.zig": "pub fn expectEqual(a: u8, b: u8) void {}\n",
+            "src/other.zig": "pub fn parse(s: []const u8) void {}\n",
+            "src/net/Uri.zig": "pub fn parse(s: []const u8) void {}\n",
+            "src/net/lib.zig": 'pub const Server = @import("server.zig").Server;\n',
+            "src/net/server.zig": "pub const Server = struct {\n    pub fn start() void {}\n};\n",
+        },
+    )
+
+    assert _zig_calls(table, "src/main.zig") == [
+        ("expectEqual", None),
+        ("expectEqual", None),
+        ("parse", "src/net/Uri.zig:parse"),
+        ("start", "src/net/server.zig:Server.start"),
+        ("start", "src/net/server.zig:Server.start"),
+    ]
+
+
+def test_zig_short_calls_need_a_written_type(tmp_path: Path) -> None:
+    main = """\
+const std = @import("std");
+const List = @import("list.zig").List;
+
+const Holder = struct {
+    items: List = .init(),
+};
+
+fn run() !void {
+    const a: List = .init();
+    const b: std.ArrayList(u8) = .init();
+    var c: ?*List = try .init();
+    c = .init();
+}
+"""
+    table = _zig_table(
+        tmp_path,
+        {
+            "src/main.zig": main,
+            "src/list.zig": "pub const List = struct {\n    pub fn init() List {}\n};\n",
+        },
+    )
+
+    assert _zig_calls(table, "src/main.zig") == [
+        ("init", "src/list.zig:List.init"),
+        ("init", "src/list.zig:List.init"),
+        ("ArrayList", None),
+        ("init", None),  # the standard library's type
+        ("init", "src/list.zig:List.init"),
+    ]
+
+
+def test_zig_values_from_the_standard_library_are_outside_code(tmp_path: Path) -> None:
+    main = """\
+const std = @import("std");
+const log = std.log.scoped(.server);
+
+fn run() void {
+    log.debug("start", .{});
+}
+"""
+    table = _zig_table(tmp_path, {"main.zig": main, "u.zig": "pub fn debug() void {}\n"})
+
+    assert ("debug", None) in _zig_calls(table, "main.zig")
+
+
+def test_zig_short_call_before_orelse(tmp_path: Path) -> None:
+    main = """\
+const T = struct {
+    fn init() ?T {}
+};
+
+fn run() void {
+    const t: T = .init() orelse return;
+}
+"""
+    table = _zig_table(tmp_path, {"main.zig": main})
+
+    assert _zig_calls(table, "main.zig") == [("init", "main.zig:T.init")]
+
+
+def test_zig_short_call_in_return_uses_the_return_type(tmp_path: Path) -> None:
+    main = """\
+const T = struct {
+    fn init() T {}
+};
+
+fn make() !T {
+    return try .init();
+}
+"""
+    table = _zig_table(tmp_path, {"main.zig": main})
+
+    assert _zig_calls(table, "main.zig") == [("init", "main.zig:T.init")]
+
+
+def test_zig_standard_library_value_inside_a_function(tmp_path: Path) -> None:
+    main = """\
+const std = @import("std");
+
+fn run() void {
+    const log = std.log.scoped(.server);
+    log.debug("start", .{});
+}
+
+fn other(log: Logger) void {
+    log.debug();
+}
+"""
+    table = _zig_table(tmp_path, {"main.zig": main, "u.zig": "pub fn debug() void {}\n"})
+
+    calls = _zig_calls(table, "main.zig")
+    assert calls.count(("debug", "u.zig:debug")) == 1  # only `other`, whose `log` is its own
+
+
+def test_zig_standard_library_function_returning_a_project_type(tmp_path: Path) -> None:
+    main = """\
+const std = @import("std");
+const Config = @import("Config.zig");
+
+fn run() void {
+    const parsed = std.json.parseFromSliceLeaky(Config, gpa, text, .{});
+    parsed.validate();
+}
+"""
+    table = _zig_table(tmp_path, {"main.zig": main, "Config.zig": "pub fn validate() void {}\n"})
+
+    assert ("validate", "Config.zig:validate") in _zig_calls(table, "main.zig")
