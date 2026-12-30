@@ -675,6 +675,101 @@ def test_indexed_same_name_repos_do_not_overwrite_each_others_ref_version(
     assert "OWNER = 'bob'" in (Path(bob_v1["source"]) / "app.py").read_text()
 
 
+def test_dotless_ssh_host_ref_version_updates_in_place(
+    indexed: tuple[Any, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from glowfin.storage import sources
+
+    remote_url = "git@gitserver:ann/api"
+    cloned: list[str] = []
+    pulls: list[Path] = []
+
+    def fake_clone(remote: str, target: Path) -> None:
+        cloned.append(remote)
+        target.mkdir(parents=True)
+        (target / "app.py").write_text("VERSION = 1\n")
+        _git("init", "-q", "-b", "main", str(target))
+        _git("-C", str(target), "remote", "add", "origin", remote)
+        _commit_all(target, "v1")
+        _git("-C", str(target), "tag", "v1")
+
+    monkeypatch.setattr(sources, "clone_repository", fake_clone)
+    monkeypatch.setattr(sources, "update_clone", lambda source: pulls.append(source))
+
+    first = json.loads(run("index", remote_url, "--ref", "v1", "--json").stdout)
+    second = json.loads(run("index", remote_url, "--ref", "v1", "--json").stdout)
+    assert second["id"] == first["id"]
+    assert cloned == [remote_url]
+    assert pulls == [Path(get_config().data_dir) / "clones" / first["id"]]
+    names = [r["name"] for r in json.loads(run("list", "--json").stdout)]
+    assert names.count("api@v1") == 1
+
+
+def test_ref_version_updates_after_base_repo_is_removed(
+    indexed: tuple[Any, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from glowfin.storage import sources
+
+    ann_url = "https://github.com/ann/api"
+
+    def fake_clone(remote: str, target: Path) -> None:
+        target.mkdir(parents=True)
+        (target / "app.py").write_text("OWNER = 'ann'\n")
+        _git("init", "-q", "-b", "main", str(target))
+        _git("-C", str(target), "remote", "add", "origin", remote)
+        _commit_all(target, "v1")
+        _git("-C", str(target), "tag", "v1")
+
+    monkeypatch.setattr(sources, "clone_repository", fake_clone)
+    monkeypatch.setattr(sources, "update_clone", lambda source: None)
+
+    json.loads(run("index", ann_url, "--json").stdout)
+    first_v1 = json.loads(run("index", ann_url, "--ref", "v1", "--json").stdout)
+    removed = run("remove", "api", "--yes")
+    assert removed.exit_code == 0, removed.output
+
+    second_v1 = json.loads(run("index", ann_url, "--ref", "v1", "--json").stdout)
+    assert second_v1["id"] == first_v1["id"]
+    assert Path(second_v1["source"]).is_dir()
+    assert not Path(first_v1["source"]).exists()
+    names = [r["name"] for r in json.loads(run("list", "--json").stdout)]
+    assert names.count("api@v1") == 1
+
+
+def test_local_checkout_ref_version_updates_from_its_github_url(
+    indexed: tuple[Any, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from glowfin.storage import sources
+
+    remote_url = "https://github.com/ann/api"
+    local = tmp_path / "api"
+    local.mkdir()
+    (local / "app.py").write_text("OWNER = 'ann'\n")
+    _git("init", "-q", "-b", "main", str(local))
+    _git("-C", str(local), "remote", "add", "origin", remote_url)
+    _commit_all(local, "v1")
+    _git("-C", str(local), "tag", "v1")
+
+    def fake_clone(remote: str, target: Path) -> None:
+        target.mkdir(parents=True)
+        (target / "app.py").write_text("OWNER = 'ann'\n")
+        _git("init", "-q", "-b", "main", str(target))
+        _git("-C", str(target), "remote", "add", "origin", remote)
+        _commit_all(target, "v1")
+        _git("-C", str(target), "tag", "v1")
+
+    monkeypatch.setattr(sources, "clone_repository", fake_clone)
+    monkeypatch.setattr(sources, "update_clone", lambda source: None)
+
+    first_v1 = json.loads(run("index", str(local), "--ref", "v1", "--json").stdout)
+    second_v1 = json.loads(run("index", remote_url, "--ref", "v1", "--json").stdout)
+    assert second_v1["id"] == first_v1["id"]
+    assert Path(second_v1["source"]).is_dir()
+    assert not Path(first_v1["source"]).exists()
+    names = [r["name"] for r in json.loads(run("list", "--json").stdout)]
+    assert names.count("api@v1") == 1
+
+
 def _cp1252_stream() -> tuple[io.BytesIO, io.TextIOWrapper]:
     raw = io.BytesIO()
     return raw, io.TextIOWrapper(raw, encoding="cp1252", errors="strict", line_buffering=True)

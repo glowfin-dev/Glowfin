@@ -62,33 +62,18 @@ def _fail(message: str, code: int = 1) -> typer.Exit:
     return typer.Exit(code)
 
 
-def _origin(source: str | Path) -> str | None:
-    try:
-        result = subprocess.run(
-            ["git", "-C", str(source), "config", "--get", "remote.origin.url"],
-            capture_output=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=5,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return result.stdout.strip() or None if result.returncode == 0 else None
-
-
 def _same_origin(a: str | None, b: str | None) -> bool:
     if not a or not b:
         return False
-    if is_url(a) and is_url(b):
-        key_a, key_b = _web_key(a), _web_key(b)
-        if not key_a or key_a != key_b:
+    key_a, key_b = _web_key(a), _web_key(b)
+    if key_a and key_b:
+        if key_a != key_b:
             return False
         port_a, port_b = _web_port(a), _web_port(b)
         return port_a is None or port_b is None or port_a == port_b
-    if not is_url(a) and not is_url(b):
-        return Path(a).expanduser().resolve() == Path(b).expanduser().resolve()
-    return False
+    if key_a or key_b:
+        return False
+    return a == b
 
 
 def index_target(
@@ -105,7 +90,7 @@ def index_target(
     A URL is cloned once into Glowfin's data folder; indexing it again pulls the latest
     commits first. Without a target, the repository the current folder is in is indexed.
     """
-    from glowfin.storage.snapshots import is_snapshot
+    from glowfin.storage.snapshots import is_snapshot, repo_origin, snapshot_origin
     from glowfin.storage.sources import (
         CloneError,
         clone_dir,
@@ -117,9 +102,9 @@ def index_target(
     )
 
     def version_origin(record: RepoRecord) -> str | None:
-        origin = _origin(record.source)
+        origin = snapshot_origin(record.source)
         if origin and not is_url(origin) and is_clone(origin, state.data_dir):
-            return _origin(origin)
+            return repo_origin(origin)
         return origin
 
     def version_named(wanted: str, origin: str | None) -> RepoRecord | None:
@@ -203,7 +188,7 @@ def index_target(
         # The same version again (a branch that moved on) updates that repository rather than
         # adding a second one with its name. A version of a clone made for it keeps the clone's
         # id; any other version is a repository of its own.
-        source_origin = _origin(source) if is_clone(source, state.data_dir) else source
+        source_origin = repo_origin(source)
         version = version_named(name, source_origin)
         if version is not None:
             repo_id = version.id

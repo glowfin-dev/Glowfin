@@ -7,7 +7,13 @@ from pathlib import Path
 
 import pytest
 
-from glowfin.storage.snapshots import SnapshotError, checkout_ref, is_snapshot
+from glowfin.storage.snapshots import (
+    SnapshotError,
+    checkout_ref,
+    is_snapshot,
+    repo_origin,
+    snapshot_origin,
+)
 
 
 def _git(root: Path, *args: str) -> None:
@@ -52,3 +58,17 @@ def test_unknown_refs_and_non_repositories_are_explained(repo: Path, tmp_path: P
     plain.mkdir()
     with pytest.raises(SnapshotError, match="not a git repository"):
         checkout_ref(plain, "main", tmp_path / "data")
+
+
+def test_snapshot_records_origin_remote_or_resolved_folder(repo: Path, tmp_path: Path) -> None:
+    data = tmp_path / "data"
+    assert repo_origin(repo) == str(repo.resolve())
+    snapshot, _ = checkout_ref(repo, "v1", data)
+    assert snapshot_origin(snapshot) == str(repo.resolve())
+
+    remote = "https://github.com/ann/api"
+    _git(repo, "remote", "add", "origin", remote)
+    assert repo_origin(repo) == remote
+    snapshot_with_remote, _ = checkout_ref(repo, "v1", data)
+    assert snapshot_with_remote == snapshot
+    assert snapshot_origin(snapshot_with_remote) == remote
