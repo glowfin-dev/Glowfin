@@ -285,8 +285,6 @@ class Config(BaseSettings):
     """Top-level configuration object loaded from env, ``.env`` and ``.glowfin.toml``."""
 
     model_config = SettingsConfigDict(
-        env_file=".env",
-        env_file_encoding="utf-8",
         env_ignore_empty=True,  # Compose passes empty strings for unset provider keys.
         extra="ignore",
         case_sensitive=False,
@@ -394,10 +392,10 @@ class Config(BaseSettings):
 
 
 def _dotenv_values(path: Path = Path(".env")) -> dict[str, str | None]:
-    """The variables in a ``.env`` file, or an empty mapping when it does not exist."""
+    """The variables in a ``.env`` file or named pipe, or an empty mapping when absent."""
     from dotenv import dotenv_values
 
-    return dict(dotenv_values(path, encoding="utf-8")) if path.is_file() else {}
+    return dict(dotenv_values(path, encoding="utf-8")) if (path.is_file() or path.is_fifo()) else {}
 
 
 # Environment variables that map to top-level `Config` fields, in priority order per field.

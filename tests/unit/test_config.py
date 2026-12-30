@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import threading
 from pathlib import Path
 
 import pytest
@@ -205,3 +207,22 @@ def test_short_field_names_still_work_in_toml_and_code(
     assert explicit.log_level == "ERROR"
     assert explicit.api_token is not None
     assert explicit.api_token.get_secret_value() == "code-token"
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="named pipes require os.mkfifo")
+def test_dotenv_named_pipe_reads_api_keys(tmp_path: Path) -> None:
+    """A named-pipe .env (such as from 1Password) is read by _dotenv_values."""
+    pipe = tmp_path / ".env"
+    os.mkfifo(pipe)  # type: ignore[attr-defined]
+
+    def _writer() -> None:
+        pipe.write_text("GROQ_API_KEY=from-fifo\n", encoding="utf-8")
+
+    thread = threading.Thread(target=_writer)
+    thread.start()
+    try:
+        cfg = Config()
+    finally:
+        thread.join(timeout=5)
+    assert cfg.groq_api_key is not None
+    assert cfg.groq_api_key.get_secret_value() == "from-fifo"
