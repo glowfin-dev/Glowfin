@@ -28,7 +28,7 @@ from glowfin.cli._common import (
     emit_json,
     print_table,
 )
-from glowfin.storage.lookup import is_url, match_repo, repo_at
+from glowfin.storage.lookup import _web_key, _web_port, is_url, match_repo, repo_at
 from glowfin.utils.files import remove_tree
 from glowfin.utils.shell import shell_quote
 
@@ -62,6 +62,35 @@ def _fail(message: str, code: int = 1) -> typer.Exit:
     return typer.Exit(code)
 
 
+def _origin(source: str | Path) -> str | None:
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(source), "config", "--get", "remote.origin.url"],
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return result.stdout.strip() or None if result.returncode == 0 else None
+
+
+def _same_origin(a: str | None, b: str | None) -> bool:
+    if not a or not b:
+        return False
+    if is_url(a) and is_url(b):
+        key_a, key_b = _web_key(a), _web_key(b)
+        if not key_a or key_a != key_b:
+            return False
+        port_a, port_b = _web_port(a), _web_port(b)
+        return port_a is None or port_b is None or port_a == port_b
+    if not is_url(a) and not is_url(b):
+        return Path(a).expanduser().resolve() == Path(b).expanduser().resolve()
+    return False
+
+
 def index_target(
     state: AppState,
     target: str | None,
@@ -87,13 +116,21 @@ def index_target(
         update_clone,
     )
 
-    def version_named(wanted: str) -> RepoRecord | None:
-        """The indexed version (a snapshot of a ref) called ``wanted``."""
+    def version_origin(record: RepoRecord) -> str | None:
+        origin = _origin(record.source)
+        if origin and not is_url(origin) and is_clone(origin, state.data_dir):
+            return _origin(origin)
+        return origin
+
+    def version_named(wanted: str, origin: str | None) -> RepoRecord | None:
+        """The indexed version (a snapshot of a ref) called ``wanted`` from the same repo."""
         return next(
             (
                 r
                 for r in state.metadata.list_repos()
-                if r.name == wanted and is_snapshot(r.source, state.data_dir)
+                if r.name == wanted
+                and is_snapshot(r.source, state.data_dir)
+                and _same_origin(version_origin(r), origin)
             ),
             None,
         )
@@ -129,7 +166,7 @@ def index_target(
             # A version of a URL that isn't indexed itself is made from a clone named after the
             # version's own id, so removing the version removes the clone too. Indexing that
             # version again reuses the clone.
-            version = version_named(given or f"{base}@{ref}") if ref else None
+            version = version_named(given or f"{base}@{ref}", target) if ref else None
             repo_id = version.id if version is not None else str(uuid.uuid4())
             folder = clone_dir(state.data_dir, repo_id)
             if (folder / ".git").is_dir():
@@ -166,7 +203,8 @@ def index_target(
         # The same version again (a branch that moved on) updates that repository rather than
         # adding a second one with its name. A version of a clone made for it keeps the clone's
         # id; any other version is a repository of its own.
-        version = version_named(name)
+        source_origin = _origin(source) if is_clone(source, state.data_dir) else source
+        version = version_named(name, source_origin)
         if version is not None:
             repo_id = version.id
         elif repo_id is not None and state.metadata.get_repo(repo_id) is not None:

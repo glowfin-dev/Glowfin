@@ -559,6 +559,7 @@ def test_a_version_of_a_url_is_named_after_it_and_removed_with_its_clone(
     def fake_clone(remote: str, target: Path) -> None:
         shutil.copytree(tmp_path / "demo", target)
         _git("init", "-q", "-b", "main", str(target))
+        _git("-C", str(target), "remote", "add", "origin", remote)
         _commit_all(target, "first")
 
     pulls: list[Path] = []
@@ -599,6 +600,79 @@ def test_a_branch_that_moved_updates_its_version(indexed: tuple[Any, str], tmp_p
     assert not Path(first["source"]).exists()
     names = [r["name"] for r in json.loads(run("list", "--json").stdout)]
     assert names.count("proj@main") == 1
+
+
+def test_same_name_repos_keep_separate_ref_versions(
+    indexed: tuple[Any, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from glowfin.storage import sources
+
+    ann_url = "https://github.com/ann/api"
+    bob_url = "https://github.com/bob/api"
+    cloned: list[str] = []
+
+    def fake_clone(remote: str, target: Path) -> None:
+        cloned.append(remote)
+        target.mkdir(parents=True)
+        owner = remote.rsplit("/", 2)[-2]
+        (target / "app.py").write_text(f"OWNER = '{owner}'\n")
+        _git("init", "-q", "-b", "main", str(target))
+        _git("-C", str(target), "remote", "add", "origin", remote)
+        _commit_all(target, "v1")
+        _git("-C", str(target), "tag", "v1")
+
+    monkeypatch.setattr(sources, "clone_repository", fake_clone)
+    monkeypatch.setattr(sources, "update_clone", lambda source: None)
+
+    ann_v1 = json.loads(run("index", ann_url, "--ref", "v1", "--json").stdout)
+    bob_v1 = json.loads(run("index", bob_url, "--ref", "v1", "--json").stdout)
+    assert cloned == [ann_url, bob_url]
+    assert ann_v1["id"] != bob_v1["id"]
+    assert ann_v1["name"] == "api@v1" and bob_v1["name"] == "api@v1"
+    assert Path(ann_v1["source"]).is_dir() and Path(bob_v1["source"]).is_dir()
+    assert "OWNER = 'ann'" in (Path(ann_v1["source"]) / "app.py").read_text()
+    assert "OWNER = 'bob'" in (Path(bob_v1["source"]) / "app.py").read_text()
+
+    # Re-indexing the same version of the same repo still updates it.
+    ann_v1_again = json.loads(run("index", ann_url, "--ref", "v1", "--json").stdout)
+    assert ann_v1_again["id"] == ann_v1["id"]
+    assert cloned == [ann_url, bob_url]
+
+
+def test_indexed_same_name_repos_do_not_overwrite_each_others_ref_version(
+    indexed: tuple[Any, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from glowfin.storage import sources
+
+    ann_url = "https://github.com/ann/api"
+    bob_url = "https://github.com/bob/api"
+
+    def fake_clone(remote: str, target: Path) -> None:
+        target.mkdir(parents=True)
+        owner = remote.rsplit("/", 2)[-2]
+        (target / "app.py").write_text(f"OWNER = '{owner}'\n")
+        _git("init", "-q", "-b", "main", str(target))
+        _git("-C", str(target), "remote", "add", "origin", remote)
+        _commit_all(target, "v1")
+        _git("-C", str(target), "tag", "v1")
+
+    monkeypatch.setattr(sources, "clone_repository", fake_clone)
+    monkeypatch.setattr(sources, "update_clone", lambda source: None)
+
+    ann = json.loads(run("index", ann_url, "--json").stdout)
+    bob = json.loads(run("index", bob_url, "--json").stdout)
+    assert ann["id"] != bob["id"]
+    assert ann["name"] == "api" and bob["name"] == "api"
+
+    ann_v1 = json.loads(run("index", ann_url, "--ref", "v1", "--json").stdout)
+    bob_v1 = json.loads(run("index", bob_url, "--ref", "v1", "--json").stdout)
+    assert ann_v1["name"] == "api@v1" and bob_v1["name"] == "api@v1"
+    assert ann_v1["id"] != bob_v1["id"]
+    assert ann_v1["id"] not in (ann["id"], bob["id"])
+    assert bob_v1["id"] not in (ann["id"], bob["id"])
+    assert Path(ann_v1["source"]).is_dir() and Path(bob_v1["source"]).is_dir()
+    assert "OWNER = 'ann'" in (Path(ann_v1["source"]) / "app.py").read_text()
+    assert "OWNER = 'bob'" in (Path(bob_v1["source"]) / "app.py").read_text()
 
 
 def _cp1252_stream() -> tuple[io.BytesIO, io.TextIOWrapper]:
