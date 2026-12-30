@@ -26,9 +26,10 @@ from glowfin.cli._common import (
     complete_repo,
     display_path,
     emit_json,
+    fail_ambiguous_repo,
     print_table,
 )
-from glowfin.storage.lookup import is_url, match_repo, repo_at
+from glowfin.storage.lookup import AmbiguousRepoError, is_url, match_repo, repo_at
 from glowfin.utils.files import remove_tree
 from glowfin.utils.shell import shell_quote
 
@@ -113,7 +114,10 @@ def index_target(
 
         if not is_safe_clone_url(target):
             raise _fail("Only https://, ssh:// and git@host:path URLs can be cloned.", 2)
-        existing = match_repo(state.metadata.list_repos(), target, cwd)
+        try:
+            existing = match_repo(state.metadata.list_repos(), target, cwd)
+        except AmbiguousRepoError as exc:
+            raise fail_ambiguous_repo(exc) from None
         base = existing.name if existing is not None else repo_name_from_url(target)
         if existing is not None:
             source, repo_id = existing.source, existing.id
@@ -147,7 +151,10 @@ def index_target(
                     raise _fail(str(exc)) from None
             source, name = str(folder), name or base
     else:
-        existing = match_repo(state.metadata.list_repos(), target, cwd)
+        try:
+            existing = match_repo(state.metadata.list_repos(), target, cwd)
+        except AmbiguousRepoError as exc:
+            raise fail_ambiguous_repo(exc) from None
         if existing is None:
             raise _fail(f"{target} is neither a folder, a clone URL nor an indexed repository.")
         source, repo_id, base = existing.source, existing.id, existing.name

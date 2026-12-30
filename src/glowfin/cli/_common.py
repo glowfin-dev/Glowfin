@@ -94,6 +94,14 @@ def interactive() -> bool:
     return sys.stdin.isatty() and sys.stderr.isatty()
 
 
+def fail_ambiguous_repo(exc: AmbiguousRepoError) -> typer.Exit:
+    """Print matching repositories with their short ids and return exit code 2."""
+    err.print(f"[red]{escape(str(exc))}[/red] Name one by its id:")
+    for repo in exc.matches:
+        err.print(f"  {repo.id[:8]}  {escape(repo.name)}  {escape(display_path(repo.source))}")
+    return typer.Exit(2)
+
+
 def resolve_repo(
     target: str | None,
     metadata: MetadataStore | None = None,
@@ -111,10 +119,7 @@ def resolve_repo(
     try:
         found = match_repo(repos, target, cwd)
     except AmbiguousRepoError as exc:
-        err.print(f"[red]{escape(str(exc))}[/red] Name one by its id:")
-        for repo in exc.matches:
-            err.print(f"  {repo.id[:8]}  {escape(repo.name)}  {escape(display_path(repo.source))}")
-        raise typer.Exit(2) from None
+        raise fail_ambiguous_repo(exc) from None
     if found is not None:
         return found
     candidate = indexable(target, cwd)

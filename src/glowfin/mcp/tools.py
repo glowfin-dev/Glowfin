@@ -72,6 +72,11 @@ _DRIFT_PROBLEMS = ("contradicted", "stale")
 _CONFIDENCE = {"low": 0, "medium": 1, "high": 2}
 
 
+def _ambiguous_repo_error(exc: AmbiguousRepoError) -> ToolError:
+    names = ", ".join(f"{r.name} ({r.id[:8]})" for r in exc.matches)
+    return ToolError(f"{exc} Name one by its id: {names}.")
+
+
 class Engine:
     """Glowfin's search and answer machinery, loaded the first time a tool needs it, and the
     folders "this repository" is looked for in."""
@@ -128,8 +133,7 @@ class Engine:
                     None,
                 )
         except AmbiguousRepoError as exc:
-            names = ", ".join(f"{r.name} ({r.id[:8]})" for r in exc.matches)
-            raise ToolError(f"{exc} Name one by its id: {names}.") from None
+            raise _ambiguous_repo_error(exc) from None
         if found is not None:
             return found
         indexed = ", ".join(sorted(r.name for r in repos)) or "none yet"
@@ -356,7 +360,10 @@ class Tools:
 
             if not is_safe_clone_url(target):
                 raise ToolError("Only https://, ssh:// and git@host:path URLs can be cloned.")
-            existing = match_repo(repos, target, self.engine.cwd)
+            try:
+                existing = match_repo(repos, target, self.engine.cwd)
+            except AmbiguousRepoError as exc:
+                raise _ambiguous_repo_error(exc) from None
             if existing is not None:
                 if is_clone(existing.source, state.data_dir):
                     problem = update_clone(Path(existing.source))
@@ -373,7 +380,7 @@ class Tools:
         try:
             existing = match_repo(repos, target, self.engine.cwd)
         except AmbiguousRepoError as exc:
-            raise ToolError(str(exc)) from None
+            raise _ambiguous_repo_error(exc) from None
         if existing is None:
             raise ToolError(f"{target} is neither a folder, a clone URL nor an indexed repository.")
         if not Path(existing.source).is_dir():
