@@ -590,6 +590,8 @@ def _json_list(raw: str) -> list[dict[str, Any]]:
         # quotes): read each verdict's fields where they stand.
         data = []
         starts = list(_VERDICT_START_RE.finditer(raw))
+        if not starts:
+            return []
         for here, after in zip(starts, [*starts[1:], None], strict=True):
             part = raw[here.start() : after.start() if after else len(raw)]
             fields = {"id": here.group(1)}
