@@ -131,6 +131,41 @@ def test_web_keys_ignore_the_port(tmp_path: Path) -> None:
     assert match_repo([record], "http://gitea.local:3000/me/repo", tmp_path).id == "c0ffee00-0000"  # type: ignore[union-attr]
 
 
+def _cloned(tmp_path: Path, repo_id: str, remote: str) -> RepoRecord:
+    checkout = tmp_path / repo_id
+    checkout.mkdir()
+    subprocess.run(["git", "init", "-q", str(checkout)], check=True)
+    subprocess.run(["git", "-C", str(checkout), "remote", "add", "origin", remote], check=True)
+    return _repo(repo_id, "api", checkout)
+
+
+def test_ports_must_match_when_both_addresses_give_one(tmp_path: Path) -> None:
+    first = _cloned(tmp_path, "aaaa0000-0000", "http://localhost:3000/me/api.git")
+
+    def found(target: str, *records: RepoRecord) -> str | None:
+        match = match_repo(list(records), target, tmp_path)
+        return match.id if match else None
+
+    assert found("http://localhost:8080/me/api", first) is None
+    assert found("https://localhost:8080/me/api.git", first) is None
+    assert found("http://localhost:3000/me/api", first) == first.id
+    # No port on one side, so the port is ignored.
+    assert found("http://localhost/me/api", first) == first.id
+    assert found("me/api", first) == first.id
+
+    second = _cloned(tmp_path, "bbbb0000-0000", "http://localhost:8080/me/api.git")
+    assert found("http://localhost:3000/me/api", first, second) == first.id
+    assert found("http://localhost:8080/me/api", first, second) == second.id
+    with pytest.raises(AmbiguousRepoError):
+        found("http://localhost/me/api", first, second)
+
+
+def test_an_ssh_port_is_not_compared_with_a_web_port(tmp_path: Path) -> None:
+    record = _cloned(tmp_path, "cccc0000-0000", "ssh://git@gitea.local:2222/me/repo.git")
+    match = match_repo([record], "http://gitea.local:3000/me/repo", tmp_path)
+    assert match is not None and match.id == record.id
+
+
 def test_indexable_offers_the_git_checkout_or_a_safe_url(tmp_path: Path) -> None:
     checkout = tmp_path / "checkout"
     (checkout / ".git").mkdir(parents=True)

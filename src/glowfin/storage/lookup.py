@@ -41,8 +41,8 @@ def _key_from_web(web_url: str) -> str:
 
 def _web_key(url: str) -> str | None:
     """``https://github.com/psf/requests.git`` or ``git@github.com:psf/requests`` ->
-    ``github.com/psf/requests``. The port is left out, so a local forge on another port
-    matches the same repository."""
+    ``github.com/psf/requests``. The port is left out, because an ssh remote has no web
+    port: :func:`match_repo` compares ports only when both addresses give one."""
     from glowfin.utils.links import web_url_from_remote
 
     web = web_url_from_remote(url)
@@ -54,6 +54,22 @@ def _repo_web_key(repo: RepoRecord) -> str | None:
 
     forge = forge_for(str(Path(repo.source).resolve()))
     return _key_from_web(forge.web_url) if forge else None
+
+
+def _web_port(url: str) -> int | None:
+    """The port an ``http(s)`` address gives. ``None`` when it gives none, and for an ssh
+    remote, whose port isn't the web one."""
+    from glowfin.utils.links import web_url_from_remote
+
+    match = re.match(r"https?://[^/]*:(\d+)/", web_url_from_remote(url) or "")
+    return int(match.group(1)) if match else None
+
+
+def _repo_web_port(repo: RepoRecord) -> int | None:
+    from glowfin.utils.links import forge_for
+
+    forge = forge_for(str(Path(repo.source).resolve()))
+    return _web_port(forge.web_url) if forge else None
 
 
 def repo_at(repos: list[RepoRecord], path: Path) -> RepoRecord | None:
@@ -98,10 +114,13 @@ def match_repo(
     if is_url(target) or _OWNER_REPO_RE.match(target):
         wanted = _web_key(target) if is_url(target) else target.lower().removesuffix(".git")
         if wanted:
+            port = _web_port(target) if is_url(target) else None
             hits = [
                 r
                 for r in repos
-                if (key := _repo_web_key(r)) and (key == wanted or key.endswith("/" + wanted))
+                if (key := _repo_web_key(r))
+                and (key == wanted or key.endswith("/" + wanted))
+                and (port is None or _repo_web_port(r) in (None, port))
             ]
             if hits:
                 return _one(target, hits)
