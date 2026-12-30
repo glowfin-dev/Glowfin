@@ -2,8 +2,14 @@
 
 from __future__ import annotations
 
+import sqlite3
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import pytest
+
+from glowfin.explore.diagrams import AmbiguousTargetError, find_definition
 from glowfin.ingestion.chunker import SemanticChunker
 from glowfin.ingestion.documents import parse_document
 from glowfin.ingestion.parser import TreeSitterParser
@@ -264,6 +270,83 @@ def test_store_replaces_and_deletes_per_file(tmp_path: Path) -> None:
     table = store.load()
     assert not table.lookup("helper")
     assert table.lookup("serve")
+
+
+def test_ocaml_legacy_store_migrates_and_replaces_metadata(tmp_path: Path) -> None:
+    store = SymbolStore("legacy", tmp_path)
+    with sqlite3.connect(store.db_path) as conn:
+        conn.execute("DROP TABLE refs")
+        conn.execute(
+            "CREATE TABLE refs (file TEXT, chunk_id TEXT, name TEXT, qualifier TEXT, line INTEGER)"
+        )
+        conn.execute("INSERT INTO defs VALUES ('a.ml', 'run', '', 'function', 1, 1, NULL, '')")
+        conn.execute("INSERT INTO refs VALUES ('a.ml', NULL, 'run', '', 2)")
+    store = SymbolStore("legacy", tmp_path)
+    table = store.load()
+    assert table.resolve(table.refs[0]) == table.defs[0]
+
+    parser, chunker = TreeSitterParser(), SemanticChunker(merge_tokens=0, min_tokens=1)
+    parsed = parser.parse_file("a.ml", "let f x = run x\nlet run x = x\n", "ocaml")
+    store.replace_files([file_symbols(parsed, chunker.chunk_file(parsed))])
+    table = store.load()
+    assert table.resolve(table.refs[0]) is None
+    store.delete_files(["a.ml"])
+    assert not store.load().refs
+
+
+def test_current_store_opens_while_writer_holds_reserved_lock(tmp_path: Path, monkeypatch) -> None:
+    store = SymbolStore("reader", tmp_path)
+    connect = sqlite3.connect
+    with connect(store.db_path) as writer:
+        writer.execute("INSERT INTO refs VALUES ('a.ml', NULL, 'run', '', 2, 7)")
+    with connect(store.db_path) as writer:
+        writer.execute("BEGIN IMMEDIATE")
+        writer.execute("UPDATE refs SET offset = 9")
+        with monkeypatch.context() as patch:
+            patch.setattr(sqlite3, "connect", lambda *a, **kw: connect(*a, timeout=0.01, **kw))
+            refs = SymbolStore("reader", tmp_path).load().refs
+        assert [(ref.file, ref.name, ref.offset) for ref in refs] == [("a.ml", "run", 7)]
+
+
+def test_concurrent_legacy_store_migration(tmp_path: Path, monkeypatch) -> None:
+    store = SymbolStore("race", tmp_path)
+    connect = sqlite3.connect
+    with connect(store.db_path) as conn:
+        conn.execute("DROP TABLE refs")
+        conn.execute(
+            "CREATE TABLE refs (file TEXT, chunk_id TEXT, name TEXT, qualifier TEXT, line INTEGER)"
+        )
+        conn.execute("INSERT INTO refs VALUES ('a.ml', NULL, 'run', '', 2)")
+
+    initial_checks = threading.Barrier(2)
+    checks: dict[int, list[bool]] = {}
+
+    class CoordinatedConnection(sqlite3.Connection):
+        def execute(self, sql, *args, **kwargs):
+            result = super().execute(sql, *args, **kwargs)
+            if sql == "PRAGMA table_info(refs)":
+                rows = result.fetchall()
+                thread_checks = checks.setdefault(threading.get_ident(), [])
+                thread_checks.append(any(row[1] == "offset" for row in rows))
+                if len(thread_checks) == 1:
+                    initial_checks.wait(timeout=5)
+                return rows
+            return result
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            sqlite3, "connect", lambda *a, **kw: connect(*a, factory=CoordinatedConnection, **kw)
+        )
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(SymbolStore, "race", tmp_path)
+            second = pool.submit(SymbolStore, "race", tmp_path)
+            first.result(timeout=10)
+            second.result(timeout=10)
+
+    assert sorted(checks.values()) == [[False, False], [False, True]]
+    with connect(store.db_path) as conn:
+        assert conn.execute("SELECT * FROM refs").fetchall() == [("a.ml", None, "run", "", 2, -1)]
+    assert len(SymbolStore("race", tmp_path).load().refs) == 1
 
 
 def test_repo_map_ranks_files_others_depend_on(tmp_path: Path) -> None:
@@ -605,6 +688,599 @@ def _ocaml_calls(tmp_path: Path, files: dict[str, str]) -> dict[str, list[str]]:
     store.replace_files([file_symbols(p, chunker.chunk_file(p)) for p in parsed])
     table = store.load()
     return {d.name: [c.qualified_name for _, c in table.calls_in(d)] for d in table.defs}
+
+
+def _ocaml_resolved(tmp_path: Path, files: dict[str, str]) -> list[tuple]:
+    parser, chunker = TreeSitterParser(), SemanticChunker(merge_tokens=0, min_tokens=1)
+    store = SymbolStore("ocaml-regression", tmp_path)
+    parsed = [parser.parse_file(path, source, "ocaml") for path, source in files.items()]
+    store.replace_files([file_symbols(p, chunker.chunk_file(p)) for p in parsed])
+    table = store.load()
+    return [
+        (
+            r.file,
+            r.line,
+            r.qualifier,
+            r.name,
+            (d.file, d.qualified_name, d.start) if (d := table.resolve(r)) else None,
+        )
+        for r in table.refs
+    ]
+
+
+def test_ocaml_external_shadows_older_function(tmp_path: Path) -> None:
+    resolved = _ocaml_resolved(
+        tmp_path,
+        {
+            "main.ml": (
+                'let save x = x\nexternal save : int -> int = "c_save"\nlet run x = save x\n'
+            )
+        },
+    )
+    assert resolved == [("main.ml", 3, "", "save", ("main.ml", "save", 2))]
+
+
+def test_ocaml_recursive_modules_see_each_other(tmp_path: Path) -> None:
+    resolved = _ocaml_resolved(
+        tmp_path,
+        {
+            "main.ml": (
+                "module type S = sig val g : int -> int end\n"
+                "module rec A : S = struct let g x = B.g x end\n"
+                "and B : S = struct let g x = x end\n"
+                "module C = struct let g x = D.g x end\n"
+                "module D = struct let g x = x end\n"
+            )
+        },
+    )
+    assert resolved == [
+        ("main.ml", 2, "B", "g", ("main.ml", "B.g", 3)),
+        ("main.ml", 4, "D", "g", None),
+    ]
+
+
+def test_ocaml_recursive_module_before_same_line_redefinition(tmp_path: Path) -> None:
+    resolved = _ocaml_resolved(
+        tmp_path,
+        {
+            "main.ml": (
+                "module type S = sig val g : int -> int end\n"
+                "module rec A : S = struct let g x = B.g x end "
+                "and B : S = struct let g x = x end module B = Other.B\n"
+            )
+        },
+    )
+    assert resolved == [("main.ml", 2, "B", "g", ("main.ml", "B.g", 2))]
+
+
+def test_ocaml_qualified_calls_through_opens(tmp_path: Path) -> None:
+    resolved = _ocaml_resolved(
+        tmp_path,
+        {
+            "files.ml": "module Sub = struct let deep x = x end\n",
+            "main.ml": (
+                "open Files\nlet from_file x = Sub.deep x\n"
+                "module Local = struct module Sub = struct let deep x = x end end\n"
+                "let from_local x = let open Local in Sub.deep x\n"
+                "module Sub = struct let other x = x end\n"
+                "let shadowed x = Sub.deep x\n"
+                "module Outer = struct module Sub = struct let deep x = x end end\n"
+                "open Outer\nlet later_open x = Sub.deep x\n"
+                "module Empty = struct module Sub = struct let other x = x end end\n"
+                "open Empty\nlet blocked x = Sub.deep x\n"
+            ),
+        },
+    )
+    assert resolved == [
+        ("main.ml", 2, "Sub", "deep", ("files.ml", "Sub.deep", 1)),
+        ("main.ml", 4, "Sub", "deep", ("main.ml", "Local.Sub.deep", 3)),
+        ("main.ml", 6, "Sub", "deep", None),
+        ("main.ml", 9, "Sub", "deep", ("main.ml", "Outer.Sub.deep", 7)),
+        ("main.ml", 12, "Sub", "deep", None),
+    ]
+
+
+def test_ocaml_open_missing_value_falls_back_but_binding_blocks(tmp_path: Path) -> None:
+    resolved = _ocaml_resolved(
+        tmp_path,
+        {
+            "main.ml": (
+                "let f x = x\n"
+                "module Older = struct let g x = x end\n"
+                "module Empty = struct let other x = x end\n"
+                "open Older\nopen Empty\n"
+                "let use_f x = f x\nlet use_g x = g x\n"
+                "module Block = struct let f = 1 end\nopen Block\n"
+                "let blocked x = f x\n"
+                "module Unknown = Other.Module\nopen Unknown\n"
+                "let unknown x = g x\n"
+            )
+        },
+    )
+    assert resolved == [
+        ("main.ml", 6, "", "f", ("main.ml", "f", 1)),
+        ("main.ml", 7, "", "g", ("main.ml", "Older.g", 2)),
+        ("main.ml", 10, "", "f", None),
+        ("main.ml", 13, "", "g", ("main.ml", "Older.g", 2)),
+    ]
+
+
+def test_ocaml_open_wrapped_file_module_and_unknown_alias(tmp_path: Path) -> None:
+    resolved = _ocaml_resolved(
+        tmp_path,
+        {
+            "cohttp_hegel/gen.ml": "let cut x = x\n",
+            "main.ml": (
+                "let save x = x\nmodule O = Codefmt\nopen O\n"
+                "let use_save x = save x\nopen Cohttp_hegel\nlet use_cut x = Gen.cut x\n"
+            ),
+        },
+    )
+    assert resolved == [
+        ("main.ml", 4, "", "save", ("main.ml", "save", 1)),
+        ("main.ml", 6, "Gen", "cut", ("cohttp_hegel/gen.ml", "cut", 1)),
+    ]
+
+
+def test_ocaml_local_open_does_not_use_same_named_wrapped_file(tmp_path: Path) -> None:
+    files = {
+        "o/gen.ml": "let cut x = x\n",
+        "gen.ml": "let cut x = x\n",
+        "main.ml": "module O = struct end\nopen O\nlet f x = Gen.cut x\n",
+    }
+    assert _ocaml_resolved(tmp_path, files) == [("main.ml", 3, "Gen", "cut", ("gen.ml", "cut", 1))]
+    del files["gen.ml"]
+    assert _ocaml_resolved(tmp_path / "without-global", files) == [
+        ("main.ml", 3, "Gen", "cut", None)
+    ]
+
+
+def test_ocaml_open_same_named_alias_can_reach_wrapped_file(tmp_path: Path) -> None:
+    resolved = _ocaml_resolved(
+        tmp_path,
+        {
+            "cohttp_hegel/gen.ml": "let cut x = x\n",
+            "main.ml": "module Cohttp_hegel = Cohttp_hegel\nopen Cohttp_hegel\nlet f x = Gen.cut x\n",
+        },
+    )
+    assert resolved == [("main.ml", 3, "Gen", "cut", ("cohttp_hegel/gen.ml", "cut", 1))]
+
+
+def test_ocaml_conditional_file_uses_legacy_resolution_across_files(tmp_path: Path) -> None:
+    resolved = _ocaml_resolved(
+        tmp_path,
+        {
+            "lib.ml": "#if FOO\nlet run x = x\n#endif\n",
+            "main.ml": "let use x = Lib.run x\n",
+        },
+    )
+    assert ("main.ml", 1, "Lib", "run", ("lib.ml", "run", 2)) in resolved
+
+
+def test_ocaml_conditional_file_resolves_with_legacy_order(tmp_path: Path) -> None:
+    resolved = _ocaml_resolved(
+        tmp_path,
+        {"main.ml": "#if FOO\nlet use x = run x\n#endif\nlet run x = x\n"},
+    )
+    assert ("main.ml", 2, "", "run", ("main.ml", "run", 4)) in resolved
+
+
+def test_ocaml_alias_file_fallback_and_shadowing(tmp_path: Path) -> None:
+    resolved = _ocaml_resolved(
+        tmp_path,
+        {
+            "body.ml": "let write x = x\n",
+            "io.ml": "let write x = x\nmodule Sub = struct let deep x = x end\n",
+            "main.ml": (
+                "module Body = Body\nlet body x = Body.write x\n"
+                "module IO = IO\nopen IO\nlet bare x = write x\n"
+                "let qualified x = Sub.deep x\n"
+                "module Missing = Other.Missing\nopen Missing\nlet absent x = deep x\n"
+                "module Body = struct let other x = x end\nlet blocked x = Body.write x\n"
+            ),
+        },
+    )
+    assert resolved == [
+        ("main.ml", 2, "Body", "write", ("body.ml", "write", 1)),
+        ("main.ml", 5, "", "write", ("io.ml", "write", 1)),
+        ("main.ml", 6, "Sub", "deep", ("io.ml", "Sub.deep", 2)),
+        ("main.ml", 9, "", "deep", None),
+        ("main.ml", 11, "Body", "write", None),
+    ]
+
+
+def test_ocaml_test_module_does_not_export_bindings(tmp_path: Path) -> None:
+    resolved = _ocaml_resolved(
+        tmp_path,
+        {
+            "files.ml": (
+                "let before x = x\nmodule Earlier = struct let save x = x end\n"
+                "module Aliased = struct let save x = x end\n"
+                'let%test_module "test" = (module struct\n'
+                "  let before x = x\n  let hidden x = x\n  let after x = x\n"
+                "  module Hidden = struct let run x = x end\n"
+                "  module Earlier = struct let other x = x end\n"
+                "  module Aliased = Other.Aliased\nend)\n"
+                "let%lwt after x = x\nmodule Public = struct let run x = x end\n"
+            ),
+            "main.ml": (
+                "let a x = Files.before x\nlet b x = Files.hidden x\n"
+                "let c x = Files.after x\nlet d x = Files.Hidden.run x\n"
+                "let e x = Files.Public.run x\nlet f x = Files.Earlier.save x\n"
+                "let g x = Files.Aliased.save x\n"
+            ),
+        },
+    )
+    assert resolved == [
+        ("main.ml", 1, "Files", "before", ("files.ml", "before", 1)),
+        ("main.ml", 2, "Files", "hidden", None),
+        ("main.ml", 3, "Files", "after", ("files.ml", "after", 12)),
+        ("main.ml", 4, "Files.Hidden", "run", None),
+        ("main.ml", 5, "Files.Public", "run", ("files.ml", "Public.run", 13)),
+        ("main.ml", 6, "Files.Earlier", "save", ("files.ml", "Earlier.save", 2)),
+        ("main.ml", 7, "Files.Aliased", "save", ("files.ml", "Aliased.save", 3)),
+    ]
+
+
+def test_ocaml_resolves_bindings_in_source_order(tmp_path: Path) -> None:
+    parser, chunker = TreeSitterParser(), SemanticChunker(merge_tokens=0, min_tokens=1)
+    files = {
+        "lib/files.ml": "let save x = x\nlet save x = x + 1\n",
+        "lib/main.ml": (
+            "let clamp x = max x 1\n"
+            "let max x y = x\n"
+            "let save x = x\n"
+            "open Files\n"
+            "let use x = save x\n"
+            "let save x = save (x + 1)\n"
+            "let external_ x = Files.save x\n"
+        ),
+    }
+    parsed = [parser.parse_file(path, source, "ocaml") for path, source in files.items()]
+    store = SymbolStore("ocaml-order", tmp_path)
+    store.replace_files([file_symbols(p, chunker.chunk_file(p)) for p in parsed])
+    table = store.load()
+    resolved = [
+        (r.line, (d.file, d.start) if (d := table.resolve(r)) else None) for r in table.refs
+    ]
+    assert resolved == [
+        (1, None),
+        (5, ("lib/files.ml", 2)),
+        (6, ("lib/files.ml", 2)),
+        (7, ("lib/files.ml", 2)),
+    ]
+
+
+def test_ocaml_shadowing_and_recursive_groups(tmp_path: Path) -> None:
+    parser, chunker = TreeSitterParser(), SemanticChunker(merge_tokens=0, min_tokens=1)
+    files = {
+        "lib/files.ml": "let save x = x\nlet save = Base.memo1\n",
+        "lib/main.ml": (
+            "let later x = x\nlet before x = later x\n"
+            "let later = Base.memo1\nlet blocked x = later x\n"
+            "let first x = x\nlet same x = first x let first x = x\n"
+            "let rec a x = b x and b x = a x\n"
+            "module Inner = struct let run x = x let call x = run x end\n"
+            "module Files = Other.Files\nlet alias x = Files.save x\n"
+            "let run x = x\nclass c = object val run = 1 method go x = run x end\n"
+        ),
+        "lib/client.ml": "let call x = Files.save x\n",
+    }
+    parsed = [parser.parse_file(path, source, "ocaml") for path, source in files.items()]
+    store = SymbolStore("ocaml-shadow", tmp_path)
+    store.replace_files([file_symbols(p, chunker.chunk_file(p)) for p in parsed])
+    table = store.load()
+    resolved = [
+        (r.file, r.line, r.name, (d.file, d.start) if (d := table.resolve(r)) else None)
+        for r in table.refs
+    ]
+    assert resolved == [
+        ("lib/main.ml", 2, "later", ("lib/main.ml", 1)),
+        ("lib/main.ml", 4, "later", None),
+        ("lib/main.ml", 6, "first", ("lib/main.ml", 5)),
+        ("lib/main.ml", 7, "b", ("lib/main.ml", 7)),
+        ("lib/main.ml", 7, "a", ("lib/main.ml", 7)),
+        ("lib/main.ml", 8, "run", ("lib/main.ml", 8)),
+        ("lib/main.ml", 10, "save", None),
+        ("lib/client.ml", 1, "save", None),
+    ]
+
+
+def test_ocaml_local_module_open_and_scope_order(tmp_path: Path) -> None:
+    calls = _ocaml_calls(
+        tmp_path,
+        {
+            "lib/main.ml": (
+                "module M = struct let run x = x end\n"
+                "let before x = M.run x\n"
+                "let opened x = let open M in run x\n"
+                "module M = struct let other x = x end\n"
+                "let hidden x = M.run x\n"
+            ),
+        },
+    )
+    assert calls["before"] == ["M.run"]
+    assert calls["opened"] == ["M.run"]
+    assert calls["hidden"] == []
+
+
+def test_ocaml_local_modules_are_not_exported(tmp_path: Path) -> None:
+    calls = _ocaml_calls(
+        tmp_path,
+        {
+            "lib/main.ml": "let f x = let module Hidden = struct let run x = x end in Hidden.run x\n",
+            "lib/client.ml": "let client x = Main.Hidden.run x\n",
+        },
+    )
+    assert calls["client"] == []
+
+
+def test_ocaml_let_module_functions_resolve_only_in_scope(tmp_path: Path) -> None:
+    resolved = _ocaml_resolved(
+        tmp_path,
+        {
+            "main.ml": (
+                "let test_module () =\n"
+                "  let module M = struct\n"
+                "    let hidden x = x\n"
+                "    let inner x = hidden x\n"
+                "  end in\n"
+                "  M.inner 1\n"
+                "let outside x = M.inner x\n"
+            ),
+            "client.ml": "let outside x = Main.M.inner x\n",
+        },
+    )
+    assert resolved == [
+        ("main.ml", 4, "", "hidden", ("main.ml", "test_module.M.hidden", 3)),
+        ("main.ml", 6, "M", "inner", ("main.ml", "test_module.M.inner", 4)),
+        ("main.ml", 7, "M", "inner", None),
+        ("client.ml", 1, "Main.M", "inner", None),
+    ]
+
+
+def test_ocaml_let_module_order_shadowing_and_recursion(tmp_path: Path) -> None:
+    resolved = _ocaml_resolved(
+        tmp_path,
+        {
+            "main.ml": (
+                "let run x = x\n"
+                "let f () =\n"
+                "  let module M = struct\n"
+                "    let before x = run x\n"
+                "    let run x = x\n"
+                "    let after x = run x\n"
+                "    let rec loop x = loop x\n"
+                "    let run = 1\n"
+                "    let blocked x = run x\n"
+                "    module N = struct let nested x = x end\n"
+                "    let call x = N.nested x\n"
+                "  end in\n"
+                "  let module M = struct let run x = x end in\n"
+                "  M.run 1\n"
+            ),
+        },
+    )
+    assert resolved == [
+        ("main.ml", 4, "", "run", ("main.ml", "run", 1)),
+        ("main.ml", 6, "", "run", ("main.ml", "f.M.run", 5)),
+        ("main.ml", 7, "", "loop", ("main.ml", "f.M.loop", 7)),
+        ("main.ml", 9, "", "run", None),
+        ("main.ml", 11, "N", "nested", ("main.ml", "f.M.N.nested", 10)),
+        ("main.ml", 14, "M", "run", ("main.ml", "f.M.run", 13)),
+    ]
+
+
+def test_ocaml_local_module_shadows_parameter_without_exporting(tmp_path: Path) -> None:
+    resolved = _ocaml_resolved(
+        tmp_path,
+        {
+            "main.ml": (
+                "module F (M : S) = struct\n"
+                "  let unknown x = M.run x\n"
+                "  let local x = let module M = struct let run x = x end in M.run x\n"
+                "  let alias x = let module M = Other in M.run x\n"
+                "end\n"
+            ),
+            "client.ml": "let outside x = Main.F.M.run x\n",
+        },
+    )
+    assert resolved == [
+        ("main.ml", 3, "M", "run", ("main.ml", "F.local.M.run", 3)),
+        ("client.ml", 1, "Main.F.M", "run", None),
+    ]
+
+
+def test_ocaml_open_let_modules_respects_scope(tmp_path: Path) -> None:
+    resolved = _ocaml_resolved(
+        tmp_path,
+        {
+            "main.ml": (
+                "let f () =\n"
+                "  let module M = struct let run x = x end in\n"
+                "  let a x = let open M in run x in\n"
+                "  let module N = struct open M let call x = run x end in\n"
+                "  N.call 1\n"
+            ),
+            "client.ml": "let outside x = Main.M.run x\n",
+        },
+    )
+    assert resolved == [
+        ("main.ml", 3, "", "run", ("main.ml", "f.M.run", 2)),
+        ("main.ml", 4, "", "run", ("main.ml", "f.M.run", 2)),
+        ("main.ml", 5, "N", "call", ("main.ml", "f.N.call", 4)),
+        ("client.ml", 1, "Main.M", "run", None),
+    ]
+
+
+def test_ocaml_same_line_local_module_definitions_are_not_guessed(tmp_path: Path) -> None:
+    resolved = _ocaml_resolved(
+        tmp_path,
+        {
+            "main.ml": (
+                "let a () = let module M = struct let run x = x end in M.run 1 "
+                "let b () = let module M = struct let run x = x end in M.run 2\n"
+            ),
+        },
+    )
+    assert resolved == [
+        ("main.ml", 1, "M", "run", None),
+        ("main.ml", 1, "M", "run", None),
+    ]
+
+
+def test_ocaml_functor_argument_functions_are_not_module_members(tmp_path: Path) -> None:
+    resolved = _ocaml_resolved(
+        tmp_path,
+        {
+            "main.ml": (
+                "module M = struct\n"
+                "  include F (struct\n"
+                "    let rec run x = run x\n"
+                "    let call x = run x\n"
+                "  end)\n"
+                "end\n"
+                "let outside x = M.run x\n"
+            ),
+        },
+    )
+    assert resolved == [
+        ("main.ml", 3, "", "run", ("main.ml", "M.run", 3)),
+        ("main.ml", 4, "", "run", ("main.ml", "M.run", 3)),
+        ("main.ml", 7, "M", "run", None),
+    ]
+
+
+def test_ocaml_functor_argument_modules_and_values_are_private(tmp_path: Path) -> None:
+    resolved = _ocaml_resolved(
+        tmp_path,
+        {
+            "main.ml": (
+                "module M = struct\n"
+                "  let run x = x\n"
+                "  include F (struct\n"
+                "    let run = 1\n"
+                "    module Hidden = struct let deep x = x end\n"
+                "  end)\n"
+                "end\n"
+                "let call x = M.run x\n"
+                "let hidden x = M.Hidden.deep x\n"
+            ),
+        },
+    )
+    assert resolved == [
+        ("main.ml", 8, "M", "run", ("main.ml", "M.run", 2)),
+        ("main.ml", 9, "M.Hidden", "deep", None),
+    ]
+
+
+def test_ocaml_old_bindings_without_module_bodies_are_conservative(tmp_path: Path) -> None:
+    parser = TreeSitterParser()
+    parsed = parser.parse_file(
+        "main.ml", "module M = struct let run x = x end\nlet f x = M.run x\n", "ocaml"
+    )
+    store = SymbolStore("old-ocaml-bindings", tmp_path)
+    store.replace_files([file_symbols(parsed, [])])
+    with sqlite3.connect(store.db_path) as conn:
+        conn.execute("DELETE FROM ocaml_bindings WHERE kind = 'module_body'")
+    table = store.load()
+    assert table.resolve(table.refs[0]) is None
+
+
+def test_ocaml_nested_modules_do_not_export_shadowed_or_future_names(tmp_path: Path) -> None:
+    calls = _ocaml_calls(
+        tmp_path,
+        {
+            "lib/main.ml": (
+                "module M = struct let run x = x end\n"
+                "module M = struct let early x = run x let run x = x end\n"
+                "module M = struct let other x = x end\n"
+            ),
+            "lib/client.ml": "let client x = Main.M.run x\n",
+        },
+    )
+    assert calls["early"] == []
+    assert calls["client"] == []
+
+
+def test_ocaml_resolution_with_many_unrelated_functions(tmp_path: Path) -> None:
+    source = "".join(f"let unrelated_{i} x = x\n" for i in range(200))
+    source += "let target x = x\nlet use x = target x\n"
+    calls = _ocaml_calls(tmp_path, {"lib/main.ml": source})
+    assert calls["use"] == ["target"]
+
+
+def test_ocaml_qualified_lookup_and_diagram_use_file_modules(tmp_path: Path) -> None:
+    parser, chunker = TreeSitterParser(), SemanticChunker(merge_tokens=0, min_tokens=1)
+    files = {
+        "lib/files.ml": "let save x = x\nlet save x = x + 1\nmodule Sub = struct let save x = x end\n",
+        "lib/other.ml": "let save x = x\n",
+    }
+    parsed = [parser.parse_file(path, source, "ocaml") for path, source in files.items()]
+    store = SymbolStore("ocaml-lookup", tmp_path)
+    store.replace_files([file_symbols(p, chunker.chunk_file(p)) for p in parsed])
+    table = store.load()
+    assert [(d.file, d.start) for d in table.lookup("Files.save")] == [("lib/files.ml", 2)]
+    assert (
+        find_definition(table, "Files.save").file,
+        find_definition(table, "Files.save").start,
+    ) == ("lib/files.ml", 2)
+    assert [(d.file, d.start) for d in table.lookup("Lib.Files.Sub.save")] == [("lib/files.ml", 3)]
+    assert table.lookup("Unknown.save") == []
+
+
+def test_ocaml_prefixed_qualified_lookup_and_ambiguity(tmp_path: Path) -> None:
+    parser, chunker = TreeSitterParser(), SemanticChunker(merge_tokens=0, min_tokens=1)
+    source = (
+        "module Identifier = struct module Mk = struct\n"
+        "let library_parameter x = x\n"
+        "let library_parameter x = x + 1\n"
+        "let local x = let module Hidden = struct let secret y = y end in Hidden.secret x\n"
+        "end end\n"
+    )
+    parsed = parser.parse_file("src/model/paths.ml", source, "ocaml")
+    store = SymbolStore("full-lookup", tmp_path)
+    store.replace_files([file_symbols(parsed, chunker.chunk_file(parsed))])
+    table = store.load()
+    name = "Odoc_model.Paths.Identifier.Mk.library_parameter"
+    assert [(d.file, d.start) for d in table.lookup(name)] == [("src/model/paths.ml", 3)]
+    assert find_definition(table, name).start == 3
+    assert table.lookup("ODOCMODEL.paths.identifier.mk.libraryParameter") == table.lookup(name)
+    assert table.lookup("Unknown.library_parameter") == []
+    assert table.lookup("Odoc_model.Mk.library_parameter") == []
+    assert table.lookup("Odoc_model.Paths.Identifier.Mk.Hidden.secret") == []
+
+    other = parser.parse_file("other/paths.ml", source, "ocaml")
+    store.replace_files([file_symbols(other, chunker.chunk_file(other))])
+    table = store.load()
+    assert len(table.lookup(name)) == 2
+    with pytest.raises(AmbiguousTargetError):
+        find_definition(table, name)
+    assert [d.file for d in table.lookup("Model.Paths.Identifier.Mk.library_parameter")] == [
+        "src/model/paths.ml"
+    ]
+
+
+def test_qualified_lookup_keeps_interface_and_other_language_fallbacks() -> None:
+    table = SymbolTable(
+        [
+            _d("lib/files.ml", "save"),
+            _d("lib/files.mli", "save"),
+            _d("lib/other.ml", "save"),
+            _d("service.py", "work"),
+        ],
+        [],
+        [],
+    )
+    assert {d.file for d in table.lookup("Files.save")} == {"lib/files.ml", "lib/files.mli"}
+    assert table.lookup("Unknown.save") == []
+    assert [d.file for d in table.lookup("Unknown.work")] == ["service.py"]
+
+
+def test_ocaml_qualified_lookup_does_not_broaden_to_other_languages() -> None:
+    table = SymbolTable([_d("lib/files.ml", "save"), _d("service.py", "save")], [], [])
+    assert [d.file for d in table.lookup("Files.save")] == ["lib/files.ml"]
+    assert find_definition(table, "Files.save").file == "lib/files.ml"
 
 
 def test_ocaml_calls_resolve_through_modules(tmp_path: Path) -> None:

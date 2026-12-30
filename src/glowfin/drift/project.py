@@ -37,6 +37,27 @@ _MAKE_TARGET_RE = re.compile(
 _MAKEFILE_NAMES = ("Makefile", "makefile", "GNUmakefile")
 
 
+def _dune_programs(text: str) -> set[str]:
+    programs: set[str] = set()
+    stack: list[list[str]] = []
+    for token in re.findall(r';[^\n]*|"(?:\\.|[^"\\])*"|[()]|[^\s();]+', text):
+        if token.startswith(";"):
+            continue
+        if token == "(":
+            stack.append([])
+        elif token == ")":
+            if len(stack) == 2 and stack[0][:1] in (["executable"], ["executables"]):
+                field = stack[-1]
+                if field[:1] in (["public_name"], ["public_names"]):
+                    names = (n.removeprefix('"').removesuffix('"') for n in field[1:])
+                    programs.update(n for n in names if re.fullmatch(r"[A-Za-z][\w.-]*", n))
+            if stack:
+                stack.pop()
+        elif stack:
+            stack[-1].append(token)
+    return programs
+
+
 @dataclass
 class Project:
     programs: set[str] = field(default_factory=set)  # names typed at a shell prompt
@@ -82,6 +103,9 @@ class Project:
                     project.programs.update(
                         re.findall(r"executable\(\s*['\"]([A-Za-z][\w-]*)['\"]", text)
                     )
+                elif name == "dune":
+                    text = repo_file(root, rel).read_text(encoding="utf-8", errors="replace")
+                    project.programs.update(_dune_programs(text))
                 elif name in _MAKEFILE_NAMES or name.endswith(".mk"):
                     if not _SKIP_DIRS.search("/" + rel) or name in _MAKEFILE_NAMES:
                         project._makefile(repo_file(root, rel), top=rel.count("/") <= 2)
@@ -104,7 +128,12 @@ class Project:
         for top in ("exe", "bin"):
             for rel in tree.files:
                 parts = rel.split("/")
-                if len(parts) == 2 and parts[0] == top and re.match(r"^[A-Za-z][\w-]*$", parts[1]):
+                if (
+                    len(parts) == 2
+                    and parts[0] == top
+                    and parts[1] != "dune"
+                    and re.match(r"^[A-Za-z][\w-]*$", parts[1])
+                ):
                     project.programs.add(parts[1])
         for program in list(project.programs):
             for host in ("kubectl", "git", "docker", "gh", "helm", "cargo"):

@@ -360,6 +360,43 @@ let () = print_int @@ even limit
     assert interface.module_names == [(1, "save")]
 
 
+@pytest.mark.parametrize("declaration", ["let[@inline] f x = x", "let%lwt f x = x"])
+def test_ocaml_annotated_let_keeps_its_doc_and_signature(
+    parser: TreeSitterParser, declaration: str
+) -> None:
+    parsed = parser.parse_file("a.ml", "(** Description. *)\n" + declaration + "\n", "ocaml")
+    (definition,) = parsed.walk()
+    assert (definition.start_line, definition.code_line, definition.docstring) == (
+        1,
+        2,
+        "(** Description. *)",
+    )
+    assert definition.signature == declaration.rsplit(" =", 1)[0]
+
+
+def test_ocaml_interface_module_types_and_classes(parser: TreeSitterParser) -> None:
+    source = "module type S = sig class c : object method f : int end end\nclass d : object method f : int end\n"
+    parsed = parser.parse_file("a.mli", source, "ocaml")
+    assert [(d.qualified_name, d.kind) for d in parsed.walk()] == [
+        ("S", "interface"),
+        ("S.c", "class"),
+        ("d", "class"),
+    ]
+
+
+def test_ocaml_zero_argument_and_applied_methods_are_each_recorded_once(
+    parser: TreeSitterParser,
+) -> None:
+    source = "let close store = store#close\nlet save store x = store#save x\nlet a store x = store#save @@ x\nlet b store x = x |> store#save\n"
+    parsed = parser.parse_file("a.ml", source, "ocaml")
+    assert [(r.qualifier, r.name, r.line) for r in parsed.references] == [
+        ("store", "close", 1),
+        ("store", "save", 2),
+        ("store", "save", 3),
+        ("store", "save", 4),
+    ]
+
+
 @pytest.mark.parametrize(
     ("source", "called"),
     [
@@ -383,6 +420,39 @@ def test_ocaml_calls_to_local_names_are_left_out(
 ) -> None:
     parsed = parser.parse_file("a.ml", source, "ocaml")
     assert ("run" in {r.name for r in parsed.references}) is called
+
+
+def test_ocaml_local_opens_keep_unknown_modules_suppressed(parser: TreeSitterParser) -> None:
+    parsed = parser.parse_file(
+        "main.ml",
+        "module F (M : S) = struct\n"
+        "  let a x = let open M in run x\n"
+        "  let b x = let module N = Other in let open N in run x\n"
+        "  let c x = let module P = struct let run x = x end in let open P in run x\n"
+        "end\n",
+        "ocaml",
+    )
+    assert [i.module for i in parsed.imports] == ["P"]
+    assert [b.name for b in parsed.ocaml_bindings if b.kind == "open"] == ["P"]
+
+
+@pytest.mark.parametrize("path", ["a.ml", "a.cppo.ml"])
+@pytest.mark.parametrize(
+    "directive", ["if FOO", "ifdef FOO", "ifndef FOO", "elif FOO", "else", "endif"]
+)
+def test_ocaml_preprocessor_directives_disable_ordered_bindings(
+    parser: TreeSitterParser, path: str, directive: str
+) -> None:
+    parsed = parser.parse_file(path, f"#{directive}\nlet f x = x\n", "ocaml")
+    assert not parsed.ocaml_bindings
+
+
+@pytest.mark.parametrize("text", ['"\n#if FOO\n"', "{|\n#if FOO\n|}", "(*\n#if FOO\n*)"])
+def test_ocaml_directive_text_in_literals_and_comments_keeps_bindings(
+    parser: TreeSitterParser, text: str
+) -> None:
+    parsed = parser.parse_file("a.ml", f"{text}\nlet f x = x\n", "ocaml")
+    assert parsed.ocaml_bindings
 
 
 def test_lua_definitions_and_calls(parser: TreeSitterParser) -> None:
