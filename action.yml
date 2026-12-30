@@ -224,7 +224,7 @@ runs:
           merged=$(git -C "$INPUT_PATH" rev-parse --verify --quiet "HEAD^2" || true)
           if [ -n "$merged" ] && [ "$merged" = "$PR_HEAD_SHA" ]; then
             since="HEAD^1"
-          elif [ -z "$merged" ] &&
+          elif git -C "$INPUT_PATH" merge-base --is-ancestor "$PR_BASE_SHA" "origin/$GITHUB_BASE_REF" 2>/dev/null &&
                [ -n "${GITHUB_BASE_REF:-}" ] &&
                git -C "$INPUT_PATH" rev-parse --verify --quiet "origin/$GITHUB_BASE_REF" >/dev/null 2>&1; then
             since="origin/$GITHUB_BASE_REF"

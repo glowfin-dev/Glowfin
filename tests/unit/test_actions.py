@@ -19,9 +19,9 @@ ROOT = Path(__file__).parents[2]
 @pytest.mark.parametrize("action", ["action.yml", "bot/action.yml"])
 def test_python_never_imports_from_the_checked_out_repository(action: str) -> None:
     text = (ROOT / action).read_text(encoding="utf-8")
-    calls = re.findall(r'(?:"\$GLOWFIN_PYTHON"|\bpython3?) -.*', text)
+    calls = re.findall(r'(?:\"\$GLOWFIN_PYTHON\"|\bpython3?) -.*', text)
     assert calls
-    assert [c for c in calls if not c.startswith('"$GLOWFIN_PYTHON" -P ')] == []
+    assert [c for c in calls if not c.startswith('\"$GLOWFIN_PYTHON\" -P ')] == []
 
 
 def test_action_auto_base_ref_handles_merge_commits_and_fallbacks() -> None:

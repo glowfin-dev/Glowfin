@@ -51,6 +51,8 @@ class Change:
     base_words: frozenset[bytes] = field(default_factory=frozenset)
     # File paths (and their parent folders) present at that ref.
     base_paths: frozenset[str] = field(default_factory=frozenset)
+    # Words present at the merge base, so a name main removed and brought back isn't blamed.
+    merge_base_words: frozenset[bytes] = field(default_factory=frozenset)
     # Words present in the working tree's code now (same rule), for telling lingering names.
     now_words: frozenset[bytes] = field(default_factory=frozenset)
 
@@ -68,9 +70,6 @@ class Change:
         # Commit-based check (links, headings, lingering names).
         commit_check = self._removed(finding)
         mention = evidence.get("mention")
-        # Links and headings keep the commit-based check only.
-        if mention in ("link", "anchor"):
-            return commit_check
         # Bare name (strip docs-style decoration and qualification) for presence checks.
         subject = finding.subject
         bare = subject.strip()
@@ -92,7 +91,18 @@ class Change:
             bare_key = key(bare) if bare else None
         except Exception:  # noqa: BLE001
             bare_key = None
-        # File paths: present at the base ref (and absent now) means this change removed them.
+        # Links and anchors: commit check only.
+        if mention in ("link", "anchor"):
+            return commit_check
+        # Globs: target in changed files (handled above) or commit check.
+        target = (finding.evidence or {}).get("target")
+        if mention == "glob":
+            if target and target in self.files:
+                return True
+            return commit_check
+        # Anything with a space (e.g. "make fmt", headings) keeps the commit check.
+        keep_commit = " " in subject or (finding.evidence or {}).get("heading") is not None
+        # File paths: presence only (no commit check).
         if mention == "path":
             normalised = subject.strip().removeprefix("./").strip("/")
             presence = False
@@ -101,21 +111,20 @@ class Change:
                     p == normalised or p.endswith("/" + normalised) for p in self.base_paths
                 ):
                     presence = True
-            if presence and self.now_words:
-                # path absence is implied by not being in files now; keep presence as is
-                pass
-            return commit_check or presence
+            return presence
         # Names: present at the base ref and absent now means this change removed them.
         presence = False
+        gone_now = False
         if self.base_paths and (subject_key is not None or bare_key is not None):
             keys = {k for k in (subject_key, bare_key) if k is not None}
-            if keys & self.base_words:
-                # only count if absent now
-                if not (keys & self.now_words):
+            if not (keys & self.now_words):
+                gone_now = True
+                if (keys & self.base_words) and (keys & self.merge_base_words):
                     presence = True
-                else:
-                    # lingering: defer to commit check
-                    presence = False
+            else:
+                presence = False
+        if gone_now and not keep_commit:
+            return presence
         return commit_check or presence
 
     def _removed(self, finding: DriftFinding) -> bool:
@@ -177,34 +186,7 @@ def _words_and_paths_at_ref(root: Path, ref: str) -> tuple[frozenset[bytes], fro
     blobs: dict[str, bytes] = {}
     if todo:
         try:
-            proc = subprocess.Popen(
-                ["git", "-C", str(root), "cat-file", "--batch"],
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.DEVNULL,
-            )
-            assert proc.stdin is not None and proc.stdout is not None
-            proc.stdin.write(("\n".join(todo) + "\n").encode())
-            proc.stdin.close()
-            for sha in todo:
-                header = proc.stdout.readline().split()
-                if len(header) < 3 or header[1] == b"missing":
-                    if len(header) >= 3:
-                        try:
-                            proc.stdout.read(int(header[2]))
-                            proc.stdout.read(1)
-                        except (ValueError, OSError):
-                            pass
-                    continue
-                try:
-                    size = int(header[2])
-                except ValueError:
-                    continue
-                data = proc.stdout.read(size)
-                proc.stdout.read(1)
-                blobs[sha] = data
-            proc.stdout.close()
-            proc.wait()
+            blobs = dict(History(root)._cat_blobs(list(todo)))
         except (OSError, BrokenPipeError):
             blobs = {}
     for size, sha, rel in entries:
@@ -259,6 +241,7 @@ def changes_since(root: str | Path, ref: str) -> Change:
         if not merged or new.intersection(merged):  # else it only merges what the base has
             commits.add(commit)
     base_words, base_paths = _words_and_paths_at_ref(root, ref)
+    merge_base_words, _ = _words_and_paths_at_ref(root, base)
     try:
         now_words = frozenset(History(root).words_now()) if History(root).is_git else frozenset()
     except Exception:  # noqa: BLE001
@@ -268,5 +251,6 @@ def changes_since(root: str | Path, ref: str) -> Change:
         frozenset(commits),
         base_words=base_words,
         base_paths=base_paths,
+        merge_base_words=merge_base_words,
         now_words=now_words,
     )
