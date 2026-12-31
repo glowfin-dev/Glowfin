@@ -175,6 +175,10 @@ export interface DriftEvidence {
   moved_to?: string | null;
   heading?: string | null;
   new_heading?: string | null;
+  /** Two pages that disagree: what the page in `target` says, and where. */
+  target_line?: number;
+  target_claim?: string;
+  target_value?: string;
 }
 
 export interface DriftReport {

@@ -375,6 +375,9 @@ export function DriftFinding({
   id,
 }: Props) {
   const status = STATUS[finding.status];
+  const label = finding.evidence?.target_claim
+    ? "Contradicted by another page"
+    : status.label;
   const isProblem =
     finding.status === "contradicted" || finding.status === "stale";
   const hasCode = Boolean(finding.code_file && finding.code_start);
@@ -391,7 +394,7 @@ export function DriftFinding({
   return (
     <section
       id={id}
-      aria-label={`${status.label}: ${finding.doc_file} line ${finding.doc_line}`}
+      aria-label={`${label}: ${finding.doc_file} line ${finding.doc_line}`}
       onMouseEnter={onActivate}
       onFocusCapture={onActivate}
       className={cn(
@@ -402,7 +405,7 @@ export function DriftFinding({
       <div className="flex min-w-0 flex-col gap-2.5">
         <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
           <span className={cn("font-medium", status.className)}>
-            {status.label}
+            {label}
           </span>
           {confidence && (
             <span

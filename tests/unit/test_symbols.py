@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from glowfin.ingestion.chunker import SemanticChunker
 from glowfin.ingestion.documents import parse_document
 from glowfin.ingestion.parser import TreeSitterParser
@@ -823,6 +825,91 @@ def test_dart_parts_are_visible_to_library_and_importers(tmp_path: Path) -> None
     assert table.imported_files("lib/state.dart", "", "main.dart") == {"lib/state.dart"}
 
 
+def test_perl_calls_link_only_to_their_package_and_never_to_builtins() -> None:
+    greet = DefRow("lib/Zoo/Dog.pm", "greet", "Zoo.Dog", "function", 3, 5, None)
+    basename = DefRow("ack.pl", "basename", "main", "function", 10, 12, None)
+    shift = DefRow("lib/Queue.pm", "shift", "Queue", "function", 7, 9, None)
+    table = SymbolTable([greet, basename, shift], [], [])
+    # `Zoo::Dog::greet()` (qualifier already normalised to dots) reaches the sub in
+    # package `Zoo.Dog`; `File::Basename->basename` never reaches ack's own `basename`.
+    assert table.resolve(RefRow("main.pl", None, "greet", "Zoo.Dog", 4)) == greet
+    assert table.resolve(RefRow("ack.pl", None, "basename", "File.Basename", 20)) is None
+    # Bare `shift` is Perl's own, not the Queue package's sub.
+    assert table.resolve(RefRow("main.pl", None, "shift", "", 4)) is None
+
+
+def test_perl_package_matching_compares_the_whole_name_and_search_finds_packages() -> None:
+    server = DefRow(
+        "lib/Mojo/IOLoop/Server.pm", "new", "Mojo.IOLoop.Server", "function", 1, 3, None
+    )
+    other = DefRow("lib/Mojo/Server.pm", "new", "Mojo.Server", "function", 1, 3, None)
+    greet = DefRow("lib/Zoo/Dog.pm", "greet", "Zoo.Dog", "function", 3, 5, None)
+    dog = DefRow("lib/Zoo/Dog.pm", "Dog", "Zoo", "module", 1, 1, None)
+    unshift = DefRow("lib/Queue.pm", "unshift", "Queue", "function", 1, 3, None)
+    pack = DefRow("lib/Queue.pm", "pack", "Queue", "function", 1, 3, None)
+    stat = DefRow("lib/Queue.pm", "stat", "Queue", "function", 1, 3, None)
+    mkdir = DefRow("lib/Queue.pm", "mkdir", "Queue", "function", 1, 3, None)
+    table = SymbolTable([server, other, greet, dog, unshift, pack, stat, mkdir], [], [])
+    # The whole package name must match, not just its last part.
+    assert table.resolve(RefRow("main.pl", None, "new", "Mojo.IOLoop.Server", 4)) == server
+    assert table.resolve(RefRow("main.pl", None, "new", "Mojo.Server", 4)) == other
+    # A chained call's qualifier is not a plain package name, so it still links.
+    assert table.resolve(RefRow("main.pl", None, "greet", "Zoo.Dog->new()", 4)) == greet
+    # More perlfunc built-ins never resolve to project subs either.
+    for name in ("unshift", "pack", "stat", "mkdir"):
+        assert table.resolve(RefRow("main.pl", None, name, "", 4)) is None
+    # Searching `Zoo::Dog` finds the package stored as `Dog` in `Zoo`.
+    assert table.lookup("Zoo::Dog") == [dog]
+
+
+def test_perl_calls_skip_packages_and_scoped_lookup_stays_in_its_container() -> None:
+    plugin = DefRow("lib/Mojolicious.pm", "plugin", "Mojolicious", "function", 3, 5, None)
+    package = DefRow(
+        "lib/Mojolicious/generate.pm", "plugin", "Mojolicious.generate", "module", 1, 1, None
+    )
+    std_sort = DefRow("src/sort.cpp", "sort", "std", "function", 1, 3, None)
+    own_sort = DefRow("src/util.py", "sort", "", "function", 1, 3, None)
+    table = SymbolTable([plugin, package, std_sort, own_sort], [], [])
+    # `$app->plugin` reaches the sub, not the package that shares its short name.
+    assert table.resolve(RefRow("main.pl", None, "plugin", "app", 4)) == plugin
+    # `std::sort` finds only the sort in `std`, never any other sort in the repo.
+    assert table.lookup("std::sort") == [std_sort]
+    assert table.lookup("other::sort") == []
+
+
+def test_lookup_keeps_a_ruby_class_whose_own_name_holds_colons() -> None:
+    parsed = TreeSitterParser().parse_file(
+        "lib/foo.rb", "class Foo::Bar\n  def run\n    1\n  end\nend\n", "ruby"
+    )
+    facts = file_symbols(parsed, [])
+    table = SymbolTable(facts.defs, facts.refs, [])
+    klass = next(d for d in facts.defs if d.kind == "class")
+    method = next(d for d in facts.defs if d.kind == "method")
+    # `Foo::Bar` is the class's whole name, not `Bar` in `Foo`, and its methods still resolve.
+    assert klass.name == "Foo::Bar"
+    assert table.lookup("Foo::Bar") == [klass]
+    assert table.lookup("Foo::Bar.run") == [method]
+    assert table.lookup("Bar") == []
+
+
+def test_lookup_finds_a_method_even_with_a_dotted_heading() -> None:
+    heading = parse_document("docs/api.md", "# Flask.run\n\nStarts the server.\n", "markdown")
+    method = DefRow("src/flask/app.py", "run", "Flask", "method", 10, 20, None)
+    table = SymbolTable([*file_symbols(heading, []).defs, method], [], [])
+    # A docs heading named `Flask.run` must not hide the real `Flask.run` method.
+    assert table.lookup("Flask.run") == [method]
+
+
+def test_lookup_puts_the_exact_full_name_first() -> None:
+    other = DefRow("lib/Mojo/Server/PSGI.pm", "run", "Mojo.Server.PSGI", "function", 1, 3, None)
+    exact = DefRow(
+        "lib/Mojolicious/Command/psgi.pm", "run", "Mojolicious.Command.psgi", "function", 1, 3, None
+    )
+    table = SymbolTable([other, exact], [], [])
+    # Both match the last container part; the exact full name comes first.
+    assert table.lookup("Mojolicious::Command::psgi::run") == [exact, other]
+
+
 def test_solidity_calls_link_only_to_a_known_contract() -> None:
     files = {
         "src/Base.sol": """\
@@ -1054,3 +1141,78 @@ fn run() void {
     table = _zig_table(tmp_path, {"main.zig": main, "Config.zig": "pub fn validate() void {}\n"})
 
     assert ("validate", "Config.zig:validate") in _zig_calls(table, "main.zig")
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "var list: std.ArrayList(u8) = .empty;\n    list.append(1);",
+        "const list: ?*std.ArrayList(u8) = null;\n    list.append(1);",
+        "var list = try std.ArrayList(u8).initCapacity(gpa, 1);\n    list.append(1);",
+        "const list = std.thing() catch return;\n    list.append(1);",
+        "const list = std.thing() orelse return;\n    list.append(1);",
+        "var list: List = .empty;\n    list.append(1);",
+    ],
+)
+def test_zig_calls_on_standard_library_variables_are_outside_code(
+    tmp_path: Path, body: str
+) -> None:
+    main = f"""\
+const std = @import("std");
+const List = std.ArrayList(u8);
+
+fn run() void {{
+    {body}
+}}
+"""
+    table = _zig_table(tmp_path, {"main.zig": main, "u.zig": "pub fn append() void {}\n"})
+
+    assert ("append", "u.zig:append") not in _zig_calls(table, "main.zig")
+
+
+def test_zig_calls_on_standard_library_parameters_and_globals(tmp_path: Path) -> None:
+    main = """\
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+var list: std.ArrayList(u8) = .empty;
+
+fn run(a: std.mem.Allocator, b: Allocator, own: Own) void {
+    a.free(x);
+    b.free(x);
+    list.free(x);
+    own.free(x);
+}
+"""
+    table = _zig_table(tmp_path, {"main.zig": main, "u.zig": "pub fn free() void {}\n"})
+
+    calls = _zig_calls(table, "main.zig")
+    assert calls.count(("free", "u.zig:free")) == 1  # only `own`, a type of the project
+
+
+def test_zig_elements_of_a_standard_library_list_keep_their_calls(tmp_path: Path) -> None:
+    main = """\
+const std = @import("std");
+
+fn run(items: std.ArrayList(Item)) void {
+    items.check();
+    items.items[0].check();
+}
+"""
+    table = _zig_table(tmp_path, {"main.zig": main, "u.zig": "pub fn check() void {}\n"})
+
+    assert _zig_calls(table, "main.zig").count(("check", "u.zig:check")) == 1
+
+
+def test_zig_a_type_from_a_package_does_not_make_a_value_the_projects(tmp_path: Path) -> None:
+    main = """\
+const std = @import("std");
+const gobject = @import("gobject");
+
+fn run() void {
+    var value = std.mem.zeroes(gobject.Value);
+    value.init();
+}
+"""
+    table = _zig_table(tmp_path, {"main.zig": main, "u.zig": "pub fn init() void {}\n"})
+
+    assert ("init", "u.zig:init") not in _zig_calls(table, "main.zig")

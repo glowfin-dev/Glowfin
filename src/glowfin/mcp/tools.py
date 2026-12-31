@@ -72,6 +72,12 @@ _DRIFT_PROBLEMS = ("contradicted", "stale")
 _CONFIDENCE = {"low": 0, "medium": 1, "high": 2}
 
 
+def _ambiguous(exc: AmbiguousRepoError) -> ToolError:
+    """The error for a name several repositories match, with the ids to choose from."""
+    names = ", ".join(f"{r.name} ({r.id[:8]})" for r in exc.matches)
+    return ToolError(f"{exc} Name one by its id: {names}.")
+
+
 class Engine:
     """Glowfin's search and answer machinery, loaded the first time a tool needs it, and the
     folders "this repository" is looked for in."""
@@ -128,8 +134,7 @@ class Engine:
                     None,
                 )
         except AmbiguousRepoError as exc:
-            names = ", ".join(f"{r.name} ({r.id[:8]})" for r in exc.matches)
-            raise ToolError(f"{exc} Name one by its id: {names}.") from None
+            raise _ambiguous(exc) from None
         if found is not None:
             return found
         indexed = ", ".join(sorted(r.name for r in repos)) or "none yet"
@@ -356,7 +361,10 @@ class Tools:
 
             if not is_safe_clone_url(target):
                 raise ToolError("Only https://, ssh:// and git@host:path URLs can be cloned.")
-            existing = match_repo(repos, target, self.engine.cwd)
+            try:
+                existing = match_repo(repos, target, self.engine.cwd)
+            except AmbiguousRepoError as exc:
+                raise _ambiguous(exc) from None
             if existing is not None:
                 if is_clone(existing.source, state.data_dir):
                     problem = update_clone(Path(existing.source))
@@ -373,7 +381,7 @@ class Tools:
         try:
             existing = match_repo(repos, target, self.engine.cwd)
         except AmbiguousRepoError as exc:
-            raise ToolError(str(exc)) from None
+            raise _ambiguous(exc) from None
         if existing is None:
             raise ToolError(f"{target} is neither a folder, a clone URL nor an indexed repository.")
         if not Path(existing.source).is_dir():
@@ -811,12 +819,13 @@ def _ranked_definitions(symbols: SymbolTable, name: str) -> list[DefRow]:
     before tests, then the shortest paths."""
     from glowfin.retrieval.router import is_test_path
 
-    wanted = name.rsplit(".", 1)[-1].lower()
+    dotted = name.replace("::", ".")
+    wanted = dotted.rsplit(".", 1)[-1].lower()
     found = {(d.file, d.start): d for d in symbols.lookup(name)}
     return sorted(
         found.values(),
         key=lambda d: (
-            d.qualified_name.lower() != name.lower(),
+            d.qualified_name.lower() != dotted.lower(),
             d.name.lower() != wanted,
             is_test_path(d.file),
             len(d.file),
@@ -827,7 +836,7 @@ def _ranked_definitions(symbols: SymbolTable, name: str) -> list[DefRow]:
 
 
 def _similar_names(symbols: SymbolTable, name: str, limit: int = 8) -> list[str]:
-    wanted = name.rsplit(".", 1)[-1].lower()
+    wanted = name.replace("::", ".").rsplit(".", 1)[-1].lower()
     if len(wanted) < 3:
         return []
     names = {

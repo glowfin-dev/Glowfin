@@ -618,6 +618,12 @@ app shows them within seconds.
 - Contradicted only when the code agrees with itself on one other value and that value isn't an
   "unset" placeholder.
 
+### contradictions.py: pages that disagree (no LLM)
+- Compares the values `values.py` read from two pages when the code doesn't settle the default.
+- Leaves out flags, one-word names, dotted paths, names the code defines more than once, values for
+  one case ("10 on the free plan") and pages of one release, since two pages may then mean different settings.
+- Medium confidence: nothing says which page is right.
+
 ### judge.py: statements (LLM)
 - Candidates are concrete statements the first checks couldn't settle (numbers, names, quoted
   strings). `selection.py` scores them with no LLM: +3 for naming this repository's code (a

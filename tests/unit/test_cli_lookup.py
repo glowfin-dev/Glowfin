@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+import typer
 
+from glowfin.cli import _common
+from glowfin.cli.repos import index_target
 from glowfin.storage import lookup
 from glowfin.storage.lookup import AmbiguousRepoError, indexable, match_repo
 from glowfin.storage.metadata import RepoRecord
@@ -129,6 +133,70 @@ def test_web_keys_ignore_the_port(tmp_path: Path) -> None:
     assert lookup._web_key("http://gitea.local:3000/me/repo") == "gitea.local/me/repo"
     assert lookup._web_key("https://gitea.local/me/repo.git") == "gitea.local/me/repo"
     assert match_repo([record], "http://gitea.local:3000/me/repo", tmp_path).id == "c0ffee00-0000"  # type: ignore[union-attr]
+
+
+def _cloned(tmp_path: Path, repo_id: str, remote: str) -> RepoRecord:
+    checkout = tmp_path / repo_id
+    checkout.mkdir()
+    subprocess.run(["git", "init", "-q", str(checkout)], check=True)
+    subprocess.run(["git", "-C", str(checkout), "remote", "add", "origin", remote], check=True)
+    return _repo(repo_id, "api", checkout)
+
+
+def test_ports_must_match_when_both_addresses_give_one(tmp_path: Path) -> None:
+    first = _cloned(tmp_path, "aaaa0000-0000", "http://localhost:3000/me/api.git")
+
+    def found(target: str, *records: RepoRecord) -> str | None:
+        match = match_repo(list(records), target, tmp_path)
+        return match.id if match else None
+
+    assert found("http://localhost:8080/me/api", first) is None
+    assert found("https://localhost:8080/me/api.git", first) is None
+    assert found("http://localhost:3000/me/api", first) == first.id
+    # No port on one side, so the port is ignored.
+    assert found("http://localhost/me/api", first) == first.id
+    assert found("me/api", first) == first.id
+
+    second = _cloned(tmp_path, "bbbb0000-0000", "http://localhost:8080/me/api.git")
+    assert found("http://localhost:3000/me/api", first, second) == first.id
+    assert found("http://localhost:8080/me/api", first, second) == second.id
+    with pytest.raises(AmbiguousRepoError):
+        found("http://localhost/me/api", first, second)
+
+
+@pytest.mark.parametrize("target", ["https://github.com/ann/api", "ann/api", "api"])
+def test_indexing_an_ambiguous_repository_lists_the_ids(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    target: str,
+) -> None:
+    records = [
+        _cloned(tmp_path, repo_id, "https://github.com/ann/api.git")
+        for repo_id in ("aaaa0000-0000", "bbbb0000-0000")
+    ]
+    metadata = SimpleNamespace(list_repos=lambda: records)
+    monkeypatch.chdir(tmp_path)
+
+    with pytest.raises(typer.Exit) as status:
+        _common.resolve_repo(target, metadata)  # type: ignore[arg-type]
+    expected = capsys.readouterr().err
+
+    state = SimpleNamespace(metadata=metadata, data_dir=tmp_path / "data")
+    with pytest.raises(typer.Exit) as index:
+        index_target(state, target)  # type: ignore[arg-type]
+    printed = capsys.readouterr().err
+
+    assert "matches 2 repositories. Name one by its id:" in " ".join(printed.split())
+    assert "aaaa0000  api" in printed and "bbbb0000  api" in printed
+    assert printed == expected  # the same list as the other commands
+    assert index.value.exit_code == status.value.exit_code == 2
+
+
+def test_an_ssh_port_is_not_compared_with_a_web_port(tmp_path: Path) -> None:
+    record = _cloned(tmp_path, "cccc0000-0000", "ssh://git@gitea.local:2222/me/repo.git")
+    match = match_repo([record], "http://gitea.local:3000/me/repo", tmp_path)
+    assert match is not None and match.id == record.id
 
 
 def test_indexable_offers_the_git_checkout_or_a_safe_url(tmp_path: Path) -> None:

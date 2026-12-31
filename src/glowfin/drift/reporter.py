@@ -25,7 +25,7 @@ from glowfin.drift.findings import CONFIDENCE_RANK, PROBLEMS, DriftFinding, at_l
 
 _STATUS_ORDER = ("contradicted", "stale", "not_found", "supported")
 _STATUS_HEADING = {
-    "contradicted": "Contradicted by the code",
+    "contradicted": "Contradicted by the code or another page",
     "stale": "Names something that isn't in the code",
     "not_found": "Couldn't be checked",
     "supported": "Supported",
@@ -34,6 +34,7 @@ _RULES = {
     ("stale", "reference"): ("stale-reference", "Docs name something that isn't in the code"),
     ("stale", "link"): ("broken-link", "Docs link to a page or heading that was moved or removed"),
     ("contradicted", "value"): ("contradicted-value", "Documented value differs from the code"),
+    ("contradicted", "page"): ("contradicting-pages", "Two docs pages give different values"),
     ("contradicted", "claim"): ("contradicted-claim", "Docs contradict the code"),
 }
 _MAX_ANNOTATIONS = 50
@@ -184,7 +185,7 @@ class DriftReporter:
         lines = [
             title,
             "",
-            f"- Contradicted by the code: **{counts['contradicted']}**",
+            f"- Contradicted by the code or another page: **{counts['contradicted']}**",
             f"- Names something that isn't in the code: **{counts['stale']}**",
             f"- Supported: **{counts['supported']}**",
             f"- Couldn't be checked: **{counts['not_found']}**",
@@ -268,6 +269,9 @@ class DriftReporter:
             block += ["", "```"]
             block += [f"{path}:{line}: {text}" for path, line, text in before[:3]]
             block += ["```"]
+        if "target_claim" in evidence:
+            block.append(f"- **Other page:** `{evidence['target']}:{evidence['target_line']}`")
+            block += ["", f"> {evidence['target_claim']}", ""]
         if finding.code_file is not None:
             span = f"{finding.code_start}-{finding.code_end}"
             if finding.code_start == finding.code_end:
@@ -309,6 +313,13 @@ class DriftReporter:
                 related["id"] = 1
                 related["message"] = {"text": "The code"}
                 result["relatedLocations"] = [related]
+            evidence = finding.evidence or {}
+            if "target_claim" in evidence:
+                line = evidence["target_line"]
+                related = _location(evidence["target"], line, line)
+                related["id"] = 1
+                related["message"] = {"text": "The other page"}
+                result["relatedLocations"] = [related]
             results.append(result)
         driver: dict[str, Any] = {"name": "Glowfin", "rules": rules}
         if tool_version:
@@ -341,6 +352,8 @@ def _rule(finding: DriftFinding) -> str:
     kind: str = finding.kind
     if (finding.evidence or {}).get("mention") in ("link", "anchor"):
         kind = "link"
+    elif "target_claim" in (finding.evidence or {}):
+        kind = "page"
     return _RULES.get((finding.status, kind), ("contradicted-claim", ""))[0]
 
 

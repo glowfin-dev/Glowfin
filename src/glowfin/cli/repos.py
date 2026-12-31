@@ -113,7 +113,7 @@ def index_target(
 
         if not is_safe_clone_url(target):
             raise _fail("Only https://, ssh:// and git@host:path URLs can be cloned.", 2)
-        existing = match_repo(state.metadata.list_repos(), target, cwd)
+        existing = _common.match_or_exit(state.metadata.list_repos(), target, cwd)
         base = existing.name if existing is not None else repo_name_from_url(target)
         if existing is not None:
             source, repo_id = existing.source, existing.id
@@ -147,7 +147,7 @@ def index_target(
                     raise _fail(str(exc)) from None
             source, name = str(folder), name or base
     else:
-        existing = match_repo(state.metadata.list_repos(), target, cwd)
+        existing = _common.match_or_exit(state.metadata.list_repos(), target, cwd)
         if existing is None:
             raise _fail(f"{target} is neither a folder, a clone URL nor an indexed repository.")
         source, repo_id, base = existing.source, existing.id, existing.name

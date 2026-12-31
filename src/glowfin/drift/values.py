@@ -53,6 +53,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Literal
 
+from glowfin.languages import EXTENSION_LANGUAGES
 from glowfin.utils.files import repo_file
 from glowfin.utils.logger import get_logger
 
@@ -442,7 +443,7 @@ def agree(documented: str, code: str) -> bool:
     return bool(readings(documented) & readings(code))
 
 
-def _unset(code: str) -> bool:
+def is_unset(code: str) -> bool:
     """``None``, ``""``, ``0`` and empty collections: the real default is decided elsewhere."""
     return bool(readings(code) & {"<empty>", "0"})
 
@@ -489,18 +490,9 @@ class ValueIndex:
         finder = re.compile(
             "|".join(re.escape(s) for s in sorted(spellings, key=len, reverse=True))
         )
-        for rel in sorted(tree.files):
+        for rel, text in code_texts(root, tree):
             scanner = _scanner(rel)
-            if scanner is None or _SKIP_CODE_RE.search("/" + rel) or _TEST_FILE_RE.search(rel):
-                continue
-            try:
-                path = repo_file(root, rel)
-                if path.stat().st_size > _MAX_BYTES:
-                    continue
-                text = path.read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                continue
-            if not finder.search(text.lower()):
+            if scanner is None or not finder.search(text.lower()):
                 continue
             try:
                 for binding in scanner(rel, text):
@@ -629,6 +621,21 @@ class ValueIndex:
         if owned:
             return owned, True, foreign
         return pool, False, foreign
+
+
+def code_texts(root: Path, tree: Tree) -> Iterator[tuple[str, str]]:
+    """The path and text of each file of the project's own code: no tests, examples or docs."""
+    for rel in sorted(tree.files):
+        if _scanner(rel) is None and PurePosixPath(rel).suffix not in EXTENSION_LANGUAGES:
+            continue
+        if _SKIP_CODE_RE.search("/" + rel) or _TEST_FILE_RE.search(rel):
+            continue
+        try:
+            path = repo_file(root, rel)
+            if path.stat().st_size <= _MAX_BYTES:
+                yield rel, path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
 
 
 Scanner = Callable[[str, str], Iterator["Binding"]]
@@ -1257,7 +1264,7 @@ def _helm_values(root: Path, rel: str, chart: str) -> Iterator[Binding]:
 # --- verdicts ---------------------------------------------------------------------------------
 
 
-def _specific(claim: ValueClaim) -> bool:
+def is_specific(claim: ValueClaim) -> bool:
     """A name precise enough to point at one binding without a heading: ``max_retries``,
     ``maxRetries``, ``--flag``, ``ENV_VAR``, ``a.b``; not ``timeout`` or ``port``."""
     name = claim.name
@@ -1268,13 +1275,13 @@ def _specific(claim: ValueClaim) -> bool:
     )
 
 
-def _binding_value(binding: Binding) -> str:
-    """Attach the unit implied by ``binding.name`` when the code holds a bare number."""
-    if _unit_readings(binding.value) is None and _number(binding.value.strip().lower()) is not None:
-        unit = _name_unit(binding.name)
+def with_name_unit(name: str, value: str) -> str:
+    """``value`` with the unit ``name`` implies when it is a bare number: ``ttl_hours``, 24."""
+    if _unit_readings(value) is None and _number(value.strip().lower()) is not None:
+        unit = _name_unit(name)
         if unit is not None:
-            return f"{binding.value}{unit}"
-    return binding.value
+            return f"{value}{unit}"
+    return value
 
 
 def check_values(claims: list[ValueClaim], index: ValueIndex) -> list[ValueVerdict]:
@@ -1288,7 +1295,8 @@ def check_values(claims: list[ValueClaim], index: ValueIndex) -> list[ValueVerdi
             (
                 b
                 for b in pool
-                if agree(claim.value, b.value) or agree(claim.value, _binding_value(b))
+                if agree(claim.value, b.value)
+                or agree(claim.value, with_name_unit(b.name, b.value))
             ),
             None,
         )
@@ -1296,11 +1304,11 @@ def check_values(claims: list[ValueClaim], index: ValueIndex) -> list[ValueVerdi
             verdicts.append(ValueVerdict(claim, True, match, "high", len(pool)))
             continue
         first = pool[0]
-        if foreign or any(_unset(b.value) for b in pool):
+        if foreign or any(is_unset(b.value) for b in pool):
             continue
         if not all(agree(first.value, b.value) for b in pool[1:]):
             continue  # the code itself has several defaults for this name
-        if not pinned and (not _specific(claim) or claim.kind == "path"):
+        if not pinned and (not is_specific(claim) or claim.kind == "path"):
             continue
         kinds = {b.kind for b in pool}
         files = {b.file for b in pool}

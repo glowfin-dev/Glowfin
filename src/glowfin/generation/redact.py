@@ -60,14 +60,22 @@ _DESCRIBES = re.compile(
     re.IGNORECASE,
 )
 _QUOTED = r"""(?P<quote>["'`])(?P<value>[^"'`\s]{16,})(?P=quote)"""
+_WRAPPERS = (
+    r"(?:Some(?:\(\s*|\s+)"
+    r"|String::from\(\s*"
+    r"|Optional\.of(?:Nullable)?\(\s*"
+    r"|new\s+\w+\(\s*)"
+)
+_STRING_PREFIX = r"(?:r\#+|[bru]|[@$\#]+)"
 _SECRET_LITERAL = re.compile(
     rf"""
     (?P<head>(?<![\w.-])(?P<name>{_NAME})
       (?:
         ["']?\]?\s*                                      # "api_key": / config["api_key"] =
         (?::\s*[&*\w][\w.&*<>\[\], |]*?|\s[*\w][\w.*\[\]]*)?   # a type: `: str`, ` string`
-        \s*(?:=>|:=|=|:)\s*(?:[bru]|new\s+\w+\()?
+        \s*(?:=>|:=|=|:)\s*{_WRAPPERS}{{0,3}}{_STRING_PREFIX}?
       | ["']\s*,\s*                                      # getenv("API_KEY", "...")
+      | ["']\s+to\s+                                     # "password" to "..." (Kotlin)
       | ["']\s+value\s*=\s*                              # <add key="ApiKey" value="..."/>
       )
     )
@@ -116,7 +124,8 @@ _PRIVATE_KEY_BEGIN = re.compile(r"-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----")
 _PRIVATE_KEY_END = re.compile(r"-----END (?:[A-Z]+ )*PRIVATE KEY-----")
 # A line of a key block: base64, perhaps inside a string, or a header of an encrypted key.
 _KEY_MATERIAL = re.compile(
-    r"^[\s\"'`+(]*(?:(?:Proc-Type|DEK-Info): .*|[A-Za-z0-9+/=]+)(?:\\[nr])*[\s\"'`+,;)\\]*$"
+    # `\\\\` opens each line of a Zig multi-line string.
+    r"^[\s\"'`+(]*(?:\\\\)?\s*(?:(?:Proc-Type|DEK-Info): .*|[A-Za-z0-9+/=]+)(?:\\[nr])*[\s\"'`+,;)\\]*$"
 )
 _KEY_START = re.compile(r"[A-Za-z0-9+/]{16,}|(?:Proc-Type|DEK-Info): ")
 
@@ -125,7 +134,7 @@ def _looks_random(value: str) -> bool:
     """Long, mixed-character, high-entropy literals look like keys; words and paths don't."""
     if len(value) < 16 or "/" in value.strip("/") and value.count("/") > 2:
         return False
-    if re.search(r"://|\$\{|\{\{|\{\w*\}|<\w+>|%\(", value):
+    if re.search(r"://|\$\{|\{\{|\{[^{}]*\}|<\w+>|%\(", value):
         return False  # an address, or a template that is filled in later
     if _HEX_RE.fullmatch(value):
         # Sixteen kinds of character can't reach the entropy below.

@@ -490,6 +490,8 @@ def documentation_lines(lines: Sequence[str], language: str = "") -> list[bool]:
     docstrings, also when the lines start inside one (an excerpt cut out of a long function)."""
     if language == "ocaml":
         return _ocaml_documentation_lines(lines)
+    if language == "perl":
+        return _perl_documentation_lines(lines)
     flags: list[bool] = []
     closing = _starts_inside(lines)  # the delimiter that ends the comment or docstring we're in
     for line in lines:
@@ -512,6 +514,47 @@ def documentation_lines(lines: Sequence[str], language: str = "") -> list[bool]:
             continue
         flags.append(bool(COMMENT_LINE_RE.match(line)))
     return flags
+
+
+# A POD directive starts at the beginning of a line: `=head1`, `=pod`, `=cut`, …
+_POD_START_RE = re.compile(r"^=[A-Za-z]")
+
+
+def _perl_documentation_lines(lines: Sequence[str]) -> list[bool]:
+    """Which of ``lines`` are POD (``=head1`` … ``=cut``) or comments, not code."""
+    flags: list[bool] = []
+    in_pod = _starts_in_pod(lines)
+    ended = False  # after `__END__`/`__DATA__` nothing is code any more
+    for line in lines:
+        if ended:
+            flags.append(True)
+            continue
+        if in_pod:
+            flags.append(True)
+            if line.startswith("=cut"):
+                in_pod = False
+            continue
+        if _POD_START_RE.match(line):
+            flags.append(True)
+            in_pod = not line.startswith("=cut")
+            continue
+        if line.strip() in {"__END__", "__DATA__"}:
+            flags.append(True)
+            ended = True
+            continue
+        # In Perl only `#` starts a comment: `#my $x` is one, `// 30` is code.
+        flags.append(line.lstrip().startswith("#"))
+    return flags
+
+
+def _starts_in_pod(lines: Sequence[str]) -> bool:
+    """Whether ``lines`` start inside POD: a ``=cut`` appears before any POD opener."""
+    for line in lines:
+        if line.startswith("=cut"):
+            return True
+        if _POD_START_RE.match(line) or line.strip() in {"__END__", "__DATA__"}:
+            return False
+    return False
 
 
 def _ocaml_documentation_lines(lines: Sequence[str]) -> list[bool]:
@@ -590,6 +633,8 @@ def _json_list(raw: str) -> list[dict[str, Any]]:
         # quotes): read each verdict's fields where they stand.
         data = []
         starts = list(_VERDICT_START_RE.finditer(raw))
+        if not starts:
+            return []
         for here, after in zip(starts, [*starts[1:], None], strict=True):
             part = raw[here.start() : after.start() if after else len(raw)]
             fields = {"id": here.group(1)}

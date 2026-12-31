@@ -273,6 +273,25 @@ class IndexingPipeline:
             return parse_document(walked.path, walked.content, walked.language)
         return self.parser.parse_file(walked.path, walked.content, walked.language)
 
+    def _index_file(self, walked: WalkedFile) -> tuple[list[IndexChunk], FileSymbols]:
+        """One file's chunks and symbols. A file nested too deeply for a step that calls itself
+        (reading YAML, say) doesn't stop the run: it is indexed as plain text."""
+        try:
+            parsed = self.parse(walked)
+            chunks = self.chunker.chunk_file(parsed)
+            return chunks, file_symbols(parsed, chunks)
+        except RecursionError:
+            logger.warning(
+                "%s is nested too deeply to parse, so it is indexed without its definitions",
+                walked.path,
+            )
+        # Its own language and lines, like a file whose language has no grammar, so it is found and
+        # cited as usual. A notebook's outputs stay out of the index, as when it can't be read.
+        plain = ParsedFile(walked.path, walked.language, walked.content.splitlines())
+        plain.index_gaps = walked.language != "notebook"
+        chunks = self.chunker.chunk_file(plain)
+        return chunks, file_symbols(plain, chunks)
+
     def _run(
         self,
         root: Path,
@@ -324,10 +343,9 @@ class IndexingPipeline:
         file_rows: list[tuple[str, str, int, str]] = []
         for i, path in enumerate(changed, start=1):
             entry = current[path]
-            parsed = self.parse(entry.walked)
-            file_chunks = self.chunker.chunk_file(parsed)
+            file_chunks, facts = self._index_file(entry.walked)
             chunks.extend(file_chunks)
-            symbols.append(file_symbols(parsed, file_chunks))
+            symbols.append(facts)
             file_rows.append((path, entry.walked.language, len(file_chunks), entry.content_hash))
             if i % 25 == 0 or i == len(changed):
                 progress(IndexProgress(stage="parse", message=path, current=i, total=len(changed)))

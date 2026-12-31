@@ -118,6 +118,27 @@ def test_an_ambiguous_name_asks_for_an_id(tmp_path: Path) -> None:
         engine_for(state, tmp_path).find(state, "one")  # type: ignore[arg-type]
 
 
+@pytest.mark.parametrize("target", ["https://github.com/ann/api", "ann/api", "api"])
+async def test_indexing_an_ambiguous_repository_asks_for_an_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str
+) -> None:
+    from glowfin.storage import lookup
+
+    monkeypatch.setattr(lookup, "_repo_web_key", lambda repo: "github.com/ann/api")
+    monkeypatch.setattr(lookup, "_repo_web_port", lambda repo: None)
+    monkeypatch.chdir(tmp_path)
+    records = [
+        RepoRecord(id=letter * 40, name="api", source=str(tmp_path / letter), status="ready")
+        for letter in "ab"
+    ]
+    tools = Tools(engine_for(FakeState(FakeMetadata(records)), tmp_path))
+    with pytest.raises(ToolError) as raised:
+        await tools.index_repository({"path": target}, no_progress())
+    assert str(raised.value) == (
+        f"{target!r} matches 2 repositories. Name one by its id: api (aaaaaaaa), api (bbbbbbbb)."
+    )
+
+
 @pytest.mark.parametrize(
     ("status", "message"),
     [("indexing", "still being indexed"), ("error", r"Indexing alpha failed \(disk full\)")],
@@ -375,6 +396,29 @@ def test_call_sites_and_calls_are_per_definition_not_per_chunk(tmp_path: Path) -
     assert [(r.file, r.line, c) for r, c in table.call_sites(dispatch)] == [
         ("tests/test_app.py", 9, None)
     ]
+
+
+def test_ranked_definitions_puts_the_exact_colon_name_first() -> None:
+    from glowfin.mcp.tools import _ranked_definitions
+
+    other = DefRow("lib/Mojo/Server/PSGI.pm", "run", "Mojo.Server.PSGI", "function", 1, 3, None)
+    exact = DefRow(
+        "lib/Mojolicious/Command/psgi.pm", "run", "Mojolicious.Command.psgi", "function", 1, 3, None
+    )
+    table = SymbolTable([other, exact], [], [])
+    assert _ranked_definitions(table, "Mojolicious::Command::psgi::run") == [exact, other]
+
+
+def test_ranked_definitions_looks_up_the_original_name_and_keeps_colon_types() -> None:
+    from glowfin.mcp.tools import _ranked_definitions
+
+    std_sort = DefRow("src/sort.cpp", "sort", "std", "function", 1, 3, None)
+    other_sort = DefRow("src/util.py", "sort", "", "function", 1, 3, None)
+    ruby_type = DefRow("lib/foo.rb", "Foo::Bar", "", "class", 1, 5, None)
+    table = SymbolTable([std_sort, other_sort, ruby_type], [], [])
+    # `std::sort` finds only the sort in `std`; a `::` type's own name is found whole.
+    assert _ranked_definitions(table, "std::sort") == [std_sort]
+    assert _ranked_definitions(table, "Foo::Bar") == [ruby_type]
 
 
 async def test_find_symbol_suggests_similar_names(tmp_path: Path) -> None:

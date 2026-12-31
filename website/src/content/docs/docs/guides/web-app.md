@@ -299,7 +299,7 @@ in tabs:
 Filter by check (**All checks**, **Names**, **Values**, **Statements**) and by documentation file.
 
 Each finding has **What the docs say** on the left: the status (**Out of date**, **Contradicted
-by the code**, **Not settled**, **Supported**), how sure it is (**Certain**, **Likely**,
+by the code**, **Contradicted by another page**, **Not settled**, **Supported**), how sure it is (**Certain**, **Likely**,
 **Possible**; hover for what each means), which check decided it, the doc file and line, the
 quoted text and the reason. When the fix is certain, a small diff shows the edit with **Copy the
 fixed line**. **What the code says** is on the right: the code that settles it, or for a name the

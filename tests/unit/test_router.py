@@ -84,6 +84,10 @@ def test_docs_count_less_for_code_questions() -> None:
         ("pkg/util/testing/wrappers.go", True),
         ("integration-tests/run.sh", True),
         ("src/testing_utils.py", False),
+        ("t/lib/Foo.pm", True),  # Perl keeps its tests in `t/` and `xt/`
+        ("xt/bar.pl", True),
+        ("lib/Foo.pm", False),
+        ("src/t/tool.py", False),
         ("src/requests/models.py", False),
         ("src/contest/rules.py", False),
         ("pkg/latest/api.go", False),
