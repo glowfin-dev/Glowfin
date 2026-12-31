@@ -64,82 +64,40 @@ def _toml_value(value: Any) -> str:
     raise SettingsError(f"Can't write {value!r} to the config file")
 
 
-def _toml_value_end(lines: list[str], key_line: int) -> tuple[int, int]:
-    """The line and column of the last character of the value starting on ``key_line``.
+def _valid_toml(text: str) -> bool:
+    try:
+        tomllib.loads(text)
+    except tomllib.TOMLDecodeError:
+        return False
+    return True
 
-    Values can span several lines (arrays, inline tables, multiline strings) and a ``#``
-    inside a string is not a comment.
+
+def _toml_value_end(lines: list[str], key_line: int) -> tuple[int, str]:
+    """The last line of the value starting on ``key_line`` and its trailing comment.
+
+    The value grows one line at a time until ``tomllib`` can read it. If it never
+    parses, only the first line is replaced. The comment starts at the first ``#``
+    whose preceding text is valid TOML, so a ``#`` inside a string is not one.
     """
-    line = lines[key_line]
-    start = line.index("=") + 1
-    depth = 0
-    quote: str | None = None
-    end_line, end_col = key_line, start - 1
-    for line_no in range(key_line, len(lines)):
-        text = lines[line_no]
-        i = start if line_no == key_line else 0
-        while i < len(text):
-            ch = text[i]
-            if quote is not None:
-                if quote in ('"""', "'''"):
-                    if quote == '"""' and ch == "\\":
-                        if i + 1 < len(text):
-                            i += 2
-                            end_line, end_col = line_no, i - 1
-                        else:
-                            i += 1
-                        continue
-                    if text.startswith(quote, i):
-                        end_line, end_col = line_no, i + 2
-                        quote = None
-                        i += 3
-                        continue
-                    if not ch.isspace():
-                        end_line, end_col = line_no, i
-                    i += 1
-                    continue
-                if quote == '"' and ch == "\\":
-                    if i + 1 < len(text):
-                        end_line, end_col = line_no, i + 1
-                        i += 2
-                    else:
-                        end_line, end_col = line_no, i
-                        i += 1
-                    continue
-                if ch == quote:
-                    end_line, end_col = line_no, i
-                    quote = None
-                    i += 1
-                    continue
-                if not ch.isspace():
-                    end_line, end_col = line_no, i
-                i += 1
-                continue
-            if ch == "#":
-                break
-            if ch in "\"'":
-                if text.startswith(ch * 3, i):
-                    quote = ch * 3
-                    end_line, end_col = line_no, i + 2
-                    i += 3
-                else:
-                    quote = ch
-                    end_line, end_col = line_no, i
-                    i += 1
-                continue
-            if ch in "[{":
-                depth += 1
-                end_line, end_col = line_no, i
-            elif ch in "]}":
-                if depth:
-                    depth -= 1
-                end_line, end_col = line_no, i
-            elif not ch.isspace():
-                end_line, end_col = line_no, i
-            i += 1
-        if quote is None and depth == 0:
-            break
-    return end_line, end_col
+    end_line = key_line
+    text = lines[key_line]
+    while not _valid_toml(text) and end_line + 1 < len(lines):
+        end_line += 1
+        text += f"\n{lines[end_line]}"
+    if not _valid_toml(text):
+        return key_line, ""
+    comment_at = next(
+        (match.start() for match in re.finditer("#", text) if _valid_toml(text[: match.start()])),
+        None,
+    )
+    if comment_at is None:
+        return end_line, ""
+    line_start = text.rfind("\n", 0, comment_at) + 1
+    line = lines[end_line]
+    col = comment_at - line_start
+    if col < 0 or col > len(line):
+        return end_line, ""
+    return end_line, line[len(line[:col].rstrip()) :]
 
 
 def set_toml_values(path: Path, section: str, values: Mapping[str, Any]) -> None:
@@ -169,10 +127,7 @@ def set_toml_values(path: Path, section: str, values: Mapping[str, Any]) -> None
                 end -= value_end + 1 - found
             continue
         if found is not None:
-            value_end, value_end_col = _toml_value_end(lines, found)
-            suffix = lines[value_end][value_end_col + 1 :]
-            if not suffix.strip():
-                suffix = ""
+            value_end, suffix = _toml_value_end(lines, found)
             lines[found : value_end + 1] = [f"{key} = {_toml_value(value)}{suffix}"]
             end -= value_end - found
         else:

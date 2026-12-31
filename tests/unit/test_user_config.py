@@ -189,3 +189,43 @@ def test_dotenv_variable_locks_the_setting(project: Path) -> None:
     locked = locked_settings()
     assert "GLOWFIN_LLM_MODEL" in locked["generation.llm_model"]
     assert ".env" in locked["generation.llm_model"]
+
+
+def test_set_values_replaces_only_the_first_line_of_a_malformed_value(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text(
+        '[generation]\nllm_model = "abc\ntheme = "dark"\n',
+        encoding="utf-8",
+    )
+    set_toml_values(path, "generation", {"llm_model": "fixed"})
+    text = path.read_text(encoding="utf-8")
+    assert 'llm_model = "fixed"' in text
+    assert 'theme = "dark"' in text
+    assert tomllib.loads(text)["generation"]["theme"] == "dark"
+
+    path.write_text(
+        '[index]\nlanguages = ["python"\ntheme = "dark"\n',
+        encoding="utf-8",
+    )
+    set_toml_values(path, "index", {"languages": ["python"]})
+    text = path.read_text(encoding="utf-8")
+    assert 'languages = ["python"]' in text
+    assert 'theme = "dark"' in text
+    assert tomllib.loads(text)["index"]["theme"] == "dark"
+
+
+def test_set_values_handles_a_valid_quoted_value_followed_by_another_key(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text(
+        '[generation]\nllm_model = """a""""\ntheme = "dark"\n',
+        encoding="utf-8",
+    )
+    set_toml_values(path, "generation", {"llm_model": "b"})
+    text = path.read_text(encoding="utf-8")
+    assert 'llm_model = "b"' in text
+    assert 'theme = "dark"' in text
+    assert tomllib.loads(text)["generation"] == {"llm_model": "b", "theme": "dark"}
