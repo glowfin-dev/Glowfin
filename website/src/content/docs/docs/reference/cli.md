@@ -249,6 +249,21 @@ glowfin issue [OPTIONS] {issue}
 
 ## Documentation
 
+### `glowfin check-pr`
+
+Check a pull request description against its committed changes.
+
+```sh
+glowfin check-pr [OPTIONS] {base}
+```
+
+| Argument or option | What it does | Default |
+|---|---|---|
+| `BASE` | Base branch, tag or commit to compare with HEAD. |  |
+| `--description-file` | UTF-8 PR description, or - for standard input. |  |
+| `--path` | Repository directory. | `.` |
+| `--fail-on-warning` | Exit 1 for warnings. |  |
+
 ### `glowfin drift`
 
 Find documentation that no longer matches the code.

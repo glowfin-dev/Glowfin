@@ -335,3 +335,15 @@ documentation, or dismiss a finding when it is intentionally different from the 
 
 See [Step 2: clear the existing drift](#step-2-clear-the-existing-drift)
 for guidance on fixing or dismissing findings.
+
+## Check the pull request description
+
+Set `check-pr: "true"` under the Glowfin step's `with:` and use `fetch-depth: 0`
+on the checkout step. On pull requests, the job summary lists claims about names,
+tests or documentation that the committed changes do not support. Unmentioned
+files are informational. Description warnings let the job continue.
+
+To run the same check locally, save the description as UTF-8 text and run
+`glowfin check-pr origin/main --description-file pr.md` on the PR branch.
+Use `--description-file -` to read standard input or `--fail-on-warning`
+to exit with status 1 when a claim receives a warning.
