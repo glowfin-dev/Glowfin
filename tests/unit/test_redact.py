@@ -111,6 +111,29 @@ def test_non_secret_wrappers_and_names_stay_readable(code: str) -> None:
 @pytest.mark.parametrize(
     "line",
     [
+        '@api_key "{}"',
+        'config :app, :api_key, "{}"',
+        '@secret_key "{}"',
+    ],
+)
+def test_elixir_attributes_and_config_values_mask_secrets(line: str) -> None:
+    assert redact_text(line.format(VALUE)) == line.format(MASK)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "@api_key System.fetch_env!(:api_key)",
+        "config :app, :api_key, Application.fetch_env!(:app, :api_key)",
+    ],
+)
+def test_elixir_non_literal_config_values_stay_readable(line: str) -> None:
+    assert redact_text(line) == line
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
         'curl -H "Authorization: Bearer {}" https://api.example.com',
         '"Authorization": "Basic {}"',
         "DATABASE_URL=postgres://admin:{}@db.internal:5432/app",

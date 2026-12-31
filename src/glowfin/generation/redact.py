@@ -83,6 +83,12 @@ _SECRET_LITERAL = re.compile(
     """,
     re.VERBOSE | re.IGNORECASE,
 )
+_ELIXIR_SECRET = re.compile(
+    rf"""
+    (?P<head>(?<!\w)[@:](?P<name>{_NAME})(?:\s*,\s*|\s+)){_QUOTED}
+    """,
+    re.VERBOSE | re.IGNORECASE,
+)
 _SECRET_BARE = re.compile(
     rf"""
     (?P<head>(?<![\w.-])(?P<name>{_NAME})["']?\s*(?:=>|:=|=|:)\s*)
@@ -232,6 +238,7 @@ def _mask_line(line: str, *, bare: bool) -> tuple[str, int]:
 
     new = _URL_PASSWORD.sub(url_password, new)
     new = _SECRET_LITERAL.sub(value, new)
+    new = _ELIXIR_SECRET.sub(value, new)
     new = _SECRET_ELEMENT.sub(value, new)
     new = _AUTH_HEADER.sub(value, new)
     if bare:

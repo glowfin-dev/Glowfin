@@ -584,6 +584,8 @@ class _Extractor:
                 if self._skip_subtree(child):
                     stack.append((node, children, after, parent, found, package))
                     continue
+                if self.grammar == "elixir" and child.type == "unary_operator":
+                    self._elixir_capture_reference(child)
                 if self._is_import(child):
                     self._import(child)
                 elif child.type in self.call_types:
@@ -1399,6 +1401,15 @@ class _Extractor:
         return self._text(node) if node is not None else None
 
     def _signature(self, node: Node, inner: Node) -> str:
+        if self.grammar == "elixir":
+            do_block = next(
+                (child for child in node.named_children if child.type == "do_block"), None
+            )
+            if do_block is not None:
+                raw = self.source[node.start_byte : do_block.start_byte + len(b"do")]
+                text = _WS_RE.sub(" ", raw.decode("utf-8", errors="replace").strip())
+                text = re.sub(r"\(\s+", "(", text)
+                return re.sub(r"\s+\)", ")", text)[:_SIGNATURE_CHARS]
         body = inner.child_by_field_name("body")
         if body is None and self.grammar == "objc" and node.type == "method_definition":
             body = next(
@@ -1562,6 +1573,26 @@ class _Extractor:
         name, qualifier = self._callee_parts(target, node)
         if name:
             self.references.append(Reference(name, qualifier, node.start_point[0] + 1))
+
+    def _elixir_capture_reference(self, node: Node) -> None:
+        """`&format/1`: a local function capture is a call to `format`."""
+        if not self._text(node).startswith("&"):
+            return
+        for child in node.named_children:
+            if child.type != "binary_operator":
+                continue
+            operator = child.child_by_field_name("operator")
+            if operator is None or self._text(operator) != "/":
+                continue
+            target = child.child_by_field_name("left")
+            arity = child.child_by_field_name("right")
+            if target is None or target.type != "identifier":
+                continue
+            if arity is None or arity.type != "integer":
+                continue
+            name = self._text(target)
+            if _ELIXIR_IDENT_RE.fullmatch(name):
+                self.references.append(Reference(name, "", node.start_point[0] + 1))
 
     def _solidity_reference(self, node: Node) -> None:
         """``f()``, ``token.f()``, ``new C()``, ``emit E()``, ``revert E()`` and modifiers. A

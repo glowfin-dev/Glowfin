@@ -153,6 +153,50 @@ def test_elixir_calls_follow_aliases_imports_and_the_own_module() -> None:
     assert resolved[("", "missing")] is None
 
 
+def test_elixir_macro_and_function_with_same_name_take_the_first_in_the_module() -> None:
+    files = {
+        "lib/ecto.ex": (
+            "defmodule MyApp.Ecto do\n"
+            "  defmacro from(query) do\n"
+            "    query\n"
+            "  end\n"
+            "\n"
+            "  def from(query) do\n"
+            "    query\n"
+            "  end\n"
+            "\n"
+            "  def run(query) do\n"
+            "    from(query)\n"
+            "  end\n"
+            "end\n"
+        ),
+        "lib/ecto_extra.ex": ("defmodule MyApp.Ecto do\n  def from(query), do: query\nend\n"),
+        "lib/caller.ex": (
+            "defmodule MyApp.Caller do\n"
+            "  def run(query) do\n"
+            "    MyApp.Ecto.from(query)\n"
+            "  end\n"
+            "end\n"
+        ),
+    }
+    parser = TreeSitterParser()
+    defs: list[DefRow] = []
+    refs: list[RefRow] = []
+    for path, source in files.items():
+        facts = file_symbols(parser.parse_file(path, source, "elixir"), [])
+        defs += facts.defs
+        refs += facts.refs
+    table = SymbolTable(defs, refs, [])
+
+    first = min(
+        (d for d in defs if d.file == "lib/ecto.ex" and d.name == "from"), key=lambda d: d.start
+    )
+    local = next(r for r in refs if r.file == "lib/ecto.ex" and r.name == "from")
+    assert table.resolve(local) == first
+    external = next(r for r in refs if r.file == "lib/caller.ex" and r.name == "from")
+    assert table.resolve(external) is None
+
+
 def test_calls_resolve_through_imports_and_the_same_file(tmp_path: Path) -> None:
     table = _table(tmp_path)
     assert table.resolve(_ref(table, "pkg/service.py", "Store")).file == "pkg/store.py"  # type: ignore[arg-type,union-attr]

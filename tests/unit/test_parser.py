@@ -828,6 +828,34 @@ end
     assert calls.count(("user", "email")) == 1
 
 
+def test_elixir_captures_and_multiline_signatures(parser: TreeSitterParser) -> None:
+    source = """\
+defmodule MyApp.Capture do
+  def run(list) do
+    Enum.map(list, &format/1)
+    Enum.map(list, &Util.run/1)
+    &local/0
+  end
+
+  def format(value), do: value
+
+  def greet(
+        name,
+        greeting \\\\ "hi"
+      ) do
+    {name, greeting}
+  end
+end
+"""
+    parsed = parser.parse_file("capture.ex", source, "elixir")
+    calls = [(r.qualifier, r.name) for r in parsed.references]
+    assert ("", "format") in calls
+    assert ("Util", "run") in calls
+    assert ("", "local") in calls
+    signature = _defs(parsed)["MyApp.Capture.greet"].signature  # type: ignore[attr-defined]
+    assert signature == 'def greet(name, greeting \\\\ "hi") do'
+
+
 def test_elixir_module_names_docs_and_imports(parser: TreeSitterParser) -> None:
     source = """\
 # Greets users.

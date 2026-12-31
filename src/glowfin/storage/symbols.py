@@ -833,6 +833,19 @@ class SymbolTable:
             return f"{own}.{rest}" if rest else own
         return qualifier
 
+    def _elixir_pick(self, found: list[DefRow]) -> DefRow | None:
+        """One match, or the first when every match is in one module of one file.
+
+        Elixir can define a macro and a function with the same name in a module
+        (`defmacro from` and `def from`); a call cannot tell them apart, so the
+        first definition in that module owns it.
+        """
+        if len(found) == 1:
+            return found[0]
+        if found and len({(d.file, d.parent) for d in found}) == 1:
+            return min(found, key=lambda d: d.start)
+        return None
+
     def _elixir_resolve(self, ref: RefRow) -> DefRow | None:
         candidates = first_overloads(_same_language(self.by_name.get(ref.name, []), ref.file))
         if not candidates:
@@ -843,23 +856,22 @@ class SymbolTable:
             if not module:
                 return None
             matched = [d for d in candidates if d.parent == module]
-            return matched[0] if len(matched) == 1 else None
+            return self._elixir_pick(matched)
         own = self._elixir_enclosing_module(ref.file, ref.line)
         if own:
             local = [d for d in candidates if d.parent == own]
             if local:
                 same_file = [d for d in local if d.file == ref.file]
-                found = same_file or local
-                return found[0] if len(found) == 1 else None
+                return self._elixir_pick(same_file or local)
         top = [d for d in candidates if not d.parent and d.file == ref.file]
         if top:
-            return top[0] if len(top) == 1 else None
+            return self._elixir_pick(top)
         modules: list[str] = []
         for _name, (module, original) in imported.items():
             if (original == "*" or (original and original == ref.name)) and module not in modules:
                 modules.append(module)
         found = first_overloads([d for d in candidates if d.parent in modules])
-        return found[0] if len(found) == 1 else None
+        return self._elixir_pick(found)
 
     def _zig_target(
         self, names: list[str], from_file: str, depth: int = 0
