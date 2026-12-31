@@ -48,6 +48,7 @@ from glowfin.retrieval.router import in_test_module, is_test_path
 from glowfin.storage.paths import embedding_cache_dir
 from glowfin.storage.symbols import DefRow
 from glowfin.utils.cache import DiskCache
+from glowfin.utils.lines import split_lines
 from glowfin.utils.links import forge_for, permalink
 from glowfin.utils.logger import get_logger
 
@@ -466,7 +467,7 @@ def stop_lines(root: str | Path, stops: list[Stop]) -> list[list[str]]:
                 text = (Path(root) / stop.file).read_text(encoding="utf-8", errors="replace")
             except OSError:
                 text = ""
-            files[stop.file] = text.splitlines()
+            files[stop.file] = split_lines(text)
         body = files[stop.file][stop.start - 1 : stop.end] or [""]
         lines: list[str] = []
         used = 0
@@ -762,7 +763,7 @@ def _first_line(docstring: str) -> str:
     """A docstring's first sentence, with its wrapped lines joined and Javadoc markup removed
     (`{@code src}` is src), up to 200 characters."""
     lines: list[str] = []
-    for line in docstring.strip().strip("\"'").splitlines():
+    for line in split_lines(docstring.strip().strip("\"'")):
         text = line.strip().strip("\"'#*/ ").strip()
         if not text:
             if lines:

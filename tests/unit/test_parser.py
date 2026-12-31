@@ -1387,3 +1387,11 @@ def test_zig_deeply_nested_files_are_parsed_in_full(parser: TreeSitterParser) ->
     parsed = parser.parse_file("a.zig", source, "zig")
 
     assert [r.name for r in parsed.references] == ["first", "last"]
+
+
+def test_python_form_feed_does_not_shift_line_numbers(parser: TreeSitterParser) -> None:
+    source = "before = 1\n# comment\x0cstill line two\ndef after():\n    return 2\n"
+    parsed = parser.parse_file("feed.py", source, "python")
+    after = _defs(parsed)["after"]
+    assert after.code_line == 3  # type: ignore[attr-defined]
+    assert parsed.lines[after.code_line - 1] == "def after():"  # type: ignore[attr-defined]

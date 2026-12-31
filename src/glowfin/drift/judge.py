@@ -41,6 +41,7 @@ from glowfin.generation.citations import label
 from glowfin.generation.prompt import format_excerpt
 from glowfin.retrieval.router import is_test_path
 from glowfin.utils.cache import DiskCache
+from glowfin.utils.lines import split_lines
 from glowfin.utils.logger import get_logger
 
 if TYPE_CHECKING:
@@ -432,7 +433,7 @@ def _quoted_lines(quote: str, excerpts: list[ContextExcerpt]) -> list[int] | Non
     quote = _LINE_NUMBER_RE.sub("", quote)
     # Comment markers at line starts don't count, so a quote over two comment lines matches
     # with or without them.
-    quote = "\n".join(_COMMENT_MARK_RE.sub("", line) for line in quote.splitlines())
+    quote = "\n".join(_COMMENT_MARK_RE.sub("", line) for line in split_lines(quote))
     parts = [_squash(p) for p in re.split(r"\.\.\.|\u2026", quote)]
     parts = [p for p in parts if p]
     if sum(len(p) for p in parts) < 3:

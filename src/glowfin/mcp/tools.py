@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 
 from glowfin.mcp.protocol import Progress, Tool, ToolError, ToolResult
 from glowfin.storage.lookup import AmbiguousRepoError, is_url, match_repo
+from glowfin.utils.lines import split_lines
 from glowfin.utils.logger import get_logger
 
 if TYPE_CHECKING:
@@ -517,7 +518,7 @@ class Tools:
             raise ToolError(f"Can't read {rel}: {exc.strerror or exc}") from None
         if b"\0" in data[:8000]:
             raise ToolError(f"{rel} is a binary file.")
-        lines = data.decode("utf-8", errors="replace").splitlines()
+        lines = split_lines(data.decode("utf-8", errors="replace"))
         start = max(1, int(args.get("start") or 1))
         end = int(args.get("end") or start + 199)
         if start > len(lines):
@@ -871,7 +872,7 @@ def _calls_in(symbols: SymbolTable, d: DefRow, limit: int = 8) -> list[dict[str,
 
 def _read_lines(file: Path, start: int, end: int) -> list[str]:
     try:
-        lines = file.read_bytes().decode("utf-8", errors="replace").splitlines()
+        lines = split_lines(file.read_bytes().decode("utf-8", errors="replace"))
     except OSError:
         return []
     return lines[start - 1 : end]

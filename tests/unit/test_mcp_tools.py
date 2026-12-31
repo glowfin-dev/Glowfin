@@ -659,3 +659,31 @@ async def test_ask_displays_marked_paths_in_text_and_data(
     result = await Tools(engine).ask({"question": "How?"}, no_progress())
     assert result.text.startswith("See [docs/a b:1].")
     assert result.data is not None and result.data["answer"] == "See [docs/a b:1]."
+
+
+async def test_read_code_counts_form_feeds_as_part_of_the_line(
+    code_repo: tuple[Engine, RepoRecord],
+) -> None:
+    engine, record = code_repo
+    (Path(record.source) / "pkg" / "feed.py").write_text(
+        "line one\x0cstill one\nline two\n", encoding="utf-8"
+    )
+    result = await Tools(engine).read_code({"path": "pkg/feed.py"}, no_progress())
+    assert result.text.startswith("pkg/feed.py, lines 1-2 of 2:")
+    assert "1  line one\x0cstill one" in result.text
+
+
+async def test_find_symbol_reads_lines_with_form_feeds_at_their_number(tmp_path: Path) -> None:
+    record = repo(tmp_path, "feed")
+    root = Path(record.source)
+    (root / "src").mkdir()
+    (root / "src" / "feed.py").write_text(
+        "x = 1\x0cstill line one\ndef run():\n    return 2\n", encoding="utf-8"
+    )
+    defs = [DefRow("src/feed.py", "run", "", "function", 2, 3, "c-run")]
+    state = FakeState(FakeMetadata([record]), SymbolTable(defs, [], []))
+    result = await Tools(engine_for(state, root)).find_symbol(
+        {"name": "run", "limit": 1}, no_progress()
+    )
+    assert result.data is not None
+    assert result.data["definitions"][0]["code"] == "def run():\n    return 2"

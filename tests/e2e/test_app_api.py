@@ -441,3 +441,17 @@ async def test_settings_say_when_a_project_sets_the_server(tmp_path: Path) -> No
         assert body["llm_ready"] is True
         assert body["llm_refused"] is None
         assert body["generation"]["base_url"] == "https://llm.example/v1"
+
+
+async def test_file_excerpt_counts_form_feeds_inside_a_line(tmp_path: Path) -> None:
+    state = make_state(tmp_path, _GROUNDED)
+    repo_id = index_demo(state, tmp_path)
+    (tmp_path / "demo" / "feed.py").write_text("one\x0cstill one\nsecond line\n", encoding="utf-8")
+    async with client_for(create_app(state=state)) as client:
+        resp = await client.get(
+            f"/api/repos/{repo_id}/file", params={"path": "feed.py", "start": 1}
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["total_lines"] == 2
+        assert body["lines"] == ["one\x0cstill one", "second line"]

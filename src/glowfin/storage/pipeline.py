@@ -57,6 +57,7 @@ from glowfin.storage.metadata import INDEX_FORMAT_VERSION, MetadataStore, RepoRe
 from glowfin.storage.paths import embedding_cache_dir, legacy_index_files, repomap_path
 from glowfin.storage.symbols import DefRow, FileSymbols, RefRow, SymbolStore
 from glowfin.utils.cache import DiskCache
+from glowfin.utils.lines import split_lines
 from glowfin.utils.logger import get_logger
 
 logger = get_logger("storage.pipeline")
@@ -287,7 +288,7 @@ class IndexingPipeline:
             )
         # Its own language and lines, like a file whose language has no grammar, so it is found and
         # cited as usual. A notebook's outputs stay out of the index, as when it can't be read.
-        plain = ParsedFile(walked.path, walked.language, walked.content.splitlines())
+        plain = ParsedFile(walked.path, walked.language, split_lines(walked.content))
         plain.index_gaps = walked.language != "notebook"
         chunks = self.chunker.chunk_file(plain)
         return chunks, file_symbols(plain, chunks)

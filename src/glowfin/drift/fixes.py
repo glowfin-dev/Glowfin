@@ -29,6 +29,7 @@ from pathlib import Path
 from glowfin.drift.findings import DriftFinding, at_least
 from glowfin.drift.statements import Statement, read_statements
 from glowfin.utils.files import repo_file
+from glowfin.utils.lines import split_lines
 from glowfin.utils.logger import get_logger
 
 logger = get_logger("drift.fixes")
@@ -206,7 +207,7 @@ def attach_fixes(
             text = repo_file(root, doc).read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
             continue
-        lines = text.splitlines()
+        lines = split_lines(text)
         statements = {(s.line, s.text): s for s in read_statements(doc, text)}
         for f in group:
             if (f.evidence or {}).get("mention") in ("link", "anchor"):
@@ -247,7 +248,7 @@ def apply_fixes(
         except (OSError, UnicodeDecodeError) as exc:
             logger.warning("Not fixing %s: %s", doc, exc)
             continue
-        lines = text.splitlines(keepends=True)
+        lines = split_lines(text, keepends=True)
         made: list[LineEdit] = []
         touched: set[int] = set()  # lines an earlier fix in this file already changed
         stale = False

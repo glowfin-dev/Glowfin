@@ -55,6 +55,7 @@ from typing import TYPE_CHECKING, Literal
 
 from glowfin.languages import EXTENSION_LANGUAGES
 from glowfin.utils.files import repo_file
+from glowfin.utils.lines import split_lines
 from glowfin.utils.logger import get_logger
 
 if TYPE_CHECKING:
@@ -743,7 +744,7 @@ def _option_names(call: ast.Call) -> list[str]:
 def _python(rel: str, text: str) -> Iterator[Binding]:
     text = text.removeprefix("\ufeff")
     module = ast.parse(text)
-    lines = text.splitlines()
+    lines = split_lines(text)
 
     def at(node: ast.AST) -> tuple[int, str]:
         line = getattr(node, "lineno", 1)
@@ -965,7 +966,7 @@ def _split_args(text: str, start: int) -> list[str] | None:
 
 
 def _go(rel: str, text: str) -> Iterator[Binding]:
-    lines = text.splitlines()
+    lines = split_lines(text)
     starts = [0]
     for text_line in lines:
         starts.append(starts[-1] + len(text_line) + 1)
@@ -1054,7 +1055,7 @@ _RUST_FIELD_RE = re.compile(r"^\s*(?:pub(?:\([\w ]+\))?\s+)?(\w+)\s*:")
 
 
 def _rust(rel: str, text: str) -> Iterator[Binding]:
-    lines = text.splitlines()
+    lines = split_lines(text)
     pending: dict[str, str] = {}
     pending_line = 0
     for number, line in enumerate(lines, start=1):
@@ -1144,7 +1145,7 @@ _RUBY_ENV_RE = re.compile(
 
 
 def _ruby(rel: str, text: str) -> Iterator[Binding]:
-    for number, line in enumerate(text.splitlines(), start=1):
+    for number, line in enumerate(split_lines(text), start=1):
         for match in _RUBY_ENV_RE.finditer(line):
             name = match.group(1) or match.group(2)
             yield Binding(name, rel, number, line.strip(), _unquote(match.group(3)), "env")
@@ -1163,7 +1164,7 @@ _JS_ENV_RE = re.compile(
 
 
 def _javascript(rel: str, text: str) -> Iterator[Binding]:
-    for number, line in enumerate(text.splitlines(), start=1):
+    for number, line in enumerate(split_lines(text), start=1):
         for match in _JS_OPTION_RE.finditer(line):
             long = re.search(r"--([\w-]+)", match.group(2))
             raw = match.group(4).strip()
@@ -1183,7 +1184,7 @@ _DOCKER_RE = re.compile(r"^\s*(?:ARG|ENV)\s+([A-Z][A-Z0-9_]*)[= ]\s*(\S+)\s*$")
 
 
 def _shell(rel: str, text: str) -> Iterator[Binding]:
-    for number, line in enumerate(text.splitlines(), start=1):
+    for number, line in enumerate(split_lines(text), start=1):
         if line.lstrip().startswith("#"):
             continue
         for match in _SH_DEFAULT_RE.finditer(line):
@@ -1243,7 +1244,7 @@ def _helm_values(root: Path, rel: str, chart: str) -> Iterator[Binding]:
     except (yaml.YAMLError, OSError) as exc:
         logger.debug("Couldn't read %s: %s", rel, exc)
         return
-    lines = repo_file(root, rel).read_text(encoding="utf-8", errors="replace").splitlines()
+    lines = split_lines(repo_file(root, rel).read_text(encoding="utf-8", errors="replace"))
     owner = PurePosixPath(chart).name
 
     def walk(current: yaml.Node | None, path: tuple[str, ...]) -> Iterator[Binding]:

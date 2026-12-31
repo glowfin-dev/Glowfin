@@ -531,3 +531,11 @@ def test_python_file_with_utf8_bom_is_read(tmp_path: Path) -> None:
     path.write_text("\ufeff" + CONFIG_PY, encoding="utf-8")
     doc = "## Generation\n\n`max_retries` defaults to 9.\n"
     assert _verdicts(tmp_path, doc) == [("max_retries", "9", False, "2")]
+
+
+def test_form_feed_inside_a_line_does_not_shift_bindings(tmp_path: Path) -> None:
+    from glowfin.drift.values import _python
+
+    bindings = list(_python("config.py", "# before\x0cstill line one\nDEFAULT_TIMEOUT = 42\n"))
+    binding = next(b for b in bindings if b.name == "DEFAULT_TIMEOUT")
+    assert binding.line == 2

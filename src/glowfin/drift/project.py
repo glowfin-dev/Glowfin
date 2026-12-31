@@ -23,6 +23,7 @@ from pathlib import Path, PurePosixPath
 
 from glowfin.drift.docset import Tree
 from glowfin.utils.files import repo_file
+from glowfin.utils.lines import split_lines
 from glowfin.utils.logger import get_logger
 
 logger = get_logger("drift.project")
@@ -209,7 +210,7 @@ class Project:
                 text = repo_file(root, rel).read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
-            for line in text.splitlines():
+            for line in split_lines(text):
                 if "go build" in line or "cargo build" in line:
                     found = re.search(
                         r"\s-o\s+[\"']?(?:\S*/)?([A-Za-z][\w.-]*?)(?:\$\(\w+\)|\$\{\w+\})?[\"']?(?:\s|$)",
