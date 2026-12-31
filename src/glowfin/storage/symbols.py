@@ -20,6 +20,7 @@ from __future__ import annotations
 import posixpath
 import re
 import sqlite3
+import sys
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
@@ -1023,7 +1024,31 @@ class SymbolTable:
             name = parts[1] if module.startswith("@") and len(parts) > 1 else parts[0]
         else:
             name = module.split(".", 1)[0]
+            if name in sys.stdlib_module_names and not self._python_stdlib_shadowed(name):
+                return True
         return name not in self._package_names
+
+    def _python_stdlib_shadowed(self, name: str) -> bool:
+        """Whether a repository module named *name* is importable by that name alone.
+
+        A file or package inside a folder with ``__init__.py`` is only reachable through
+        that package (``pkg.logging``), so ``import logging`` still means Python's own
+        module; a folder without ``__init__.py`` leaves the name importable on its own.
+        """
+        for file in self.files:
+            if not file.endswith((".py", ".pyi")):
+                continue
+            parts = file.split("/")
+            stem = posixpath.splitext(parts[-1])[0]
+            if stem == name:
+                parent = "/".join(parts[:-1])
+                if not parent or f"{parent}/__init__.py" not in self.files:
+                    return True
+            if name in parts[:-1]:
+                parent = "/".join(parts[: parts.index(name)])
+                if not parent or f"{parent}/__init__.py" not in self.files:
+                    return True
+        return False
 
     def _go_roots(self) -> list[str]:
         """This repository's Go module paths, learned from its imports: the prefix that most

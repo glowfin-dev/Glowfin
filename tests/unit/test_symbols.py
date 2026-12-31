@@ -1511,3 +1511,51 @@ fn run() void {
     table = _zig_table(tmp_path, {"main.zig": main, "u.zig": "pub fn init() void {}\n"})
 
     assert ("init", "u.zig:init") not in _zig_calls(table, "main.zig")
+
+
+def test_python_stdlib_import_is_outside_even_with_nested_same_named_file() -> None:
+    table = SymbolTable(
+        [
+            _d("pkg/__init__.py", "PKG"),
+            _d("pkg/logging.py", "getLogger"),
+            _d("pkg/app.py", "run"),
+        ],
+        [_r("pkg/app.py", "getLogger", "logging")],
+        [("pkg/app.py", "logging", "logging", "")],
+    )
+    assert table.imported_files("logging", "", "pkg/app.py") is None
+    assert _resolved(table, table.refs[0]) is None
+
+
+def test_python_from_package_import_still_links_to_same_named_module() -> None:
+    table = SymbolTable(
+        [
+            _d("pkg/__init__.py", "PKG"),
+            _d("pkg/logging.py", "getLogger"),
+            _d("pkg/other.py", "use"),
+        ],
+        [_r("pkg/other.py", "getLogger", "logging")],
+        [("pkg/other.py", "logging", "pkg", "logging")],
+    )
+    assert table.imported_files("pkg", "logging", "pkg/other.py") == {"pkg/logging.py"}
+    assert _resolved(table, table.refs[0]) == "pkg/logging.py:getLogger"
+
+
+def test_python_stdlib_name_importable_from_namespace_folder_is_not_outside() -> None:
+    table = SymbolTable(
+        [_d("pkg/logging.py", "getLogger"), _d("pkg/app.py", "run")],
+        [_r("pkg/app.py", "getLogger", "logging")],
+        [("pkg/app.py", "logging", "logging", "")],
+    )
+    assert table.imported_files("logging", "", "pkg/app.py") == {"pkg/logging.py"}
+    assert _resolved(table, table.refs[0]) == "pkg/logging.py:getLogger"
+
+
+def test_python_top_level_stdlib_named_module_is_not_outside() -> None:
+    table = SymbolTable(
+        [_d("logging.py", "getLogger"), _d("app.py", "run")],
+        [_r("app.py", "getLogger", "logging")],
+        [("app.py", "logging", "logging", "")],
+    )
+    assert table.imported_files("logging", "", "app.py") == {"logging.py"}
+    assert _resolved(table, table.refs[0]) == "logging.py:getLogger"
