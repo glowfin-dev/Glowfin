@@ -267,3 +267,14 @@ async def test_abbreviations_the_code_explains_are_used_without_a_glossary(
     state.glossary = lambda repo_id: FromCode([])
     context = await retrieve_context(state, repo_id, "what does RS strip?")
     assert [t.note for t in context.terms] == ["RS means resolve"]
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "latin-1", "utf-16"])
+def test_cli_issue_reads_piped_text_in_any_encoding(
+    cli_state: tuple[Any, str], encoding: str
+) -> None:
+    _, repo_id = cli_state
+    piped = f"café\n{_ISSUE}".encode(encoding)
+    result = CliRunner().invoke(cli.app, ["issue", "-", "-r", repo_id], input=piped)
+    assert result.exit_code == 0, result.output
+    assert "Start with resolve" in result.output
