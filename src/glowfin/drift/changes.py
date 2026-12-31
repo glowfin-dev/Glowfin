@@ -16,12 +16,13 @@ statements cost nothing), and the report keeps the findings the change is respon
 
 from __future__ import annotations
 
+import posixpath
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from glowfin.drift.docset import is_doc_path
+from glowfin.drift.docset import _is_drift_report, is_doc_path
 from glowfin.drift.history import (
     _MANIFEST_RE,
     _MAX_BLOB,
@@ -53,6 +54,9 @@ class Change:
     base_paths: frozenset[str] = field(default_factory=frozenset)
     # Words present at the merge base, so a name main removed and brought back isn't blamed.
     merge_base_words: frozenset[bytes] = field(default_factory=frozenset)
+    # File paths (and their parent folders) present at the merge base, so a file main deleted
+    # and brought back isn't blamed.
+    merge_base_paths: frozenset[str] = field(default_factory=frozenset)
     # Words present in the working tree's code now (same rule), for telling lingering names.
     now_words: frozenset[bytes] = field(default_factory=frozenset)
 
@@ -77,8 +81,9 @@ class Change:
             bare = bare[2:]
         while bare.endswith("()"):
             bare = bare[:-2]
-        if "." in bare:
-            bare = bare.rsplit(".", 1)[-1]
+        for _sep in ("::", "#", "."):
+            if _sep in bare:
+                bare = bare.rsplit(_sep, 1)[-1]
         if bare.startswith("--"):
             bare = bare[2:]
         while bare.endswith("()"):
@@ -104,12 +109,30 @@ class Change:
         keep_commit = " " in subject or (finding.evidence or {}).get("heading") is not None
         # File paths: presence only (no commit check).
         if mention == "path":
-            normalised = subject.strip().removeprefix("./").strip("/")
+            s = subject.strip()
+            head, sep, tail = s.rpartition(":")
+            if sep and tail.isdigit():
+                s = head
+            if not s.startswith("/"):
+                doc_dir = str(Path(finding.doc_file).parent)
+                if doc_dir not in ("", "."):
+                    s = doc_dir + "/" + s
+            normalised = posixpath.normpath(s).removeprefix("./").strip("/")
+            if normalised == ".":
+                normalised = ""
             presence = False
             if self.base_paths:
-                if normalised in self.base_paths or any(
+                base_has = normalised in self.base_paths or any(
                     p == normalised or p.endswith("/" + normalised) for p in self.base_paths
-                ):
+                )
+                if self.merge_base_paths:
+                    merge_has = normalised in self.merge_base_paths or any(
+                        p == normalised or p.endswith("/" + normalised)
+                        for p in self.merge_base_paths
+                    )
+                else:
+                    merge_has = True
+                if base_has and merge_has:
                     presence = True
             return presence
         # Names: present at the base ref and absent now means this change removed them.
@@ -189,6 +212,7 @@ def _words_and_paths_at_ref(root: Path, ref: str) -> tuple[frozenset[bytes], fro
             blobs = dict(History(root)._cat_blobs(list(todo)))
         except (OSError, BrokenPipeError):
             blobs = {}
+    drift_files: set[str] = set()
     for size, sha, rel in entries:
         if is_doc_path(rel):
             continue
@@ -197,10 +221,15 @@ def _words_and_paths_at_ref(root: Path, ref: str) -> tuple[frozenset[bytes], fro
         blob = blobs.get(sha)
         if blob is None:
             continue
+        if _is_drift_report(rel, blob):
+            drift_files.add(rel)
+            continue
         if b"\0" in blob[:8000]:
             continue
         manifest = bool(_MANIFEST_RE.search(rel))
         words |= words_of(blob, manifest=manifest)
+    if drift_files:
+        path_set -= drift_files
     return frozenset(words), frozenset(path_set)
 
 
@@ -240,8 +269,12 @@ def changes_since(root: str | Path, ref: str) -> Change:
         merged = parents[1:]
         if not merged or new.intersection(merged):  # else it only merges what the base has
             commits.add(commit)
-    base_words, base_paths = _words_and_paths_at_ref(root, ref)
-    merge_base_words, _ = _words_and_paths_at_ref(root, base)
+    if base == ref:
+        base_words, base_paths = _words_and_paths_at_ref(root, ref)
+        merge_base_words, merge_base_paths = base_words, base_paths
+    else:
+        base_words, base_paths = _words_and_paths_at_ref(root, ref)
+        merge_base_words, merge_base_paths = _words_and_paths_at_ref(root, base)
     try:
         now_words = frozenset(History(root).words_now()) if History(root).is_git else frozenset()
     except Exception:  # noqa: BLE001
@@ -252,5 +285,6 @@ def changes_since(root: str | Path, ref: str) -> Change:
         base_words=base_words,
         base_paths=base_paths,
         merge_base_words=merge_base_words,
+        merge_base_paths=merge_base_paths,
         now_words=now_words,
     )

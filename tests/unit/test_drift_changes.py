@@ -399,3 +399,58 @@ def test_case6_squashed_pr_then_dependent_branch_not_blamed(project: Path) -> No
     _git(project, "checkout", "-q", "-b", "pr2", "pr1")
     _commit(project, "pr2 work", {"other.py": "X = 1\n"})
     assert _reported(project, "main") == []
+
+
+def _commit_all(root: Path, message: str = "commit") -> None:
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", message)
+
+
+def test_case1_removed_once_reverted_then_removed_again_reported(tmp_path: Path) -> None:
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "x.py").write_text("def load_settings():\n    pass\n")
+    _git(tmp_path, "init", "-q", ".")
+    _git(tmp_path, "branch", "-M", "main")
+    _commit_all(tmp_path, "base")
+    (tmp_path / "src" / "x.py").write_text("")
+    _commit_all(tmp_path, "remove once")
+    (tmp_path / "src" / "x.py").write_text("def load_settings():\n    pass\n")
+    _commit_all(tmp_path, "revert removal")
+    _git(tmp_path, "tag", "pr_base")
+    (tmp_path / "src" / "x.py").write_text("")
+    _commit_all(tmp_path, "pr removes again")
+    change = changes_since(tmp_path, "pr_base")
+    assert change.caused(_finding(kind="reference", subject="load_settings"))
+
+
+def test_case2_pr_deletes_last_copy_in_vendor_reported(tmp_path: Path) -> None:
+    (tmp_path / "vendor").mkdir()
+    (tmp_path / "vendor" / "lib.py").write_text("def load_settings():\n    pass\n")
+    _git(tmp_path, "init", "-q", ".")
+    _git(tmp_path, "branch", "-M", "main")
+    _commit_all(tmp_path, "base")
+    _git(tmp_path, "tag", "pr_base")
+    (tmp_path / "vendor" / "lib.py").write_text("")
+    _commit_all(tmp_path, "remove vendor copy")
+    change = changes_since(tmp_path, "pr_base")
+    assert change.caused(_finding(kind="reference", subject="load_settings"))
+
+
+def test_case4_pr_removes_definition_main_removes_use_then_merge_reported(tmp_path: Path) -> None:
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "x.py").write_text("def load_settings():\n    pass\n")
+    (tmp_path / "src" / "use.py").write_text("load_settings()\n")
+    _git(tmp_path, "init", "-q", ".")
+    _git(tmp_path, "branch", "-M", "main")
+    _commit_all(tmp_path, "base")
+    _git(tmp_path, "checkout", "-q", "-b", "feature")
+    (tmp_path / "src" / "x.py").write_text("")
+    _commit_all(tmp_path, "remove def")
+    _git(tmp_path, "checkout", "-q", "main")
+    (tmp_path / "src" / "use.py").write_text("")
+    _commit_all(tmp_path, "remove use")
+    _git(tmp_path, "tag", "pr_base")
+    _git(tmp_path, "checkout", "-q", "feature")
+    _git(tmp_path, "merge", "--no-edit", "main")
+    change = changes_since(tmp_path, "pr_base")
+    assert change.caused(_finding(kind="reference", subject="load_settings"))
