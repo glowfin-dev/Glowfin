@@ -1511,3 +1511,36 @@ fn run() void {
     table = _zig_table(tmp_path, {"main.zig": main, "u.zig": "pub fn init() void {}\n"})
 
     assert ("init", "u.zig:init") not in _zig_calls(table, "main.zig")
+
+
+def test_a_bare_import_of_a_stdlib_module_is_pythons_own() -> None:
+    defs = [
+        DefRow("pkg/logging.py", "setup", "", "function", 1, 2, "p"),
+        DefRow("pkg/app.py", "run", "", "function", 1, 2, "p"),
+    ]
+    imports = [("pkg/app.py", "logging", "logging", "")]
+    table = SymbolTable(defs, [], imports)
+
+    assert table._outside("logging", "pkg/app.py") is True
+
+
+def test_a_stdlib_name_shipped_at_the_repository_root_stays_inside() -> None:
+    defs = [
+        DefRow("logging.py", "setup", "", "function", 1, 2, "p"),
+        DefRow("app.py", "run", "", "function", 1, 2, "p"),
+    ]
+    imports = [("app.py", "logging", "logging", "")]
+    table = SymbolTable(defs, [], imports)
+
+    assert table._outside("logging", "app.py") is False
+
+
+def test_a_package_of_the_stdlib_name_at_the_root_stays_inside() -> None:
+    defs = [
+        DefRow("csv/reader.py", "read", "", "function", 1, 2, "p"),
+        DefRow("app.py", "run", "", "function", 1, 2, "p"),
+    ]
+    imports = [("app.py", "csv", "csv", "")]
+    table = SymbolTable(defs, [], imports)
+
+    assert table._outside("csv", "app.py") is False

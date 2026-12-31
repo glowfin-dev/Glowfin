@@ -20,6 +20,7 @@ from __future__ import annotations
 import posixpath
 import re
 import sqlite3
+import sys
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
@@ -395,6 +396,14 @@ class SymbolTable:
             *folders, name = f.split("/")
             self._package_names.update(folders)
             self._package_names.add(posixpath.splitext(name)[0])
+        # What an import can name on its own: a module or package at the repository root.
+        self._top_level_modules: set[str] = set()
+        for f in self.files:
+            root, _, rest = f.partition("/")
+            if rest:
+                self._top_level_modules.add(root)
+            else:
+                self._top_level_modules.add(posixpath.splitext(root)[0])
         self._module_cache: dict[tuple[str, str], list[str]] = {}
         self._imported_cache: dict[tuple[str, str, str], set[str] | None] = {}
         self._go_module_roots: list[str] | None = None
@@ -1023,6 +1032,10 @@ class SymbolTable:
             name = parts[1] if module.startswith("@") and len(parts) > 1 else parts[0]
         else:
             name = module.split(".", 1)[0]
+            # `import logging` is Python's own module unless a module or package of that
+            # name sits at the repository root and can be imported by name alone.
+            if name in sys.stdlib_module_names:
+                return name not in self._top_level_modules
         return name not in self._package_names
 
     def _go_roots(self) -> list[str]:
