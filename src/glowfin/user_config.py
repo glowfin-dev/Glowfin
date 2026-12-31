@@ -64,6 +64,84 @@ def _toml_value(value: Any) -> str:
     raise SettingsError(f"Can't write {value!r} to the config file")
 
 
+def _toml_value_end(lines: list[str], key_line: int) -> tuple[int, int]:
+    """The line and column of the last character of the value starting on ``key_line``.
+
+    Values can span several lines (arrays, inline tables, multiline strings) and a ``#``
+    inside a string is not a comment.
+    """
+    line = lines[key_line]
+    start = line.index("=") + 1
+    depth = 0
+    quote: str | None = None
+    end_line, end_col = key_line, start - 1
+    for line_no in range(key_line, len(lines)):
+        text = lines[line_no]
+        i = start if line_no == key_line else 0
+        while i < len(text):
+            ch = text[i]
+            if quote is not None:
+                if quote in ('"""', "'''"):
+                    if quote == '"""' and ch == "\\":
+                        if i + 1 < len(text):
+                            i += 2
+                            end_line, end_col = line_no, i - 1
+                        else:
+                            i += 1
+                        continue
+                    if text.startswith(quote, i):
+                        end_line, end_col = line_no, i + 2
+                        quote = None
+                        i += 3
+                        continue
+                    if not ch.isspace():
+                        end_line, end_col = line_no, i
+                    i += 1
+                    continue
+                if quote == '"' and ch == "\\":
+                    if i + 1 < len(text):
+                        end_line, end_col = line_no, i + 1
+                        i += 2
+                    else:
+                        end_line, end_col = line_no, i
+                        i += 1
+                    continue
+                if ch == quote:
+                    end_line, end_col = line_no, i
+                    quote = None
+                    i += 1
+                    continue
+                if not ch.isspace():
+                    end_line, end_col = line_no, i
+                i += 1
+                continue
+            if ch == "#":
+                break
+            if ch in "\"'":
+                if text.startswith(ch * 3, i):
+                    quote = ch * 3
+                    end_line, end_col = line_no, i + 2
+                    i += 3
+                else:
+                    quote = ch
+                    end_line, end_col = line_no, i
+                    i += 1
+                continue
+            if ch in "[{":
+                depth += 1
+                end_line, end_col = line_no, i
+            elif ch in "]}":
+                if depth:
+                    depth -= 1
+                end_line, end_col = line_no, i
+            elif not ch.isspace():
+                end_line, end_col = line_no, i
+            i += 1
+        if quote is None and depth == 0:
+            break
+    return end_line, end_col
+
+
 def set_toml_values(path: Path, section: str, values: Mapping[str, Any]) -> None:
     """Set (or, with ``None``, remove) ``values`` under ``[section]`` of the TOML file."""
     lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
@@ -86,18 +164,23 @@ def set_toml_values(path: Path, section: str, values: Mapping[str, Any]) -> None
         found = next((i for i in range(start + 1, end) if key_re.match(lines[i])), None)
         if value is None:
             if found is not None:
-                del lines[found]
-                end -= 1
+                value_end, _ = _toml_value_end(lines, found)
+                del lines[found : value_end + 1]
+                end -= value_end + 1 - found
             continue
-        line = f"{key} = {_toml_value(value)}"
         if found is not None:
-            lines[found] = line
+            value_end, value_end_col = _toml_value_end(lines, found)
+            suffix = lines[value_end][value_end_col + 1 :]
+            if not suffix.strip():
+                suffix = ""
+            lines[found : value_end + 1] = [f"{key} = {_toml_value(value)}{suffix}"]
+            end -= value_end - found
         else:
             # After the section's last key, before the blank lines that separate sections.
             at = end
             while at - 1 > start and not lines[at - 1].strip():
                 at -= 1
-            lines.insert(at, line)
+            lines.insert(at, f"{key} = {_toml_value(value)}")
             end += 1
     text = "\n".join(lines).rstrip() + "\n"
     try:
@@ -183,6 +266,8 @@ def locked_settings() -> dict[str, str]:
     for (section, key), var in _ENV_OVERRIDES.items():
         if os.environ.get(var):
             locked[f"{section}.{key}"] = f"the {var} environment variable"
+        elif _in_dotenv(var):
+            locked[f"{section}.{key}"] = f"the {var} variable in .env"
     project = next((p for p in _TOML_CANDIDATES if p.is_file()), None)
     if project is not None:
         try:
