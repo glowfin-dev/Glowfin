@@ -448,3 +448,67 @@ def test_relative_parent_path_skips_subproject_root_option() -> None:
     stmt = Statement("web/docs/a.md", 1, "See `../shared/config.py`.")
     mention = Mention(stmt, "path", "../shared/config.py", "../shared/config.py")
     assert _path_options(mention, tree) == ["web/shared/config.py"]
+
+
+def _derived_env_workspace(root: Path, filename: str, before: str, after: str) -> Workspace:
+    source = root / filename
+    source.write_text(before)
+    _git(root, "init", "-q", ".")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "Read the environment variable directly")
+    source.write_text(after)
+    _git(root, "commit", "-qam", "Switch to a settings library")
+    return Workspace.open(root)
+
+
+def test_derived_env_with_prefix(tmp_path: Path) -> None:
+    workspace = _derived_env_workspace(
+        tmp_path,
+        "settings.py",
+        'import os\n\ndata_dir = os.getenv("JOBS_DATA_DIR")\n',
+        "from pydantic_settings import BaseSettings, SettingsConfigDict\n\n"
+        "class Jobs(BaseSettings):\n"
+        '    model_config = SettingsConfigDict(env_prefix="JOBS_")\n'
+        "    data_dir: str\n",
+    )
+    assert _stale(workspace, "Set `JOBS_DATA_DIR`.") == []
+
+
+def test_derived_env_without_prefix(tmp_path: Path) -> None:
+    workspace = _derived_env_workspace(
+        tmp_path,
+        "settings.py",
+        'import os\n\ndatabase_url = os.getenv("DATABASE_URL")\n',
+        "from pydantic_settings import BaseSettings\n\n"
+        "class Settings(BaseSettings):\n"
+        "    database_url: str\n",
+    )
+    assert _stale(workspace, "Set `DATABASE_URL`.") == []
+
+
+def test_derived_env_with_viper(tmp_path: Path) -> None:
+    workspace = _derived_env_workspace(
+        tmp_path,
+        "server.go",
+        'package main\n\nimport "os"\n\nvar addr = os.Getenv("JOBS_LISTEN_ADDR")\n',
+        'package main\n\nimport "github.com/spf13/viper"\n\n'
+        "func address() string {\n"
+        '    viper.SetEnvPrefix("JOBS")\n'
+        "    viper.AutomaticEnv()\n"
+        '    return viper.GetString("listen_addr")\n}\n',
+    )
+    assert _stale(workspace, "Set `JOBS_LISTEN_ADDR`.") == []
+
+
+def test_derived_env_with_removed_field_is_stale(tmp_path: Path) -> None:
+    workspace = _derived_env_workspace(
+        tmp_path,
+        "settings.py",
+        'import os\n\ndata_dir = os.getenv("JOBS_DATA_DIR")\n',
+        "from pydantic_settings import BaseSettings, SettingsConfigDict\n\n"
+        "class Jobs(BaseSettings):\n"
+        '    model_config = SettingsConfigDict(env_prefix="JOBS_")\n'
+        "    port: int\n",
+    )
+    (found,) = _stale(workspace, "Set `JOBS_DATA_DIR`.")
+    assert found[:2] == ("env", "JOBS_DATA_DIR")

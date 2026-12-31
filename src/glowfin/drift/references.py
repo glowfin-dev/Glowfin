@@ -160,6 +160,7 @@ def check_references(
     # A flag whose spelling is gone while a variable of the same words remains
     # (``--resource-name`` renamed, ``resourceName`` kept): stale if the flag was a literal.
     respelled: set[Mention] = set()
+    env_sources: tuple[set[str], set[str]] | None = None
     for m in found:
         if m.kind == "path":
             continue
@@ -168,6 +169,11 @@ def check_references(
         elif m.kind == "script" and m.lookup in project.scripts:
             continue
         elif not any(v in present for v in _variants(m)):
+            if m.kind == "env":
+                if env_sources is None:
+                    env_sources = _env_prefixes(history)
+                if _derived_env(m, history, *env_sources):
+                    continue
             absent.append(m)
         elif m.kind == "flag" and "-" in m.lookup and m.lookup not in present:
             absent.append(m)
