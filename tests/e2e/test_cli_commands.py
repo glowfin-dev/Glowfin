@@ -770,6 +770,80 @@ def test_local_checkout_ref_version_updates_from_its_github_url(
     assert names.count("api@v1") == 1
 
 
+def test_legacy_folder_ref_version_updates_when_branch_moves(
+    indexed: tuple[Any, str], tmp_path: Path
+) -> None:
+    local = tmp_path / "api"
+    local.mkdir()
+    (local / "app.py").write_text("OWNER = 'ann'\nVERSION = 1\n")
+    _git("init", "-q", "-b", "main", str(local))
+    _git("-C", str(local), "remote", "add", "origin", "https://github.com/ann/api")
+    _commit_all(local, "v1")
+
+    first = json.loads(run("index", str(local), "--ref", "main", "--json").stdout)
+    # Simulate a snapshot made by older Glowfin before glowfin.origin existed.
+    _git("-C", first["source"], "config", "--unset", "glowfin.origin")
+
+    (local / "app.py").write_text("OWNER = 'ann'\nVERSION = 2\n")
+    _commit_all(local, "v2")
+
+    second = json.loads(run("index", str(local), "--ref", "main", "--json").stdout)
+    assert second["id"] == first["id"]
+    names = [r["name"] for r in json.loads(run("list", "--json").stdout)]
+    assert names.count("api@main") == 1
+
+
+def test_folder_ref_version_updates_after_adding_remote(
+    indexed: tuple[Any, str], tmp_path: Path
+) -> None:
+    local = tmp_path / "api"
+    local.mkdir()
+    (local / "app.py").write_text("OWNER = 'ann'\nVERSION = 1\n")
+    _git("init", "-q", "-b", "main", str(local))
+    _commit_all(local, "v1")
+
+    first = json.loads(run("index", str(local), "--ref", "main", "--json").stdout)
+
+    _git("-C", str(local), "remote", "add", "origin", "https://github.com/ann/api")
+    (local / "app.py").write_text("OWNER = 'ann'\nVERSION = 2\n")
+    _commit_all(local, "v2")
+
+    second = json.loads(run("index", str(local), "--ref", "main", "--json").stdout)
+    assert second["id"] == first["id"]
+    names = [r["name"] for r in json.loads(run("list", "--json").stdout)]
+    assert names.count("api@main") == 1
+
+
+def test_ref_version_updates_after_snapshot_folder_is_deleted(
+    indexed: tuple[Any, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from glowfin.storage import sources
+    from glowfin.utils.files import remove_tree
+
+    remote_url = "https://github.com/ann/api"
+
+    def fake_clone(remote: str, target: Path) -> None:
+        target.mkdir(parents=True)
+        (target / "app.py").write_text("OWNER = 'ann'\n")
+        _git("init", "-q", "-b", "main", str(target))
+        _git("-C", str(target), "remote", "add", "origin", remote)
+        _commit_all(target, "v1")
+        _git("-C", str(target), "tag", "v1")
+
+    monkeypatch.setattr(sources, "clone_repository", fake_clone)
+    monkeypatch.setattr(sources, "update_clone", lambda source: None)
+
+    first = json.loads(run("index", remote_url, "--ref", "v1", "--json").stdout)
+    remove_tree(first["source"])
+    assert not Path(first["source"]).exists()
+
+    second = json.loads(run("index", remote_url, "--ref", "v1", "--json").stdout)
+    assert second["id"] == first["id"]
+    assert Path(second["source"]).is_dir()
+    names = [r["name"] for r in json.loads(run("list", "--json").stdout)]
+    assert names.count("api@v1") == 1
+
+
 def _cp1252_stream() -> tuple[io.BytesIO, io.TextIOWrapper]:
     raw = io.BytesIO()
     return raw, io.TextIOWrapper(raw, encoding="cp1252", errors="strict", line_buffering=True)
