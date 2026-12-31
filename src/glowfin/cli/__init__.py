@@ -22,6 +22,7 @@ import sys
 import click
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 
 from glowfin.cli._app import app, console
@@ -69,9 +70,9 @@ def main() -> None:
         sys.exit(130)
     except Exception as exc:  # noqa: BLE001 - last-resort boundary between us and the user
         logger.debug("Unhandled error in %s", sys.argv, exc_info=True)
-        console.print(
+        Console(stderr=True).print(
             Panel.fit(
-                f"{exc}",
+                escape(f"{exc}"),
                 title=f"[bold red]✗ {type(exc).__name__}[/bold red]",
                 border_style="red",
                 subtitle="run with --verbose for the full traceback",

@@ -661,7 +661,7 @@ def test_main_reconfigures_cp1252_stdio_for_error_panel(
     assert exc_info.value.code == 1
     out_stream.flush()
     err_stream.flush()
-    stdout = out_raw.getvalue().decode("utf-8")
-    assert "✗" in stdout
-    assert "boom" in stdout
-    assert "Traceback" not in stdout
+    stderr = err_raw.getvalue().decode("utf-8")
+    assert "✗" in stderr
+    assert "boom" in stderr
+    assert "Traceback" not in stderr
