@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -99,6 +100,38 @@ def pull_request(tmp_path: Path) -> tuple[Path, str, str]:
 
 
 needs_bash = pytest.mark.skipif(sys.platform == "win32", reason="the action's script needs bash")
+
+
+def test_pr_description_summary_uses_event_head(pull_request: tuple[Path, str, str]) -> None:
+    bash = "bash"
+    if sys.platform == "win32":
+        bash = str(Path(os.environ["ProgramFiles"]) / "Git/bin/bash.exe")
+        if not Path(bash).exists():
+            pytest.skip("the action's script needs Git Bash")
+    root, base, head = pull_request
+    action = (ROOT / "action.yml").read_text(encoding="utf-8")
+    step = action.split("    - name: Check pull request description\n")[1].split("    - name:")[0]
+    assert "inputs.check-pr == 'true' && github.event_name == 'pull_request'" in step
+    script = textwrap.dedent(step.split("      run: |\n")[1])
+    event = root / "event.json"
+    summary = root / "summary.md"
+    event.write_text(json.dumps({"pull_request": {"body": "Adds tests. $(touch unexpected)"}}))
+    env = {
+        **os.environ,
+        "PATH": str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"],
+        "GLOWFIN_PYTHON": sys.executable,
+        "REPO": str(root),
+        "BASE_SHA": base,
+        "HEAD_SHA": head,
+        "GITHUB_EVENT_PATH": str(event),
+        "GITHUB_STEP_SUMMARY": str(summary),
+    }
+    subprocess.run([bash, "-eo", "pipefail", "-c", script], cwd=root, env=env, check=True)
+    report = summary.read_text()
+    assert "No test file changed" in report
+    assert "Unmentioned file: pr.py" in report
+    assert "main.py" not in report
+    assert not (root / "unexpected").exists()
 
 
 @needs_bash
