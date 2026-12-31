@@ -22,11 +22,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from glowfin.drift.docset import _is_drift_report, is_doc_path
+from glowfin.drift.docset import is_doc_path
 from glowfin.drift.history import (
     _MANIFEST_RE,
     _MAX_BLOB,
     History,
+    _is_drift_report,
     key,
     words_of,
 )
@@ -59,8 +60,34 @@ class Change:
     merge_base_paths: frozenset[str] = field(default_factory=frozenset)
     # Words present in the working tree's code now (same rule), for telling lingering names.
     now_words: frozenset[bytes] = field(default_factory=frozenset)
+    # Lazy-loading state: the tree is read only when a finding actually needs it.
+    _root: Path | None = field(default=None, repr=False, compare=False)
+    _ref_commit: str | None = field(default=None, repr=False, compare=False)
+    _base_commit: str | None = field(default=None, repr=False, compare=False)
+    _loaded: bool = field(default=False, repr=False, compare=False)
+
+    def _load(self) -> None:
+        if self._loaded:
+            return
+        object.__setattr__(self, "_loaded", True)
+        if self._root is None or self._ref_commit is None:
+            return
+        if self._ref_commit == self._base_commit or self._base_commit is None:
+            bw, bp = _words_and_paths_at_ref(self._root, self._ref_commit)
+            object.__setattr__(self, "base_words", bw)
+            object.__setattr__(self, "base_paths", bp)
+            object.__setattr__(self, "merge_base_words", bw)
+            object.__setattr__(self, "merge_base_paths", bp)
+        else:
+            bw, bp = _words_and_paths_at_ref(self._root, self._ref_commit)
+            mbw, mbp = _words_and_paths_at_ref(self._root, self._base_commit)
+            object.__setattr__(self, "base_words", bw)
+            object.__setattr__(self, "base_paths", bp)
+            object.__setattr__(self, "merge_base_words", mbw)
+            object.__setattr__(self, "merge_base_paths", mbp)
 
     def caused(self, finding: DriftFinding) -> bool:
+        self._load()
         if finding.doc_file in self.files:
             return True
         if finding.code_file and finding.code_file in self.files:
@@ -110,30 +137,41 @@ class Change:
         # File paths: presence only (no commit check).
         if mention == "path":
             s = subject.strip()
+            # Drop a trailing line number (tools/x.py:12).
             head, sep, tail = s.rpartition(":")
             if sep and tail.isdigit():
                 s = head
+            # Build candidate paths: as written, and (if relative) from the page's own folder.
+            candidates: list[str] = []
+            norm0 = posixpath.normpath(s).removeprefix("./").strip("/")
+            if norm0 == ".":
+                norm0 = ""
+            candidates.append(norm0)
             if not s.startswith("/"):
                 doc_dir = str(Path(finding.doc_file).parent)
                 if doc_dir not in ("", "."):
-                    s = doc_dir + "/" + s
-            normalised = posixpath.normpath(s).removeprefix("./").strip("/")
-            if normalised == ".":
-                normalised = ""
+                    norm1 = posixpath.normpath(doc_dir + "/" + s).removeprefix("./").strip("/")
+                    if norm1 == ".":
+                        norm1 = ""
+                    if norm1 not in candidates:
+                        candidates.append(norm1)
             presence = False
-            if self.base_paths:
-                base_has = normalised in self.base_paths or any(
-                    p == normalised or p.endswith("/" + normalised) for p in self.base_paths
-                )
-                if self.merge_base_paths:
-                    merge_has = normalised in self.merge_base_paths or any(
+            for normalised in candidates:
+                base_has = False
+                merge_has = True
+                if self.base_paths:
+                    base_has = normalised in self.base_paths or any(
                         p == normalised or p.endswith("/" + normalised)
-                        for p in self.merge_base_paths
+                        for p in self.base_paths
                     )
-                else:
-                    merge_has = True
+                    if self.merge_base_paths:
+                        merge_has = normalised in self.merge_base_paths or any(
+                            p == normalised or p.endswith("/" + normalised)
+                            for p in self.merge_base_paths
+                        )
                 if base_has and merge_has:
                     presence = True
+                    break
             return presence
         # Names: present at the base ref and absent now means this change removed them.
         presence = False
@@ -269,12 +307,9 @@ def changes_since(root: str | Path, ref: str) -> Change:
         merged = parents[1:]
         if not merged or new.intersection(merged):  # else it only merges what the base has
             commits.add(commit)
-    if base == ref:
-        base_words, base_paths = _words_and_paths_at_ref(root, ref)
-        merge_base_words, merge_base_paths = base_words, base_paths
-    else:
-        base_words, base_paths = _words_and_paths_at_ref(root, ref)
-        merge_base_words, merge_base_paths = _words_and_paths_at_ref(root, base)
+    # Resolve names to commit ids so base == ref is detected by id, not by string.
+    ref_commit = git("rev-parse", ref).strip() or ref
+    base_commit = git("rev-parse", base).strip() or base
     try:
         now_words = frozenset(History(root).words_now()) if History(root).is_git else frozenset()
     except Exception:  # noqa: BLE001
@@ -282,9 +317,8 @@ def changes_since(root: str | Path, ref: str) -> Change:
     return Change(
         frozenset(files - {""}),
         frozenset(commits),
-        base_words=base_words,
-        base_paths=base_paths,
-        merge_base_words=merge_base_words,
-        merge_base_paths=merge_base_paths,
         now_words=now_words,
+        _root=root,
+        _ref_commit=ref_commit,
+        _base_commit=base_commit,
     )

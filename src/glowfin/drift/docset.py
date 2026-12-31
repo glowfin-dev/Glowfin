@@ -466,25 +466,9 @@ def is_doc_path(path: str) -> bool:
     return suffix == ".txt" and pure.stem.upper().startswith(("README", "INSTALL", "USAGE"))
 
 
-def _is_drift_report(path, data=None) -> bool:
-    """Whether ``path`` (or its contents) is a saved Glowfin drift report (JSON/SARIF), so its
-    old names don't count as code."""
-    p = path if isinstance(path, Path) else Path(str(path))
-    if data is None:
-        try:
-            if p.exists() and p.is_file():
-                data = p.read_bytes()
-        except OSError:
-            data = None
-    if data is not None:
-        try:
-            raw = data if isinstance(data, (bytes, bytearray)) else str(data).encode("utf-8", "replace")
-            obj = json.loads(bytes(raw))
-        except (TypeError, ValueError, UnicodeDecodeError):
-            obj = None
-        if isinstance(obj, dict) and isinstance(obj.get("findings"), list):
-            return True
-    name = p.name.lower()
-    return name.endswith((".json", ".sarif")) and "drift" in name and (
-        "baseline" in name or "report" in name
-    )
+def __getattr__(name: str) -> object:
+    if name == "_is_drift_report":
+        from glowfin.drift.history import _is_drift_report as _fn
+
+        return _fn
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

@@ -39,7 +39,7 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from glowfin.drift.docset import _is_drift_report, is_doc_path
+from glowfin.drift.docset import is_doc_path
 from glowfin.utils.logger import get_logger
 from glowfin.utils.shell import shell_quote
 
@@ -195,11 +195,45 @@ def _evidence(path: str) -> bool:
     """Whether ``path`` can show that a name was part of the code."""
     return (
         not is_doc_path(path)
-        and not _is_drift_report(path)
         and not _vendored(path)
         and not _SITE_RE.search(path)
         and not _WORDLIST_RE.search(path)
     )
+
+
+def _is_drift_report(data: bytes) -> bool:
+    """Whether ``data`` is a JSON or SARIF drift report written by Glowfin."""
+    if not data.lstrip()[:1] == b"{":
+        return False
+    if b'"findings"' not in data and b'"Glowfin"' not in data:
+        return False
+    try:
+        parsed = json.loads(data)
+    except (ValueError, UnicodeDecodeError, RecursionError):
+        return False
+    if not isinstance(parsed, dict):
+        return False
+    findings = parsed.get("findings")
+    counts = parsed.get("counts")
+    if (
+        isinstance(findings, list)
+        and isinstance(counts, dict)
+        and isinstance(parsed.get("has_contradictions"), bool)
+        and isinstance(parsed.get("min_confidence"), str)
+        and all(isinstance(v, int) and not isinstance(v, bool) for v in counts.values())
+        and all(isinstance(f, dict) for f in findings)
+    ):
+        return True
+    runs = parsed.get("runs")
+    if isinstance(runs, list) and isinstance(parsed.get("version"), str):
+        for run in runs:
+            if not isinstance(run, dict):
+                continue
+            tool = run.get("tool")
+            driver = tool.get("driver") if isinstance(tool, dict) else None
+            if isinstance(driver, dict) and driver.get("name") == "Glowfin":
+                return True
+    return False
 
 
 def _normalize_exclude(root: Path, exclude: Iterable[str | Path]) -> frozenset[str]:
@@ -373,8 +407,6 @@ class History:
             words: set[bytes] = set()
             for rel in self.files_now():
                 if is_doc_path(rel) or rel in self._exclude:
-                    continue
-                if _is_drift_report(rel):
                     continue
                 path = self.root / rel
                 try:

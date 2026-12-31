@@ -454,3 +454,59 @@ def test_case4_pr_removes_definition_main_removes_use_then_merge_reported(tmp_pa
     _git(tmp_path, "merge", "--no-edit", "main")
     change = changes_since(tmp_path, "pr_base")
     assert change.caused(_finding(kind="reference", subject="load_settings"))
+
+
+def test_point1_is_drift_report_shared_from_all_modules() -> None:
+    from glowfin.drift import changes, docset, history
+
+    assert changes._is_drift_report is history._is_drift_report
+    assert docset._is_drift_report is history._is_drift_report
+
+    import json
+
+    payload = json.dumps(
+        {"findings": [], "counts": {}, "has_contradictions": False, "min_confidence": "low"}
+    ).encode()
+    assert history._is_drift_report(payload) is True
+    assert history._is_drift_report(b"not a report") is False
+
+
+def test_point2_path_tried_as_written_and_from_page_folder() -> None:
+    # As written: base contains the top-level path.
+    change = Change(
+        files=frozenset(),
+        commits=frozenset(),
+        base_paths=frozenset({"tools/x.py"}),
+        merge_base_paths=frozenset({"tools/x.py"}),
+    )
+    finding = _finding(
+        kind="reference",
+        subject="tools/x.py",
+        doc_file="docs/guide.md",
+        evidence={"mention": "path"},
+    )
+    assert change.caused(finding) is True
+
+    # From the page's own folder: base contains docs/tools/x.py only.
+    change2 = Change(
+        files=frozenset(),
+        commits=frozenset(),
+        base_paths=frozenset({"docs/tools/x.py"}),
+        merge_base_paths=frozenset({"docs/tools/x.py"}),
+    )
+    finding2 = _finding(
+        kind="reference",
+        subject="tools/x.py",
+        doc_file="docs/guide.md",
+        evidence={"mention": "path"},
+    )
+    assert change2.caused(finding2) is True
+
+    # Neither form present: not reported.
+    change3 = Change(
+        files=frozenset(),
+        commits=frozenset(),
+        base_paths=frozenset({"other/y.py"}),
+        merge_base_paths=frozenset({"other/y.py"}),
+    )
+    assert change3.caused(finding) is False
