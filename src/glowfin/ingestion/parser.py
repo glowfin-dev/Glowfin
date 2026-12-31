@@ -56,6 +56,7 @@ _GRAMMAR_MODULES: dict[str, tuple[str, str]] = {
     "perl": ("tree_sitter_perl", "language"),
     "lua": ("tree_sitter_lua", "language"),
     "solidity": ("tree_sitter_solidity", "language"),
+    "elixir": ("tree_sitter_elixir", "language"),
 }
 
 _JS_DEFINITIONS = {
@@ -260,7 +261,50 @@ _CALL_TYPES: dict[str, set[str]] = {
     },
     "lua": {"function_call"},
     "solidity": {"call_expression", "emit_statement", "revert_statement", "modifier_invocation"},
+    "elixir": {"call"},
 }
+
+# Elixir definitions are `call` nodes distinguished by the name they call: `defmodule`, `def`,
+# `defp`, and their relatives.
+_ELIXIR_DEFINITIONS: dict[str, str] = {
+    "defmodule": "module",
+    "defprotocol": "interface",
+    "defimpl": "impl",
+    "def": "function",
+    "defp": "function",
+    "defmacro": "macro",
+    "defmacrop": "macro",
+    "defguard": "function",
+    "defguardp": "function",
+    "defdelegate": "function",
+}
+# Elixir macros and directives the grammar parses as calls but that are not calls to link.
+_ELIXIR_NOT_CALLS = frozenset(
+    {
+        "alias",
+        "import",
+        "require",
+        "use",
+        "defstruct",
+        "defexception",
+        "quote",
+        "unquote",
+        "unquote_splicing",
+        "if",
+        "unless",
+        "case",
+        "cond",
+        "with",
+        "for",
+        "try",
+        "receive",
+        "raise",
+        "reraise",
+        "throw",
+        "exit",
+        "send",
+    }
+)
 
 # Kinds that hold other definitions; a function directly inside a class-like one is a method.
 CONTAINER_KINDS = frozenset(
@@ -484,6 +528,9 @@ class _Extractor:
             after = i + 1
             match = self._definition(child, parent)
             if match is None:
+                if self._skip_subtree(child):
+                    stack.append((node, children, after, parent, found, package))
+                    continue
                 if child.type in self.call_types:
                     self._reference(child)
                 elif self._is_import(child):
@@ -493,7 +540,7 @@ class _Extractor:
                 continue
             definition, body = match
             found.append(definition)
-            inside = [(body, definition.children)]
+            inside = [] if body is None else [(body, definition.children)]
             if self.grammar == "dart":
                 # Bodyless constructors have their metadata outside the declaration.
                 outside = node.type == "declaration" and definition.kind == "constructor"
@@ -516,6 +563,14 @@ class _Extractor:
                 )
         return top
 
+    def _skip_subtree(self, node: Node) -> bool:
+        """Elixir module attributes (`@doc`, `@spec`, ...) are declarations, not calls."""
+        return (
+            self.grammar == "elixir"
+            and node.type == "unary_operator"
+            and self._text(node).startswith("@")
+        )
+
     def _dart_metadata(self, node: Node, definition: Definition) -> None:
         """Take the doc comments and annotations above ``node`` into ``definition``."""
         sibling = node.prev_named_sibling
@@ -533,8 +588,12 @@ class _Extractor:
         if doc_lines:
             definition.docstring = " ".join(reversed(doc_lines))[:_DOC_CHARS]
 
-    def _definition(self, node: Node, parent: Definition | None) -> tuple[Definition, Node] | None:
+    def _definition(
+        self, node: Node, parent: Definition | None
+    ) -> tuple[Definition, Node | None] | None:
         """The definition ``node`` starts, with the node holding its nested code."""
+        if self.grammar == "elixir" and node.type == "call":
+            return self._elixir_definition(node, parent)
         kind = self.definition_types.get(node.type)
         if kind is None:
             return self._function_variable(node, parent)
@@ -562,7 +621,12 @@ class _Extractor:
             if node.child_by_field_name("body") is None:
                 return None  # a use of the type (struct foo x;), or a plain enum constant
         name = self._name(node)
-        if kind == "function" and parent is not None and parent.kind in _CLASS_LIKE_KINDS:
+        if (
+            kind == "function"
+            and parent is not None
+            and parent.kind in _CLASS_LIKE_KINDS
+            and self.grammar != "elixir"
+        ):
             kind = "method"
         if node.type == "method" and parent is None:
             kind = "function"  # a Ruby method outside any class
@@ -625,6 +689,91 @@ class _Extractor:
             elif parent is None and self._current_package:
                 definition.parent = self._current_package  # a sub in the file's current package
         return definition, node
+
+    def _elixir_definition(
+        self, node: Node, parent: Definition | None
+    ) -> tuple[Definition, Node | None] | None:
+        """A `def`, `defp`, `defmodule` or related call; the grammar sees them all as calls."""
+        target = node.child_by_field_name("target")
+        if target is None or target.type != "identifier":
+            return None
+        keyword = self._text(target)
+        kind = _ELIXIR_DEFINITIONS.get(keyword)
+        if kind is None:
+            return None
+        arguments = next((c for c in node.named_children if c.type == "arguments"), None)
+        if arguments is None:
+            return None
+        if keyword in {"defmodule", "defprotocol"}:
+            name = self._elixir_module_name(arguments)
+        elif keyword == "defimpl":
+            name = self._elixir_impl_name(arguments)
+        else:
+            name = self._elixir_function_name(arguments)
+        if not name:
+            return None
+        return self._make(node, node, name, kind, parent), self._elixir_body(node, arguments)
+
+    def _elixir_module_name(self, arguments: Node) -> str | None:
+        first = arguments.named_children[0] if arguments.named_children else None
+        if first is not None and first.type == "alias":
+            return self._text(first)
+        return None
+
+    def _elixir_impl_name(self, arguments: Node) -> str | None:
+        """`defimpl Size, for: User` is the module `Size.User`; without `for:` it is `Size`."""
+        parts = arguments.named_children
+        protocol = self._text(parts[0]) if parts and parts[0].type == "alias" else ""
+        if not protocol:
+            return None
+        for child in parts:
+            if child.type != "keywords":
+                continue
+            for pair in child.named_children:
+                if pair.type != "pair":
+                    continue
+                key = next((c for c in pair.named_children if c.type == "keyword"), None)
+                if key is None or self._text(key).strip() != "for:":
+                    continue
+                value = next((c for c in pair.named_children if c != key), None)
+                if value is not None and value.type == "list":
+                    value = value.named_children[0] if value.named_children else None
+                if value is not None and value.type == "alias":
+                    return f"{protocol}.{self._text(value)}"
+        return protocol
+
+    def _elixir_function_name(self, arguments: Node) -> str | None:
+        first = arguments.named_children[0] if arguments.named_children else None
+        if first is not None and first.type == "binary_operator":
+            operator = first.child_by_field_name("operator")
+            if operator is None or self._text(operator) != "when":
+                return None  # an operator definition or a pattern match, not a named head
+            first = first.child_by_field_name("left")
+        if first is None:
+            return None
+        if first.type == "identifier":
+            return self._text(first)
+        if first.type != "call":
+            return None
+        target = first.child_by_field_name("target")
+        if target is not None and target.type == "identifier":
+            return self._text(target)
+        return None
+
+    def _elixir_body(self, node: Node, arguments: Node) -> Node | None:
+        for child in node.named_children:
+            if child.type == "do_block":
+                return child
+        for keywords in arguments.named_children:
+            if keywords.type != "keywords":
+                continue
+            for pair in keywords.named_children:
+                if pair.type != "pair":
+                    continue
+                key = next((c for c in pair.named_children if c.type == "keyword"), None)
+                if key is not None and self._text(key).strip() == "do:":
+                    return pair
+        return None
 
     def _ocaml_definition(
         self, node: Node, kind: str, parent: Definition | None
@@ -969,6 +1118,8 @@ class _Extractor:
             return self._dart_reference(node)
         if self.grammar == "solidity":
             return self._solidity_reference(node)
+        if self.grammar == "elixir":
+            return self._elixir_reference(node)
         callee: Node | None
         if node.type == "message_expression":  # Objective-C: `[receiver doThing:value]`
             callee = node
@@ -989,6 +1140,17 @@ class _Extractor:
         if callee is None:
             return
         name, qualifier = self._callee_parts(callee, node)
+        if name:
+            self.references.append(Reference(name, qualifier, node.start_point[0] + 1))
+
+    def _elixir_reference(self, node: Node) -> None:
+        """`helper(x)` and `MyApp.Util.run(x)`; `def`-like calls are definitions, not references."""
+        target = node.child_by_field_name("target")
+        if target is None:
+            return
+        if target.type == "identifier" and self._text(target) in _ELIXIR_NOT_CALLS:
+            return
+        name, qualifier = self._callee_parts(target, node)
         if name:
             self.references.append(Reference(name, qualifier, node.start_point[0] + 1))
 

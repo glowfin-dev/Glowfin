@@ -589,6 +589,68 @@ def test_lua_function_values_that_name_nothing_are_left_out(
     assert parser.parse_file("a.lua", source, "lua").definitions == []
 
 
+def test_elixir_definitions_and_calls(parser: TreeSitterParser) -> None:
+    source = """\
+# Greets users.
+defmodule MyApp.Greeter do
+  alias MyApp.Util
+
+  def greet(name) do
+    message = Util.format(name)
+    helper(message)
+    IO.puts(message)
+  end
+
+  defp helper(value) when is_binary(value) do
+    String.trim(value)
+  end
+
+  def short(name), do: greet(name)
+
+  defmodule Nested do
+    defmacro shout(x) do
+      quote do
+        unquote(x)
+      end
+    end
+  end
+end
+
+defprotocol Size do
+  def size(data)
+end
+
+defimpl Size, for: User do
+  def size(user), do: 1
+end
+"""
+    parsed = parser.parse_file("greeter.ex", source, "elixir")
+    spans = {d.qualified_name: (d.kind, d.start_line, d.end_line) for d in parsed.walk()}
+    assert spans == {
+        "MyApp.Greeter": ("module", 1, 24),  # with its comment
+        "MyApp.Greeter.greet": ("function", 5, 9),
+        "MyApp.Greeter.helper": ("function", 11, 13),
+        "MyApp.Greeter.short": ("function", 15, 15),
+        "MyApp.Greeter.Nested": ("module", 17, 23),
+        "MyApp.Greeter.Nested.shout": ("macro", 18, 22),
+        "Size": ("interface", 26, 28),
+        "Size.size": ("function", 27, 27),
+        "Size.User": ("impl", 30, 32),
+        "Size.User.size": ("function", 31, 31),
+    }
+    defs = _defs(parsed)
+    assert defs["MyApp.Greeter.greet"].parent == "MyApp.Greeter"  # type: ignore[attr-defined]
+    assert defs["MyApp.Greeter.short"].signature == "def short(name), do: greet(name)"  # type: ignore[attr-defined]
+    calls = {(r.qualifier, r.name) for r in parsed.references}
+    assert calls == {
+        ("Util", "format"),
+        ("", "helper"),
+        ("IO", "puts"),
+        ("String", "trim"),
+        ("", "greet"),
+    }
+
+
 def test_solidity_definitions_and_calls(parser: TreeSitterParser) -> None:
     source = """\
 /// Holds tokens.

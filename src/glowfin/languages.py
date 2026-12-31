@@ -51,6 +51,8 @@ EXTENSION_LANGUAGES: dict[str, str] = {
     ".pm": "perl",
     ".lua": "lua",
     ".sol": "solidity",
+    ".ex": "elixir",
+    ".exs": "elixir",
 }
 
 # The same extensions without their dot: "py", "go".

@@ -67,6 +67,27 @@ def test_lua_and_rake_calls_stay_in_their_language() -> None:
     assert table.resolve(rake) == defs[1]
 
 
+def test_elixir_local_and_qualified_calls_resolve_to_module_functions() -> None:
+    parsed = TreeSitterParser().parse_file(
+        "lib/greeter.ex",
+        "defmodule MyApp.Greeter do\n"
+        "  def greet(name) do\n"
+        "    helper(name)\n"
+        "    MyApp.Greeter.helper(name)\n"
+        "  end\n"
+        "\n"
+        "  def helper(value), do: value\n"
+        "end\n",
+        "elixir",
+    )
+    facts = file_symbols(parsed, [])
+    table = SymbolTable(facts.defs, facts.refs, [])
+    helper = next(d for d in facts.defs if d.name == "helper")
+    helper_refs = [r for r in facts.refs if r.name == "helper"]
+    assert len(helper_refs) == 2
+    assert all(table.resolve(ref) == helper for ref in helper_refs)
+
+
 def test_calls_resolve_through_imports_and_the_same_file(tmp_path: Path) -> None:
     table = _table(tmp_path)
     assert table.resolve(_ref(table, "pkg/service.py", "Store")).file == "pkg/store.py"  # type: ignore[arg-type,union-attr]

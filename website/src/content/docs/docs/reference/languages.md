@@ -35,6 +35,7 @@ extensions are skipped.
 | Perl | `perl` | `.pl`, `.pm` |
 | Lua | `lua` | `.lua` |
 | Solidity | `solidity` | `.sol` |
+| Elixir | `elixir` | `.ex`, `.exs` |
 
 Documentation, configuration and build files:
 
