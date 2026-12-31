@@ -20,7 +20,7 @@ from glowfin.cli import _common, warm
 from glowfin.cli._common import configured_models, display_path
 from glowfin.config import credentials_path, get_config
 from glowfin.server import create_app
-from glowfin.storage.paths import data_fingerprint
+from glowfin.storage.paths import data_fingerprint, repo_dir
 from glowfin.utils.shell import shell_quote
 from tests.e2e.conftest import index_demo, make_state
 
