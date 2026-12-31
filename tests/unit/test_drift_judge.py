@@ -559,6 +559,13 @@ def test_elixir_doc_attributes_are_documentation() -> None:
     ) == [True, True, True, False, False]
     assert flags('@doc "Formats a greeting."', "def greet(name), do: name") == [True, False]
     assert flags("@doc false", "def hidden(value), do: value") == [True, False]
+    assert flags(
+        "def render(assigns) do",
+        '  ~H"""',
+        "  <div>hi</div>",
+        '  """',
+        "end",
+    ) == [False, False, False, False, False]
     assert flags("@spec greet(String.t()) :: String.t()", "def greet(name), do: name") == [
         False,
         False,

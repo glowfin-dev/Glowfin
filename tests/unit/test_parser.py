@@ -902,6 +902,24 @@ end
     ]
 
 
+def test_elixir_sigil_docstrings(parser: TreeSitterParser) -> None:
+    source = """\
+defmodule MyApp.Greeter do
+  @moduledoc ~S\"\"\"
+  Greets people in the app.
+  \"\"\"
+
+  @doc ~S\"\"\"
+  Formats a greeting.
+  \"\"\"
+  def greet(name), do: name
+end
+"""
+    defs = _defs(parser.parse_file("greeter.ex", source, "elixir"))
+    assert "Greets people in the app." in defs["MyApp.Greeter"].docstring  # type: ignore[attr-defined]
+    assert defs["MyApp.Greeter.greet"].docstring == "Formats a greeting."  # type: ignore[attr-defined]
+
+
 def test_solidity_definitions_and_calls(parser: TreeSitterParser) -> None:
     source = """\
 /// Holds tokens.

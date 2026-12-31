@@ -663,21 +663,16 @@ def _elixir_documentation_lines(lines: Sequence[str]) -> list[bool]:
 
 def _elixir_starts_in_docstring(lines: Sequence[str]) -> str | None:
     for i, line in enumerate(lines):
-        if line.lstrip().startswith("#"):
-            continue
         if _ELIXIR_DOC_ATTR_RE.match(line):
             return None
         for quote in _TRIPLE_QUOTES:
             if quote not in line:
                 continue
-            if line.count(quote) != 1:
+            if not line.strip().startswith(quote):
+                return None  # `~H"""`: a string starts here, so the lines above are code
+            after = next((x.strip() for x in lines[i + 1 :] if x.strip()), "def")
+            if not re.match(r"@|#|def|use\b|import\b|alias\b|require\b", after):
                 return None
-            before = line.split(quote, 1)[0]
-            if _OPENS_STRING_RE.search(before.rstrip()):
-                return None
-            if not before.strip():
-                above = lines[i - 1] if i > 0 else ""
-                return quote if above.strip() else None
             return quote
     return None
 

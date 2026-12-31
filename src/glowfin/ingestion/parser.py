@@ -828,7 +828,7 @@ class _Extractor:
         if arguments is None or not arguments.named_children:
             return name, ""
         value = arguments.named_children[0]
-        if value.type != "string":
+        if value.type not in {"string", "sigil"}:
             return name, ""
         content = next((c for c in value.named_children if c.type == "quoted_content"), None)
         if content is None:
