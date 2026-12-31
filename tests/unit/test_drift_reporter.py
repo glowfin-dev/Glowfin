@@ -101,7 +101,7 @@ def test_fingerprint_ignores_line_and_spacing_but_not_text() -> None:
 def test_markdown_lists_problems_with_code() -> None:
     text = DriftReporter(_findings(), "demo").to_markdown()
     assert text.startswith("# Documentation drift: demo\n")
-    assert "- Contradicted by the code: **1**" in text
+    assert "- Contradicted by the code or another page: **1**" in text
     assert "## Stale or contradicted (2)" in text
     assert "- **Fix:** use `serve` instead." in text
     assert "- **Code:** `src/config.py:40` (`Settings`)" in text

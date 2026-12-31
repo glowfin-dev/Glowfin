@@ -170,13 +170,14 @@ def mcp_tools() -> str:
 
 
 def languages() -> str:
-    from glowfin.ingestion.walker import DOC_EXTENSIONS, EXTENSION_LANGUAGES
+    from glowfin.ingestion.walker import DOC_EXTENSIONS
+    from glowfin.languages import EXTENSION_LANGUAGES
 
     names = {
         "python": "Python", "go": "Go", "javascript": "JavaScript", "typescript": "TypeScript",
         "rust": "Rust", "c": "C", "cpp": "C++", "java": "Java", "ruby": "Ruby", "php": "PHP",
         "csharp": "C#", "kotlin": "Kotlin", "swift": "Swift", "objc": "Objective-C",
-        "bash": "Bash", "ocaml": "OCaml", "sql": "SQL", "dart": "Dart", "lua": "Lua",
+        "bash": "Bash", "ocaml": "OCaml", "sql": "SQL", "dart": "Dart", "perl": "Perl", "lua": "Lua",
         "solidity": "Solidity",
         "markdown": "Markdown", "rst": "reStructuredText", "toml": "TOML", "yaml": "YAML",
         "json": "JSON", "ini": "INI",

@@ -11,6 +11,7 @@ import hashlib
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from glowfin.ingestion.chunker import IndexChunk, count_tokens
 from glowfin.ingestion.embedder import CodeEmbedder
@@ -111,3 +112,22 @@ def test_embed_query_returns_vector() -> None:
     vec = embedder.embed_query("how does routing work")
     assert vec.shape == (_DIM,)
     assert vec.dtype == np.float32
+
+
+def test_code_embedder_loads_model_lazily(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = object()
+
+    def fake_load(name: str, dim: int) -> object:
+        return fake
+
+    monkeypatch.setattr("glowfin.models.load_embedder", fake_load)
+    embedder = CodeEmbedder(dimension=_DIM)
+    assert embedder.model is fake
+    assert embedder._model is fake
+
+
+def test_embed_reports_progress_for_misses() -> None:
+    calls: list[tuple[int, int]] = []
+    embedder = CodeEmbedder(dimension=_DIM, model=FakeEncoder())
+    embedder.embed([_chunk("f", "return 1")], on_progress=lambda done, total: calls.append((done, total)))
+    assert calls == [(1, 1)]

@@ -60,14 +60,22 @@ _DESCRIBES = re.compile(
     re.IGNORECASE,
 )
 _QUOTED = r"""(?P<quote>["'`])(?P<value>[^"'`\s]{16,})(?P=quote)"""
+_WRAPPERS = (
+    r"(?:Some(?:\(\s*|\s+)"
+    r"|String::from\(\s*"
+    r"|Optional\.of(?:Nullable)?\(\s*"
+    r"|new\s+\w+\(\s*)"
+)
+_STRING_PREFIX = r"(?:r\#+|[bru]|[@$\#]+)"
 _SECRET_LITERAL = re.compile(
     rf"""
     (?P<head>(?<![\w.-])(?P<name>{_NAME})
       (?:
         ["']?\]?\s*                                      # "api_key": / config["api_key"] =
         (?::\s*[&*\w][\w.&*<>\[\], |]*?|\s[*\w][\w.*\[\]]*)?   # a type: `: str`, ` string`
-        \s*(?:=>|:=|=|:)\s*(?:[bru]|new\s+\w+\()?
+        \s*(?:=>|:=|=|:)\s*{_WRAPPERS}{{0,3}}{_STRING_PREFIX}?
       | ["']\s*,\s*                                      # getenv("API_KEY", "...")
+      | ["']\s+to\s+                                     # "password" to "..." (Kotlin)
       | ["']\s+value\s*=\s*                              # <add key="ApiKey" value="..."/>
       )
     )
@@ -125,7 +133,7 @@ def _looks_random(value: str) -> bool:
     """Long, mixed-character, high-entropy literals look like keys; words and paths don't."""
     if len(value) < 16 or "/" in value.strip("/") and value.count("/") > 2:
         return False
-    if re.search(r"://|\$\{|\{\{|\{\w*\}|<\w+>|%\(", value):
+    if re.search(r"://|\$\{|\{\{|\{[^{}]*\}|<\w+>|%\(", value):
         return False  # an address, or a template that is filled in later
     if _HEX_RE.fullmatch(value):
         # Sixteen kinds of character can't reach the entropy below.

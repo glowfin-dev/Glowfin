@@ -11,7 +11,12 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 
-from glowfin.generation.validator import CITATION_RE
+from glowfin.generation.citation_paths import (
+    CITATION_RE,
+    citation_label,
+    decode_path,
+    display_citations,
+)
 
 Link = Callable[[str, int, int], "str | None"]
 
@@ -94,7 +99,11 @@ def _inline(line: str, link: Link | None) -> str:
         if marks:
             closing = re.compile(rf"(?<!`)`{{{len(marks)}}}(?!`)").search(line, at)
             if closing is not None and line[at : closing.start()].strip():
-                out += [_text(plain, link), _code_span(line[at : closing.start()].strip())]
+                literal = line[at : closing.start()].strip()
+                out += [
+                    _text(plain, link),
+                    _code_span(display_citations(literal) if link else literal),
+                ]
                 plain = ""
                 at = closing.end()
                 continue
@@ -107,12 +116,15 @@ def _text(text: str, link: Link | None) -> str:
     at = 0
     for cited in CITATION_RE.finditer(text) if link else ():
         assert link is not None
-        path, start = cited.group(1), int(cited.group(2))
+        path, start = decode_path(cited.group(1)), int(cited.group(2))
         url = link(path, start, int(cited.group(3) or start))
+        label = citation_label(cited, path)
+        out.append(_ACTIVE_RE.sub(_escape, text[at : cited.start()]))
         if url:
-            out += [_ACTIVE_RE.sub(_escape, text[at : cited.start()])]
-            out += [f"[{_ACTIVE_RE.sub(_escape, cited.group(0)[1:-1])}]({url})"]
-            at = cited.end()
+            out.append(f"[{_ACTIVE_RE.sub(_escape, label[1:-1])}]({url})")
+        else:
+            out.append(_ACTIVE_RE.sub(_escape, label))
+        at = cited.end()
     return "".join([*out, _ACTIVE_RE.sub(_escape, text[at:])])
 
 

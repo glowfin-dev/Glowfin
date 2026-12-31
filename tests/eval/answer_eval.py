@@ -25,7 +25,6 @@ import argparse
 import asyncio
 import json
 import os
-import re
 import shutil
 import statistics
 import sys
@@ -33,9 +32,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from glowfin.generation.citation_paths import CITATION_RE, decode_path, display_citations
 from tests.eval.run_eval import CASES_DIR, Case, _hits, load_suite
-
-_CITATION_RE = r"\[([^\[\]\s:]+):(\d+)(?:-(\d+))?\]"
 
 
 class _UsageTap:
@@ -174,7 +172,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
             events.append((kind, data))
         total = time.perf_counter() - started
         answer = "".join(text).strip()
-        spans = [(f, int(a), int(b or a)) for f, a, b in re.findall(_CITATION_RE, answer)]
+        spans = [(decode_path(f), int(a), int(b or a)) for f, a, b in CITATION_RE.findall(answer)]
         grounding = next((d for k, d in events if k == "grounding"), {})
         error = next((d for k, d in events if k == "error"), None)
         done = next((d for k, d in events if k == "done"), {})
@@ -182,7 +180,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
             {
                 "suite": name,
                 "query": case.query,
-                "answer": answer,
+                "answer": display_citations(answer),
                 "error": error["type"] if error else None,
                 "calls": len(tap.calls),
                 "prompt_tokens": sum(c["prompt"] for c in tap.calls),

@@ -36,6 +36,7 @@ from dataclasses import dataclass
 from itertools import accumulate
 from typing import TYPE_CHECKING, Any
 
+from glowfin.generation.citation_paths import CITATION_PATH, decode_path, mark_known_paths
 from glowfin.generation.citations import label
 from glowfin.generation.prompt import format_excerpt
 from glowfin.retrieval.router import is_test_path
@@ -379,14 +380,16 @@ def _batches(pending: list[tuple[int, Item]]) -> list[list[tuple[int, Item]]]:
 
 def _evidence(text: str, excerpts: list[ContextExcerpt]) -> tuple[str, int, int] | None:
     """The cited ``[C2:41-44]`` (or ``[path:41-44]``) span, clamped to what was shown."""
-    for match in re.finditer(r"\[\s*(C\d+|[^\[\]\s:]+)\s*:\s*(\d+)(?:\s*-\s*(\d+))?\s*\]", text):
+    text = mark_known_paths(text, (e.file_path for e in excerpts))
+    for match in re.finditer(rf"\[\s*({CITATION_PATH})\s*:\s*(\d+)(?:\s*-\s*(\d+))?\s*\]", text):
         ref, start = match.group(1), int(match.group(2))
         end = int(match.group(3) or start)
         if ref.startswith("C") and ref[1:].isdigit():
             index = int(ref[1:]) - 1
             candidates = [excerpts[index]] if 0 <= index < len(excerpts) else []
         else:
-            candidates = [e for e in excerpts if e.file_path == ref]
+            path = decode_path(ref)
+            candidates = [e for e in excerpts if e.file_path == path]
         for excerpt in candidates:
             lo, hi = max(start, excerpt.start_line), min(end, excerpt.end_line)
             if lo <= hi:
@@ -487,6 +490,8 @@ def documentation_lines(lines: Sequence[str], language: str = "") -> list[bool]:
     docstrings, also when the lines start inside one (an excerpt cut out of a long function)."""
     if language == "ocaml":
         return _ocaml_documentation_lines(lines)
+    if language == "perl":
+        return _perl_documentation_lines(lines)
     flags: list[bool] = []
     closing = _starts_inside(lines)  # the delimiter that ends the comment or docstring we're in
     for line in lines:
@@ -509,6 +514,47 @@ def documentation_lines(lines: Sequence[str], language: str = "") -> list[bool]:
             continue
         flags.append(bool(COMMENT_LINE_RE.match(line)))
     return flags
+
+
+# A POD directive starts at the beginning of a line: `=head1`, `=pod`, `=cut`, …
+_POD_START_RE = re.compile(r"^=[A-Za-z]")
+
+
+def _perl_documentation_lines(lines: Sequence[str]) -> list[bool]:
+    """Which of ``lines`` are POD (``=head1`` … ``=cut``) or comments, not code."""
+    flags: list[bool] = []
+    in_pod = _starts_in_pod(lines)
+    ended = False  # after `__END__`/`__DATA__` nothing is code any more
+    for line in lines:
+        if ended:
+            flags.append(True)
+            continue
+        if in_pod:
+            flags.append(True)
+            if line.startswith("=cut"):
+                in_pod = False
+            continue
+        if _POD_START_RE.match(line):
+            flags.append(True)
+            in_pod = not line.startswith("=cut")
+            continue
+        if line.strip() in {"__END__", "__DATA__"}:
+            flags.append(True)
+            ended = True
+            continue
+        # In Perl only `#` starts a comment: `#my $x` is one, `// 30` is code.
+        flags.append(line.lstrip().startswith("#"))
+    return flags
+
+
+def _starts_in_pod(lines: Sequence[str]) -> bool:
+    """Whether ``lines`` start inside POD: a ``=cut`` appears before any POD opener."""
+    for line in lines:
+        if line.startswith("=cut"):
+            return True
+        if _POD_START_RE.match(line) or line.strip() in {"__END__", "__DATA__"}:
+            return False
+    return False
 
 
 def _ocaml_documentation_lines(lines: Sequence[str]) -> list[bool]:
@@ -587,6 +633,8 @@ def _json_list(raw: str) -> list[dict[str, Any]]:
         # quotes): read each verdict's fields where they stand.
         data = []
         starts = list(_VERDICT_START_RE.finditer(raw))
+        if not starts:
+            return []
         for here, after in zip(starts, [*starts[1:], None], strict=True):
             part = raw[here.start() : after.start() if after else len(raw)]
             fields = {"id": here.group(1)}

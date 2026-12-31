@@ -26,7 +26,7 @@ open.
 | Check | Finds | Needs |
 |---|---|---|
 | Names | Functions, classes, commands, `--flags`, environment variables, Make targets, package scripts and files that the docs mention and that the code removed | No LLM, no models, no index |
-| Values | Documented defaults that differ from what the code sets | No LLM, no models, no index |
+| Values | Documented defaults that differ from what the code sets, or between two pages when the code sets none | No LLM, no models, no index |
 | Links | Links to pages and files a commit moved or deleted, and to headings it renamed or removed | No LLM, no models, no index |
 | Statements | Other concrete statements (numbers, names, quoted strings) that the code contradicts | An LLM and an index |
 
@@ -108,6 +108,21 @@ headings name a class, to that class.
 A value is reported as contradicted only when the code agrees with itself on one other value,
 the code's value isn't an "unset" placeholder (`None`, `""`, `0`: the real default is then
 computed elsewhere), and a one-word name is pinned down by a heading or a dotted path.
+
+When the code doesn't settle a default, Glowfin compares the pages with each other: if one says
+`request_timeout` defaults to 30 seconds and another says 60, one of them is wrong. The report shows
+both places. It can't say which page is right, so these findings are `medium` confidence. Two pages
+are compared only when they plainly mean the same setting. Glowfin says nothing about:
+
+- flags, since two subcommands can share one;
+- one-word names (`timeout`, `PORT`) and dotted paths, which many parts of a project have;
+- a name the code sets a value for, or an environment variable that fills a settings field;
+- a name that the code defines more than once;
+- a name that no code file defines, given by pages in sibling folders, such as `docs/router/` and
+  `docs/worker/` (environment variables of three words or more are still compared);
+- a name with several values on one page, or with more than two values across the pages;
+- a value for one case, such as "10 on the free plan";
+- pages of one release, such as `docs/v1/`.
 
 ### Links
 

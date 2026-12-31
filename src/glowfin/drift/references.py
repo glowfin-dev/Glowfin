@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING, Literal
 
 from glowfin.drift.docset import CURRENT_ROLES, DocRole, is_doc_path
 from glowfin.drift.mentions import Mention, mentions
+from glowfin.languages import CODE_SUFFIXES, any_suffix
 
 if TYPE_CHECKING:
     from glowfin.drift.docset import Tree
@@ -547,10 +548,9 @@ def _env_read(m: Mention, before: list[tuple[str, int, str]]) -> bool:
 # in the project's source), and today's code must show *nothing that could be one*, read
 # generously (any string literal, any declaration named after it, any read form at all).
 
-_CODE_FILE_RE = re.compile(
-    r"\.(py|pyi|go|js|jsx|mjs|cjs|ts|tsx|mts|cts|rs|c|h|cc|cpp|cxx|hpp|hh|hxx|java|rb|rake|"
-    r"php|cs|kt|kts|swift|sh|bash|zsh|scala|ex|exs|lua|pl|ps1|dart|m|ml|mli|sol)$"
-)
+# SQL files don't define commands or read environment variables.
+_CODE_FILE_SUFFIXES = (CODE_SUFFIXES - {"sql"}) | {"scala", "ex", "exs", "pl", "ps1"}
+_CODE_FILE_RE = re.compile(rf"\.{any_suffix(_CODE_FILE_SUFFIXES)}$")
 _SHELL_FILE_RE = re.compile(r"\.(sh|bash|zsh)$")
 _COMMENT_RE = re.compile(
     r"^\s*(?:#(?!\s*(?:if|ifdef|ifndef|elif|define|undef)\b)|//|/\*|\*|--|;|\(\*+(?:\s|$))"
@@ -901,7 +901,8 @@ def _reads_env(name: str, path: str, lines: list[str]) -> bool:
 
 _TEST_PATH_RE = re.compile(
     r"(^|/)(tests?|testing|testdata|test-data|e2e|integration|fixtures?|spec|__tests__|mocks?)/|"
-    r"(_test\.go|_test\.py|\.test\.[jt]sx?|\.spec\.[jt]sx?|_spec\.rb|Test\.java)$|(^|/)test_[^/]+\.py$"
+    r"(_test\.go|_test\.py|\.test\.[jt]sx?|\.spec\.[jt]sx?|_spec\.rb|Test\.java)$|(^|/)test_[^/]+\.py$|"
+    r"(^|/)(t|xt)/.*\.(pl|pm)$"  # Perl keeps its tests in `t/` and `xt/`
 )
 _SCHEMA_PATH_RE = re.compile(r"(^|/)(crds?|schemas?|openapi|api|apis)(/|\.)|\.schema\.json$", re.I)
 

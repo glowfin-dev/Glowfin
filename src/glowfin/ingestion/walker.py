@@ -23,52 +23,11 @@ from pathlib import Path
 
 from git import Git, GitError
 
+from glowfin.languages import EXTENSION_LANGUAGES
 from glowfin.utils.ignore import IGNORE_FILE, IgnoreFilter
 from glowfin.utils.logger import get_logger
 
 logger = get_logger("ingestion.walker")
-
-# File extension -> language. Extensions not listed are skipped.
-EXTENSION_LANGUAGES: dict[str, str] = {
-    ".py": "python",
-    ".pyi": "python",
-    ".go": "go",
-    ".js": "javascript",
-    ".jsx": "javascript",
-    ".mjs": "javascript",
-    ".cjs": "javascript",
-    ".ts": "typescript",
-    ".tsx": "typescript",
-    ".mts": "typescript",
-    ".cts": "typescript",
-    ".rs": "rust",
-    ".c": "c",
-    ".h": "c",
-    ".cc": "cpp",
-    ".cpp": "cpp",
-    ".cxx": "cpp",
-    ".hpp": "cpp",
-    ".hh": "cpp",
-    ".hxx": "cpp",
-    ".java": "java",
-    ".rb": "ruby",
-    ".rake": "ruby",
-    ".php": "php",
-    ".cs": "csharp",
-    ".kt": "kotlin",
-    ".kts": "kotlin",
-    ".swift": "swift",
-    ".m": "objc",
-    ".sh": "bash",
-    ".bash": "bash",
-    ".zsh": "bash",
-    ".ml": "ocaml",
-    ".mli": "ocaml",
-    ".sql": "sql",
-    ".dart": "dart",
-    ".lua": "lua",
-    ".sol": "solidity",
-}
 
 # Docs, configuration and build files (indexed when ``[index] include_docs`` is on).
 DOC_EXTENSIONS: dict[str, str] = {

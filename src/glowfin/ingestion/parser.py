@@ -53,6 +53,7 @@ _GRAMMAR_MODULES: dict[str, tuple[str, str]] = {
     "ocaml": ("tree_sitter_ocaml", "language_ocaml"),
     "ocaml_interface": ("tree_sitter_ocaml", "language_ocaml_interface"),
     "dart": ("tree_sitter_dart", "language"),
+    "perl": ("tree_sitter_perl", "language"),
     "lua": ("tree_sitter_lua", "language"),
     "solidity": ("tree_sitter_solidity", "language"),
 }
@@ -83,7 +84,8 @@ _DEFINITION_TYPES: dict[str, dict[str, str]] = {
     "go": {
         "function_declaration": "function",
         "method_declaration": "method",
-        "type_declaration": "type",
+        "type_spec": "type",
+        "type_alias": "type",
     },
     "javascript": _JS_DEFINITIONS,
     "typescript": _JS_DEFINITIONS,
@@ -195,6 +197,12 @@ _DEFINITION_TYPES: dict[str, dict[str, str]] = {
         "constant_constructor_signature": "constructor",
         "redirecting_factory_constructor_signature": "constructor",
     },
+    "perl": {
+        "package_statement": "module",
+        "class_statement": "class",
+        "subroutine_declaration_statement": "function",
+        "method_declaration_statement": "function",
+    },
     "lua": {"function_declaration": "function"},
     "solidity": {
         "contract_declaration": "class",
@@ -243,6 +251,12 @@ _CALL_TYPES: dict[str, set[str]] = {
         "cascade_section",
         "initializer_list_entry",
         "redirection",
+    },
+    "perl": {
+        "function_call_expression",
+        "method_call_expression",
+        "func1op_call_expression",
+        "ambiguous_function_call_expression",  # `helper $x;` — a call without parentheses
     },
     "lua": {"function_call"},
     "solidity": {"call_expression", "emit_statement", "revert_statement", "modifier_invocation"},
@@ -379,9 +393,11 @@ class _Extractor:
         self.call_types = _CALL_TYPES.get(grammar, set())
         self.references: list[Reference] = []
         self.imports: list[Import] = []
+        self._current_package = ""  # Perl: the last `package Name;` statement seen
 
     def run(self, root: Node) -> ParsedFile:
-        definitions = self._collect(root, parent=None)
+        self.root = root
+        definitions = self._collect(root)
         return ParsedFile(
             self.path,
             self.language,
@@ -446,64 +462,76 @@ class _Extractor:
         return []
 
     # --- traversal ------------------------------------------------------------------------
-    def _collect(self, node: Node, parent: Definition | None) -> list[Definition]:
-        found: list[Definition] = []
-        children = node.named_children
-        i = 0
-        while i < len(children):
-            child = children[i]
-            match = self._definition(child, parent)
-            if match is not None:
-                definition, body = match
-                if self.grammar == "dart":
-                    # Bodyless constructors have their metadata outside the declaration.
-                    outer = (
-                        node
-                        if node.type == "declaration" and definition.kind == "constructor"
-                        else child
-                    )
-                    sibling = outer.prev_named_sibling
-                    doc_lines: list[str] = []
-                    while sibling is not None:
-                        if sibling.type == "comment" and self._text(sibling).startswith("//"):
-                            sibling = sibling.prev_named_sibling
-                            continue
-                        if sibling.type not in {"documentation_comment", "annotation"}:
-                            break
-                        if sibling.type == "documentation_comment":
-                            doc_lines.append(self._text(sibling).lstrip("/").strip())
-                        definition.start_line = min(
-                            definition.start_line, sibling.start_point[0] + 1
-                        )
-                        sibling = sibling.prev_named_sibling
-                    if doc_lines:
-                        definition.docstring = " ".join(reversed(doc_lines))[:_DOC_CHARS]
-                if (
-                    self.grammar == "dart"
-                    and child.type in {"function_signature", "method_signature"}
-                    and i + 1 < len(children)
-                    and children[i + 1].type == "function_body"
-                ):
-                    # A constructor with a body keeps its initializers inside the signature.
-                    for part in child.named_children:
-                        if part.type == "initializers":
-                            self._collect(part, definition)
-                    func_body = children[i + 1]
-                    definition.end_line = func_body.end_point[0] + 1
-                    definition.children = self._collect(func_body, definition)
-                    i += 2
-                else:
-                    definition.children = self._collect(body, definition)
-                    i += 1
-                found.append(definition)
+    def _collect(self, root: Node) -> list[Definition]:
+        """The definitions under ``root``, recording references and imports on the way.
+
+        Depth first and in source order, with a stack of its own: a string built from a thousand
+        ``+`` parts nests a thousand nodes deep, more than Python lets a function call itself.
+        """
+        top: list[Definition] = []
+        # Per node being walked: its named children, the next one to visit, the definition around
+        # them, and the list that takes the definitions found there.
+        # In Perl, restore the package active on entry when leaving each block.
+        stack: list[tuple[Node, list[Node], int, Definition | None, list[Definition], str]] = [
+            (root, root.named_children, 0, None, top, self._current_package)
+        ]
+        while stack:
+            node, children, i, parent, found, package = stack.pop()
+            if i == len(children):
+                self._current_package = package
                 continue
-            if child.type in self.call_types:
-                self._reference(child)
-            elif self._is_import(child):
-                self._import(child)
-            found.extend(self._collect(child, parent))
-            i += 1
-        return found
+            child = children[i]
+            after = i + 1
+            match = self._definition(child, parent)
+            if match is None:
+                if child.type in self.call_types:
+                    self._reference(child)
+                elif self._is_import(child):
+                    self._import(child)
+                stack.append((node, children, after, parent, found, package))
+                stack.append((child, child.named_children, 0, parent, found, self._current_package))
+                continue
+            definition, body = match
+            found.append(definition)
+            inside = [(body, definition.children)]
+            if self.grammar == "dart":
+                # Bodyless constructors have their metadata outside the declaration.
+                outside = node.type == "declaration" and definition.kind == "constructor"
+                self._dart_metadata(node if outside else child, definition)
+                if (
+                    child.type in {"function_signature", "method_signature"}
+                    and after < len(children)
+                    and children[after].type == "function_body"
+                ):
+                    # A constructor with a body keeps its initializers inside the signature: their
+                    # calls count, but definitions in them are dropped.
+                    inside = [(p, []) for p in child.named_children if p.type == "initializers"]
+                    inside.append((children[after], definition.children))
+                    definition.end_line = children[after].end_point[0] + 1
+                    after += 1
+            stack.append((node, children, after, parent, found, package))
+            for part, into in reversed(inside):  # the last one pushed is walked first
+                stack.append(
+                    (part, part.named_children, 0, definition, into, self._current_package)
+                )
+        return top
+
+    def _dart_metadata(self, node: Node, definition: Definition) -> None:
+        """Take the doc comments and annotations above ``node`` into ``definition``."""
+        sibling = node.prev_named_sibling
+        doc_lines: list[str] = []
+        while sibling is not None:
+            if sibling.type == "comment" and self._text(sibling).startswith("//"):
+                sibling = sibling.prev_named_sibling
+                continue
+            if sibling.type not in {"documentation_comment", "annotation"}:
+                break
+            if sibling.type == "documentation_comment":
+                doc_lines.append(self._text(sibling).lstrip("/").strip())
+            definition.start_line = min(definition.start_line, sibling.start_point[0] + 1)
+            sibling = sibling.prev_named_sibling
+        if doc_lines:
+            definition.docstring = " ".join(reversed(doc_lines))[:_DOC_CHARS]
 
     def _definition(self, node: Node, parent: Definition | None) -> tuple[Definition, Node] | None:
         """The definition ``node`` starts, with the node holding its nested code."""
@@ -544,9 +572,58 @@ class _Extractor:
                 for c in node.named_children
             ):
                 kind = "constructor"
-        definition = self._make(node, node, name or "<anonymous>", kind, parent)
+        definition_node = node
+        if (
+            self.grammar == "go"
+            and node.type in {"type_spec", "type_alias"}
+            and node.parent is not None
+            and node.parent.type == "type_declaration"
+        ):
+            type_specs = [
+                child
+                for child in node.parent.named_children
+                if child.type in {"type_spec", "type_alias"}
+            ]
+
+            if len(type_specs) == 1:
+                definition_node = node.parent
+        definition = self._make(
+            definition_node,
+            node,
+            name or "<anonymous>",
+            kind,
+            parent,
+        )
+
         if node.type == "method_declaration" and self.grammar == "go":
             definition.parent = self._go_receiver(node)  # `func (c *Command) Run()`: Command.Run
+        if self.grammar == "perl" and node.type in {"package_statement", "class_statement"}:
+            # One separator everywhere: `Zoo::Dog` here, `Zoo.Dog` in a call qualifier.
+            # Stored as name `Dog` in parent `Zoo`, so `Zoo::Dog` is searchable.
+            full = definition.name.replace("::", ".")
+            if node.type == "package_statement" and not any(
+                c.type == "block" for c in node.named_children
+            ):
+                # `package Foo;` applies to the subs that follow it in the file; the
+                # block form (`package Foo { ... }`) holds its subs as children instead.
+                self._current_package = full
+            if "." in full:
+                prefix, _, last = full.rpartition(".")
+                definition.name = last
+                definition.parent = f"{definition.parent}.{prefix}" if definition.parent else prefix
+            else:
+                definition.name = full
+        elif self.grammar == "perl" and node.type in {
+            "subroutine_declaration_statement",
+            "method_declaration_statement",
+        }:
+            qualified = definition.name.split("::")
+            if len(qualified) > 1:  # `sub Zoo::Dog::greet { ... }`
+                definition.name = qualified[-1]
+                owner = ".".join(qualified[:-1])
+                definition.parent = f"{definition.parent}.{owner}" if definition.parent else owner
+            elif parent is None and self._current_package:
+                definition.parent = self._current_package  # a sub in the file's current package
         return definition, node
 
     def _ocaml_definition(
@@ -942,8 +1019,7 @@ class _Extractor:
 
     def _solidity_type(self, node: Node, name: str) -> str:
         """The type the variable ``name`` is declared with around ``node``, or ``name`` itself."""
-        scope = node.parent
-        while scope is not None:
+        for scope in self._around(node):
             nodes = list(scope.named_children)
             for n in nodes:
                 if n.type in {
@@ -958,8 +1034,18 @@ class _Extractor:
                     and self._text(n.child_by_field_name("name")) == name
                 ):
                     return self._text(n.child_by_field_name("type"))
-            scope = scope.parent
         return name
+
+    def _around(self, node: Node) -> list[Node]:
+        """The nodes ``node`` is inside, innermost first. Following ``node.parent`` up instead
+        searches from the root for each one, far too slow for every call in a deep file."""
+        around: list[Node] = []
+        outer: Node | None = self.root
+        while outer is not None and outer != node:
+            around.append(outer)
+            outer = outer.child_with_descendant(node)
+        around.reverse()
+        return around
 
     def _ocaml_reference(self, node: Node) -> None:
         """``f x``, ``Foo.f x``, ``obj#f x``, ``x |> f`` and ``f @@ x``."""
@@ -981,16 +1067,14 @@ class _Extractor:
 
     def _ocaml_self(self, node: Node) -> str:
         """What the object around ``node`` calls itself: ``this`` in ``object (this) ... end``."""
-        scope = node.parent
-        while scope is not None and scope.type != "object_expression":
-            scope = scope.parent
+        scope = next((n for n in self._around(node) if n.type == "object_expression"), None)
         return self._text(scope.child_by_field_name("self")) if scope is not None else ""
 
     def _ocaml_local(self, node: Node, name: str) -> bool:
         """Whether a parameter, a functor's parameter, a ``match`` case or a ``let ... in`` around
         ``node`` binds ``name``."""
-        inner, scope = node, node.parent
-        while scope is not None:
+        inner = node
+        for scope in self._around(node):
             binders: list[Node | None] = []
             if scope.type == "match_case":
                 binders = [scope.child_by_field_name("pattern")]
@@ -1008,7 +1092,7 @@ class _Extractor:
                 name == self._text(n) for b in binders if b is not None for n in _ocaml_names(b)
             ):
                 return True
-            inner, scope = scope, scope.parent
+            inner = scope
         return False
 
     def _callee_parts(self, callee: Node, call: Node) -> tuple[str, str]:
@@ -1034,7 +1118,12 @@ class _Extractor:
                 ):
                     qualifier = self._text(inner_receiver)
             return name, _WS_RE.sub("", qualifier)[:80]
-        if callee is call:  # name/object stored as fields on the call (Java, PHP, Ruby)
+        if call.type == "method_call_expression" and self.grammar == "perl":
+            # Perl: `$obj->greet(...)`, `Foo->new`. The invocant is the qualifier; symbols
+            # linking decides whether it names a known package (see storage/symbols).
+            name = self._text(call.child_by_field_name("method"))
+            qualifier = self._text(call.child_by_field_name("invocant")).replace("::", ".")
+        elif callee is call:  # name/object stored as fields on the call (Java, PHP, Ruby)
             name_node = call.child_by_field_name("name") or call.child_by_field_name("method")
             obj = (
                 call.child_by_field_name("object")
@@ -1090,7 +1179,19 @@ class _Extractor:
             path = node.child_by_field_name("path")
             alias = node.child_by_field_name("name")
             module = self._text(path).strip('"`') if path is not None else ""
-            name = self._text(alias) if alias is not None else module.rsplit("/", 1)[-1]
+
+            if alias is not None:
+                name = self._text(alias)
+            else:
+                name = module.rsplit("/", 1)[-1]
+
+                if re.fullmatch(r"v([2-9]|\d{2,})", name):
+                    parts = module.rsplit("/", 2)
+                    if len(parts) >= 2:
+                        name = parts[-2]
+
+                name = re.sub(r"\.v\d+$", "", name)
+
             if module:
                 self.imports.append(Import(name, module))
         elif node.type == "import_declaration" and self.grammar == "java":
@@ -1208,19 +1309,21 @@ def _solidity_callee(node: Node) -> Node | None:
 
 def _ocaml_names(pattern: Node) -> Iterator[Node]:
     """The names an OCaml pattern or parameter binds, without its types, labels and defaults."""
-    inner = pattern.child_by_field_name("pattern")
-    if pattern.type in {"value_name", "value_pattern"}:
-        yield pattern
-    elif pattern.type in {"module_parameter", "package_pattern", "module_binding"}:
-        yield from pattern.named_children[:1]  # none in `module F () = ...`
-    elif pattern.type == "field_pattern" and inner is None:  # `{name}` is `{name = name}`
-        for path in pattern.named_children[:1]:
-            yield from path.named_children[-1:]
-    elif pattern.type in {"parameter", "field_pattern"} and inner is not None:
-        yield from _ocaml_names(inner)
-    else:
-        for child in pattern.named_children:
-            yield from _ocaml_names(child)
+    stack = [pattern]  # not recursion: `a :: b :: ...` nests a level for each name
+    while stack:
+        pattern = stack.pop()
+        inner = pattern.child_by_field_name("pattern")
+        if pattern.type in {"value_name", "value_pattern"}:
+            yield pattern
+        elif pattern.type in {"module_parameter", "package_pattern", "module_binding"}:
+            yield from pattern.named_children[:1]  # none in `module F () = ...`
+        elif pattern.type == "field_pattern" and inner is None:  # `{name}` is `{name = name}`
+            for path in pattern.named_children[:1]:
+                yield from path.named_children[-1:]
+        elif pattern.type in {"parameter", "field_pattern"} and inner is not None:
+            stack.append(inner)
+        else:
+            stack.extend(reversed(pattern.named_children))
 
 
 def _find_declarator_identifier(node: Node) -> Node | None:

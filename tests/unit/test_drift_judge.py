@@ -269,6 +269,18 @@ def test_a_reply_cut_short_keeps_the_verdicts_it_has() -> None:
     assert _json_list("no verdicts") == []
 
 
+def test_a_reply_with_an_excerpt_but_no_verdict_returns_no_verdicts() -> None:
+    from glowfin.drift.judge import _json_list
+
+    assert _json_list("I can't tell: excerpt [C1] doesn't show it.") == []
+
+
+def test_a_list_with_single_quotes_returns_no_verdicts() -> None:
+    from glowfin.drift.judge import _json_list
+
+    assert _json_list("[{'id': 'S1', 'verdict': 'correct'}]") == []
+
+
 def test_a_reply_broken_by_what_its_reasons_quote_is_read_verdict_by_verdict() -> None:
     from glowfin.drift.judge import _json_list
 
@@ -283,6 +295,17 @@ def test_a_reply_broken_by_what_its_reasons_quote_is_read_verdict_by_verdict() -
         ("S2", "unverifiable"),
     ]
     assert _json_list(raw)[0]["evidence"] == "[C1:4-5]"
+
+
+async def test_only_the_batch_without_verdicts_is_asked_once_more() -> None:
+    replies = [_verdict("correct", sid=f"S{n}") for n in range(1, 6)]
+    llm = ScriptedLLM("I can't tell: excerpt [C1] doesn't show it.", replies, [_verdict("correct")])
+    judge = StatementJudge(llm)  # type: ignore[arg-type]
+    results = await judge.judge([_item(f"Statement {n}.", n) for n in range(6)])
+    assert judge.calls == 3
+    assert llm.prompts[0] == llm.prompts[1]
+    assert "Statement 5." in llm.prompts[2][1]
+    assert [r.verdict for r in results] == ["correct"] * 6
 
 
 async def test_statements_a_reply_leaves_out_are_asked_once_more() -> None:
@@ -488,3 +511,34 @@ def test_ocaml_comments_are_documentation() -> None:
     assert flags("(* a (* b *) c *) let x = 1") == [False]
     # `(*` is a pointer in C.
     assert documentation_lines(["(*f)(x);", "x = 1;"], "c") == [False, False]
+
+
+def test_perl_pod_is_documentation() -> None:
+    from glowfin.drift.judge import documentation_lines
+
+    def flags(*lines: str) -> list[bool]:
+        return documentation_lines(lines, "perl")
+
+    assert flags("=head1 NAME", "", "Docs.", "=cut", "sub greet { }") == [
+        True,
+        True,
+        True,
+        True,
+        False,
+    ]
+    # Starting inside POD, closed by `=cut` after prose.
+    assert flags("pod prose", "=cut", "my $x = 1;") == [True, True, False]
+    assert flags("=pod", "Text", "=cut", "=head1 FROM", "More", "=cut", "1;") == [
+        True,
+        True,
+        True,
+        True,
+        True,
+        True,
+        False,
+    ]
+    assert flags("my $x = 1;", "# note") == [False, True]
+    # In Perl only `#` starts a comment, with or without a space after it.
+    assert flags("#my $old = 5;", "// 30", "my $y = $x // 30;") == [True, False, False]
+    # An assignment never starts POD, and nothing after `__END__` is code.
+    assert flags("$x =~ s/^=//;", "__END__", "=head1 not code") == [False, True, True]

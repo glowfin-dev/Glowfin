@@ -28,6 +28,8 @@ import shlex
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
+from glowfin.languages import CODE_SUFFIXES, any_suffix
+
 if TYPE_CHECKING:
     from glowfin.drift.project import Project
     from glowfin.drift.statements import Statement
@@ -76,9 +78,8 @@ _ENV_ASSIGN_RE = re.compile(r"^([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)=")
 _FLAG_RE = re.compile(r"^--[A-Za-z][A-Za-z0-9]*(?:[-_][A-Za-z0-9]+)*$")
 _IDENT_RE = re.compile(r"^[A-Za-z_][\w]*(?:(?:\.|::|#)[A-Za-z_][\w]*)*(?:\(\))?$")
 _PATH_EXT_RE = re.compile(
-    r"\.(py|pyi|md|rst|toml|ya?ml|json|jsonc|cfg|ini|conf|sh|bash|ts|tsx|js|jsx|mjs|cjs|go|rs|"
-    r"java|kt|rb|php|cs|swift|ml|mli|c|h|cc|cpp|hpp|sql|proto|tf|lock|example|env|tmpl|tpl|j2|"
-    r"html|css|scss|vue|svelte|xml|gradle|mk|dockerfile|dart|m|sol)$",
+    r"\.(md|rst|toml|ya?ml|json|jsonc|cfg|ini|conf|proto|tf|lock|example|env|tmpl|tpl|j2|"
+    rf"html|css|scss|vue|svelte|xml|gradle|mk|dockerfile|{any_suffix(CODE_SUFFIXES)})$",
     re.IGNORECASE,
 )
 _LINKED_SPAN_RE = re.compile(r"\[[^\]]*?`([^`]+)`[^\]]*\]\((https?://[^)\s]+)")

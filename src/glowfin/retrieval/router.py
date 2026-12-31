@@ -41,7 +41,8 @@ TEST_WEIGHT = 0.5
 _TEST_PATH_RE = re.compile(
     r"(^|/)(tests?|testing|spec|specs|__tests__|testdata|fixtures?|e2e)([-_][\w.-]*)?/|"
     r"(^|/)[\w.-]*[-_](tests?|testing|e2e)/|(^|/)test_[^/]*$|"
-    r"_test\.\w+$|\.(test|spec)\.\w+$|(^|/)conftest\.py$"
+    r"_test\.\w+$|\.(test|spec)\.\w+$|(^|/)conftest\.py$|"
+    r"(^|/)(t|xt)/.*\.(pl|pm)$"  # Perl keeps its tests in `t/` and `xt/`
 )
 _TEST_MODULES = frozenset({"test", "tests"})
 # "fixture" alone is not enough: in a test framework (pytest) fixtures are the product itself.

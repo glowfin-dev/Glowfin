@@ -129,6 +129,7 @@ class IndexConfig(BaseModel):
             "ocaml",
             "sql",
             "dart",
+            "perl",
             "lua",
             "solidity",
         ]

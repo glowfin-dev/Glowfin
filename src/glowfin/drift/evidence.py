@@ -35,6 +35,7 @@ from typing import TYPE_CHECKING
 
 from glowfin.drift.judge import documentation_lines
 from glowfin.drift.statements import code_spans, span_target
+from glowfin.languages import CODE_SUFFIXES
 from glowfin.retrieval.router import is_test_path
 
 if TYPE_CHECKING:
@@ -50,12 +51,7 @@ NON_CODE_KINDS = frozenset({"section", "config", "target", "stage", "cell", "mar
 _DOC_TREE_RE = re.compile(r"^(?:docs?|documentation|website)/")
 
 _DOC_SUFFIXES = frozenset({"md", "mdx", "markdown", "rst", "adoc", "asciidoc", "txt"})
-_CODE_SUFFIXES = frozenset(
-    (
-        "py go rs js jsx mjs cjs ts tsx java kt rb php cs c h cc cpp hpp swift scala sh dart m "
-        "ml mli sol"
-    ).split()
-)
+_CODE_SUFFIXES = CODE_SUFFIXES | {"scala"}
 _MIN_DOC_FILES = 5
 
 MAX_ANCHORS = 6

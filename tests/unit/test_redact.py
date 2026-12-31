@@ -67,10 +67,37 @@ HEX = "9f86d081884c7d65" + "9a2feaa0c55ad015"
         'os.getenv("API_KEY", "{}")',
         '<add key="ApiKey" value="{}"/>',
         "<password>{}</password>",
+        'let password: Option<&str> = Some("{}");',
+        'let password = String::from("{}");',
+        'let password = r#"{}"#;',
+        'string password = @"{}";',
+        'string password = $"{}";',
+        '"password" to "{}"',
+        'Optional<String> password = Optional.of("{}");',
+        'let password = #"{}"#',
+        'let password = Some "{}"',
+        'let password = Some(r#"{}"#);',
+        'let password = Some(String::from("{}"));',
+        'string password = @$"{}";',
     ],
 )
 def test_every_way_of_writing_a_secret_is_masked(line: str, value: str) -> None:
     assert redact_text(line.format(value)) == line.format(MASK)
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        'let password = env::var("DATABASE_PASSWORD");',
+        f'let password = env::var("{VALUE}");',
+        f'let password = std::env::var("{VALUE}");',
+        f'let password = get_secret("{VALUE}");',
+        'let password = Some("your-secret-key-here");',
+        f'let token_url = Some("{VALUE}");',
+    ],
+)
+def test_non_secret_wrappers_and_names_stay_readable(code: str) -> None:
+    assert redact_text(code) == code
 
 
 @pytest.mark.parametrize(
@@ -106,6 +133,7 @@ def test_unquoted_values_are_masked_where_values_are_not_quoted() -> None:
         'secretAnnotation = "runtime.cluster.x-k8s.io/inject-ca-from-secret"',
         'password_url = "https://accounts.example.com/Reset1/password"',
         'token = f"{prefix}-{user_id}-{expires_at}"',
+        'string token = $"{user.Id}:{DateTime.UtcNow.Ticks}";',
         "curl ftp://user:passwd@files.internal/README",
         "https://name:aB3dE5fG7h@example.com/path",
         "postgres://${DB_USER}:${DB_PASSWORD}@db/app",

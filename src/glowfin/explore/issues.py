@@ -32,6 +32,7 @@ from typing import TYPE_CHECKING, Any
 
 from glowfin.explore.diagrams import NON_CODE_KINDS
 from glowfin.explore.tours import Stop, choose_stops, reading_order
+from glowfin.languages import CODE_SUFFIXES, any_suffix
 from glowfin.retrieval.glossary import is_abbreviation
 from glowfin.retrieval.router import identifiers_in, is_test_path, plan_query
 from glowfin.storage.chunks import ChunkStore
@@ -95,15 +96,13 @@ _RUBY_FRAME_RE = re.compile(
 )
 _PATH_LINE_RE = re.compile(
     r"(?<![\w/.@-])(?P<path>(?:[A-Za-z]:)?/?(?:[\w.@+-]+/)*[\w.@+-]+\."
-    r"(?:go|rs|py|rb|c|h|cc|cpp|hpp|java|kt|ts|tsx|js|jsx|mjs|cjs|php|cs|swift|scala|"
-    r"dart|m|ml|mli|sol)):"
+    rf"{any_suffix(CODE_SUFFIXES | {'scala'})}):"
     r"(?P<line>\d+)"
 )
 _GO_FUNC_RE = re.compile(r"^\s*(?:[\w.-]+/)*[\w.-]+\.(?:\(\*?(?P<type>\w+)\)\.)?(?P<func>\w+)\(")
 _PATH_RE = re.compile(
     r"(?<![\w/.@-])(?P<path>(?:[\w.@+-]+/)+[\w.@+-]+\.[A-Za-z0-9]{1,5}|[\w.-]+\."
-    r"(?:go|rs|py|rb|java|kt|ts|tsx|js|jsx|mjs|vue|svelte|c|h|cc|cpp|hpp|php|cs|swift|toml|"
-    r"yaml|yml|dart|m|ml|mli|sol))(?![\w/])"
+    rf"{any_suffix(CODE_SUFFIXES | {'vue', 'svelte', 'toml', 'yaml', 'yml'})})(?![\w/])"
 )
 # The message of an exception or error line, as the code that raises it would have it.
 _ERROR_LINE_RE = re.compile(

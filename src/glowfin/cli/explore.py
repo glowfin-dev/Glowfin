@@ -25,6 +25,7 @@ from glowfin.cli._app import EXPLORE, app, console, err
 from glowfin.cli._common import REPO_HELP, complete_repo, emit_json, print_usage
 from glowfin.cli.answers import _check_ready, _Engine, styled_answer
 from glowfin.cli.repos import index_offer
+from glowfin.generation.citation_paths import display_citations
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -100,6 +101,8 @@ def diagram(
     if out is not None and out.suffix.lower() not in {".md", ".mmd", ".markdown"}:
         err.print("[red]Save diagrams as .md (Markdown) or .mmd (Mermaid).[/red]")
         raise typer.Exit(2)
+    if out is not None and not json_out:
+        (out,) = _common.prepare_outputs(out)
     config = get_config()
     record = _common.resolve_repo(repo)
     _check_ready(record)
@@ -253,6 +256,8 @@ def tour(
     if out is not None and out.suffix.lower() not in {".tour", ".md", ".markdown", ".json"}:
         err.print("[red]Save tours as .tour (CodeTour) or .md (Markdown).[/red]")
         raise typer.Exit(2)
+    if out is not None and not json_out:
+        (out,) = _common.prepare_outputs(out)
     from glowfin.explore.tours import tour_events
 
     state = _Engine().get()
@@ -282,6 +287,9 @@ def tour(
         err.print(f"[red]{escape(message)}[/red]")
         raise typer.Exit(1)
     if json_out:
+        data["overview"] = display_citations(data["overview"])
+        for step in data["steps"]:
+            step["note"] = display_citations(step["note"])
         emit_json({**data, "notices": result["notices"], "usage": result["usage"]})
         return
     for notice in result["notices"]:
@@ -379,6 +387,8 @@ def issue(
     if out is not None and out.suffix.lower() not in {".md", ".markdown"}:
         err.print("[red]Save it as .md (Markdown).[/red]")
         raise typer.Exit(2)
+    if out is not None and not json_out:
+        (out,) = _common.prepare_outputs(out)
     text = sys.stdin.read() if issue == "-" else issue
     if not text.strip():
         err.print("[red]The issue is empty.[/red]")

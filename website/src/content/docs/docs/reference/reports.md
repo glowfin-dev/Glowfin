@@ -60,6 +60,7 @@ Each problem is a `###` heading with the documentation file and line, then:
 | **Fix** | For a stale name, file or link with a known replacement: "use `x` instead"; for a value: "the code's default is `x`" |
 | A `diff` block | When the fix is certain: the line before and after |
 | **Where it was, before the change** | For names: up to three `file:line: text` lines from immediately before the removal |
+| **Other page** | When two pages disagree: the other page's `file:line` and what it says |
 | **Code** | The code that settles it, `file:start-end` with its symbol, and the excerpt |
 | **ID** | The finding's fingerprint, used to dismiss it |
 
@@ -186,7 +187,7 @@ A report, with one of its findings:
 |---|---|
 | Names | `mention` (`identifier`, `flag`, `subcommand`, `env`, `make`, `script` or `path`), `commit` (the full SHA of the commit that removed it; `null` for uncommitted changes), `date`, `subject` (the commit's), `published` (whether the commit is on the remote, so a link to it works), `before` (`[file, line, text]` where the name was), `defined` (the project defined it, rather than only used it), `read_from_env` |
 | Links | `mention` (`link` for a file, `anchor` for a heading), `target`, `anchor`, `moved_to`, `heading` (the old one), `new_heading`, `commit`, `date`, `subject`, `published` |
-| Values | `binding` (the kind of definition: `field`, `flag`, `env`, `const`, `param` or `values`), `sites` (how many definitions were found), `documented` (the value the docs give) |
+| Values | `binding` (the kind of definition: `field`, `flag`, `env`, `const`, `param` or `values`), `sites` (how many definitions were found), `documented` (the value the docs give). When two pages disagree: `documented`, and `target`, `target_line`, `target_claim` and `target_value` (the other page, its line, its statement and its value) |
 
 `glowfin check --json` prints one finding in this shape, and a JSON report can be passed back as
 `--baseline`.
@@ -202,6 +203,7 @@ when a result uses them:
 | `stale-reference` | `StaleReference` | Docs name something that isn't in the code |
 | `broken-link` | `BrokenLink` | Docs link to a page or heading that was moved or removed |
 | `contradicted-value` | `ContradictedValue` | Documented value differs from the code |
+| `contradicting-pages` | `ContradictingPages` | Two docs pages give different values, and the code settles neither |
 | `contradicted-claim` | `ContradictedClaim` | Docs contradict the code (the LLM check) |
 
 Each rule has the default level `warning` and the properties `precision: high` and

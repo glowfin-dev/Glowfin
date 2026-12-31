@@ -103,6 +103,8 @@ def drift(
     if fix_confidence not in ("high", "medium"):
         err.print("[red]--fix-confidence must be high or medium.[/red]")
         raise typer.Exit(2)
+    accepted = _baseline_fingerprints(baseline) if baseline is not None else None
+    outs = _common.prepare_outputs(*(out or []))
     settings = _drift_settings()
     min_confidence = min_confidence or settings.min_confidence
     fail_on = fail_on or settings.fail_on
@@ -123,14 +125,9 @@ def drift(
             raise typer.Exit(1) from None
         known = {f.fingerprint for f in reporter.findings if not change.caused(f)}
         reporter = reporter.without(known)
-    if baseline:
-        try:
-            data = json.loads(baseline.read_text(encoding="utf-8"))
-        except (OSError, ValueError) as exc:
-            err.print(f"[red]Can't read the baseline {escape(str(baseline))}: {exc}[/red]")
-            raise typer.Exit(1) from None
-        reporter = reporter.without({str(f.get("fingerprint")) for f in data.get("findings", [])})
-    _write_drift(reporter, fmt, out or [])
+    if accepted is not None:
+        reporter = reporter.without(accepted)
+    _write_drift(reporter, fmt, outs)
     if fix:
         _fix_docs(root, reporter, fix_confidence)
     if ci or settings.ci_mode:
@@ -149,6 +146,26 @@ def drift(
 
 
 _LEVELS = ("high", "medium", "low")
+
+
+def _baseline_fingerprints(baseline: Path) -> set[str]:
+    """The fingerprints of the findings in a previous JSON report; exits if it isn't one."""
+    try:
+        data = json.loads(baseline.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        err.print(f"[red]Can't read the baseline {escape(str(baseline))}: {escape(str(exc))}[/red]")
+        raise typer.Exit(1) from None
+    findings = data.get("findings") if isinstance(data, dict) else None
+    if not isinstance(findings, list) or not all(
+        isinstance(f, dict) and isinstance(f.get("fingerprint"), str) for f in findings
+    ):
+        err.print(
+            f"[red]The baseline {escape(str(baseline))} is not a Glowfin JSON report.[/red] "
+            "Make one with: glowfin drift --format json --out baseline.json",
+            soft_wrap=True,
+        )
+        raise typer.Exit(1)
+    return {f["fingerprint"] for f in findings}
 
 
 def _fix_docs(root: Path, reporter: Any, level: str) -> None:
