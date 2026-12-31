@@ -40,6 +40,9 @@ def test_random_literal_assigned_to_a_secret_name_is_masked() -> None:
         'author = "Sumanth D"',
         "def rotate_token(token: str) -> str:",
         'TOKEN_URL = "https://auth.example.com/oauth/token/refresh/v2"',
+        '"token" -> "defaultTokenProvider"',
+        'case "password" -> value',
+        'val tokenQuery = """select a from b"""',
     ],
 )
 def test_ordinary_code_is_left_alone(code: str) -> None:
@@ -67,6 +70,11 @@ HEX = "9f86d081884c7d65" + "9a2feaa0c55ad015"
         'os.getenv("API_KEY", "{}")',
         '<add key="ApiKey" value="{}"/>',
         "<password>{}</password>",
+        '"password" -> "{}",',
+        'val password = """{}"""',
+        'val apiKey: String = """{}"""',
+        '"api_key" -> """{}"""',
+        "password = '''{}'''",
         'let password: Option<&str> = Some("{}");',
         'let password = String::from("{}");',
         'let password = r#"{}"#;',
@@ -223,3 +231,20 @@ def test_excerpt_spans_and_line_numbers_are_preserved() -> None:
     clean = ContextExcerpt("a.py", 1, 1, "f", "function", "python", ("return 1",))
     (same,), none = redact_excerpts([clean])
     assert same is clean and none == 0
+
+
+def test_a_private_key_in_a_zig_multiline_string_is_masked() -> None:
+    begin, end = "-----BEGIN PRIVATE KEY-----", "-----END PRIVATE KEY-----"
+    lines = [
+        "const key =",
+        f"    \\\\{begin}",
+        "    \\\\MIIEowIBAAKCAQEA0aB1cD2eF3gH4iJ5kL6mN7oP8qR9",
+        "    \\\\aB4cD5==",
+        f"    \\\\{end}",
+        ";",
+    ]
+
+    out, _ = redact_lines(lines)
+
+    assert len(out) == len(lines)
+    assert "MIIEow" not in "".join(out) and "aB4cD5" not in "".join(out)

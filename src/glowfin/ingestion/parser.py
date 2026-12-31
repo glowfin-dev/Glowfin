@@ -54,9 +54,12 @@ _GRAMMAR_MODULES: dict[str, tuple[str, str]] = {
     "ocaml_interface": ("tree_sitter_ocaml", "language_ocaml_interface"),
     "dart": ("tree_sitter_dart", "language"),
     "perl": ("tree_sitter_perl", "language"),
+    "julia": ("tree_sitter_julia", "language"),
     "lua": ("tree_sitter_lua", "language"),
     "solidity": ("tree_sitter_solidity", "language"),
     "elixir": ("tree_sitter_elixir", "language"),
+    "scala": ("tree_sitter_scala", "language"),
+    "zig": ("tree_sitter_zig", "language"),
 }
 
 _JS_DEFINITIONS = {
@@ -77,6 +80,17 @@ _OCAML_FUNCTION_PARTS = {"parameter", "fun_expression", "function_expression", "
 
 # What names a Lua function: `f`, `M.f` or `M:m` (not `t[k]`).
 _LUA_TARGETS = frozenset({"identifier", "dot_index_expression", "method_index_expression"})
+
+# Zig types have no name of their own: `const Point = struct {...};` names them.
+_ZIG_TYPES = {
+    "struct_declaration": "struct",
+    "union_declaration": "struct",
+    "opaque_declaration": "struct",
+    "enum_declaration": "enum",
+    "error_set_declaration": "enum",
+}
+# The nodes that declare names a call inside them can use.
+_ZIG_SCOPES = {"source_file", "block", "function_declaration", *_ZIG_TYPES}
 
 # Per grammar: definition node type -> symbol kind. Other nodes are traversed to reach nested
 # definitions.
@@ -204,6 +218,14 @@ _DEFINITION_TYPES: dict[str, dict[str, str]] = {
         "subroutine_declaration_statement": "function",
         "method_declaration_statement": "function",
     },
+    "julia": {
+        "function_definition": "function",
+        "macro_definition": "macro",
+        "struct_definition": "struct",
+        "abstract_definition": "interface",
+        "primitive_definition": "type",
+        "module_definition": "module",
+    },
     "lua": {"function_declaration": "function"},
     "solidity": {
         "contract_declaration": "class",
@@ -219,6 +241,18 @@ _DEFINITION_TYPES: dict[str, dict[str, str]] = {
         "constructor_definition": "constructor",
         "fallback_receive_definition": "function",
     },
+    "scala": {
+        "class_definition": "class",
+        "object_definition": "class",
+        "given_definition": "class",
+        "trait_definition": "trait",
+        "enum_definition": "enum",
+        "type_definition": "type",
+        "package_object": "module",
+        "function_definition": "function",
+        "function_declaration": "function",
+    },
+    "zig": {"function_declaration": "function"},
 }
 
 # Call-site node types per grammar.
@@ -259,9 +293,12 @@ _CALL_TYPES: dict[str, set[str]] = {
         "func1op_call_expression",
         "ambiguous_function_call_expression",  # `helper $x;` — a call without parentheses
     },
+    "julia": {"call_expression"},
     "lua": {"function_call"},
     "solidity": {"call_expression", "emit_statement", "revert_statement", "modifier_invocation"},
     "elixir": {"call"},
+    "scala": {"call_expression", "instance_expression", "infix_expression"},
+    "zig": {"call_expression"},
 }
 
 # Elixir definitions are `call` nodes distinguished by the name they call: `defmodule`, `def`,
@@ -310,12 +347,14 @@ _ELIXIR_NOT_CALLS = frozenset(
 CONTAINER_KINDS = frozenset(
     {"class", "struct", "interface", "impl", "trait", "type", "enum", "module", "namespace"}
 )
-_CLASS_LIKE_KINDS = {"class", "struct", "interface", "impl", "trait"}
+_CLASS_LIKE_KINDS = {"class", "struct", "interface", "impl", "trait", "enum"}
 # Siblings directly above a definition that belong to it (doc comments, attributes).
 _ATTACHED_TYPES = {"comment", "line_comment", "block_comment", "attribute_item", "decorator"}
 
 _WS_RE = re.compile(r"\s+")
 _IDENT_RE = re.compile(r"[A-Za-z_$][\w$]*")
+# Julia identifiers may end in `!` (`reset!(x)` bang-free mutation is the convention).
+_JULIA_IDENT_RE = re.compile(r"[A-Za-z_$][\w$]*!?")
 _SIGNATURE_CHARS = 240
 _DOC_CHARS = 600
 
@@ -373,6 +412,8 @@ class ParsedFile:
     # Names declared at the top level outside any definition (constants, variables, macros), as
     # (line, name): they name the module code that holds them.
     module_names: list[tuple[int, str]] = field(default_factory=list)
+    # The packages the file declares (Scala, whose folders needn't match them).
+    packages: list[str] = field(default_factory=list)
     # Index the lines between definitions too (module code, text before the first heading).
     # Off for notebooks, where those lines are cell outputs and JSON metadata.
     index_gaps: bool = True
@@ -438,9 +479,15 @@ class _Extractor:
         self.references: list[Reference] = []
         self.imports: list[Import] = []
         self._current_package = ""  # Perl: the last `package Name;` statement seen
+        # Zig: the names standing for the standard library, and each scope's declarations.
+        self._zig_std: set[str] = set()
+        self._zig_scopes: dict[int, dict[str, bool | None]] = {}
 
     def run(self, root: Node) -> ParsedFile:
         self.root = root
+        if self.grammar == "zig":
+            self._zig_imports(root)  # first: a call checks whether its name is from `std`
+            self._zig_std = {i.name for i in self.imports if i.module == "std"}
         definitions = self._collect(root)
         return ParsedFile(
             self.path,
@@ -450,6 +497,7 @@ class _Extractor:
             self.references,
             self.imports,
             module_names=self._module_names(root),
+            packages=self._scala_packages(root) if self.grammar == "scala" else [],
         )
 
     def _module_names(self, root: Node) -> list[tuple[int, str]]:
@@ -501,6 +549,9 @@ class _Extractor:
         if grammar in {"c", "cpp", "objc"} and kind in {"preproc_def", "preproc_function_def"}:
             name = node.child_by_field_name("name")
             return [name] if name is not None else []
+        if grammar == "zig" and kind == "variable_declaration":
+            # The first identifier is the name; later ones are its type or value.
+            return [n for n in node.named_children if n.type == "identifier"][:1]
         if grammar == "ocaml_interface" and kind in {"value_specification", "external"}:
             return [n for n in node.named_children if n.type == "value_name"]
         return []
@@ -596,6 +647,8 @@ class _Extractor:
             return self._elixir_definition(node, parent)
         kind = self.definition_types.get(node.type)
         if kind is None:
+            if self.grammar == "julia" and node.type == "assignment":
+                return self._julia_short_form(node, parent)
             return self._function_variable(node, parent)
         if self.language == "ocaml":
             return self._ocaml_definition(node, kind, parent)
@@ -636,6 +689,18 @@ class _Extractor:
                 for c in node.named_children
             ):
                 kind = "constructor"
+        if self.grammar == "scala":
+            if name is None:
+                return None  # `given Ordering[Foo] with ...`: only its methods have names
+            if name == "this":
+                kind = "constructor"  # `def this(...)`
+        if (
+            self.grammar == "zig"
+            and parent is not None
+            and node.parent is not None
+            and node.parent.type in _ZIG_TYPES
+        ):
+            kind = "method"  # also in an enum, or in the type a generic function returns
         definition_node = node
         if (
             self.grammar == "go"
@@ -658,7 +723,16 @@ class _Extractor:
             kind,
             parent,
         )
-
+        if self.grammar == "scala":
+            # Code laid out by indentation ends where the next code starts, blank lines and the
+            # comments above that code included.
+            end = node.end_byte
+            leaf: Node | None = _last_leaf(node)
+            while leaf is not None and _comment_outside(leaf, node):
+                end = leaf.start_byte
+                leaf = leaf.prev_sibling
+            written = self.source[node.start_byte : end].rstrip()
+            definition.end_line = node.start_point[0] + written.count(b"\n") + 1
         if node.type == "method_declaration" and self.grammar == "go":
             definition.parent = self._go_receiver(node)  # `func (c *Command) Run()`: Command.Run
         if self.grammar == "perl" and node.type in {"package_statement", "class_statement"}:
@@ -688,6 +762,16 @@ class _Extractor:
                 definition.parent = f"{definition.parent}.{owner}" if definition.parent else owner
             elif parent is None and self._current_package:
                 definition.parent = self._current_package  # a sub in the file's current package
+        elif self.grammar == "julia" and node.type in {"function_definition", "macro_definition"}:
+            signature = next((c for c in node.named_children if c.type == "signature"), None)
+            call = (
+                self._julia_call_of(signature.named_children[0])
+                if signature is not None and signature.named_children
+                else None
+            )
+            module = self._julia_module_of(call) if call is not None else ""
+            if module:  # `function Base.length(...)`: only `Base.length(...)` calls reach it
+                definition.parent = f"{definition.parent}.{module}" if definition.parent else module
         return definition, node
 
     def _elixir_definition(
@@ -795,6 +879,96 @@ class _Extractor:
         definition.end_line = node.end_point[0] + 1
         return definition, node
 
+    def _julia_short_form(
+        self, node: Node, parent: Definition | None
+    ) -> tuple[Definition, Node] | None:
+        """``helper(name) = uppercase(name)``: an assignment whose left side is a call."""
+        if not node.named_children:
+            return None  # a plain assignment of a value, not a definition
+        call = self._julia_call_of(node.named_children[0])
+        if call is None:
+            return None
+        name = self._julia_callee_name(call)
+        if not name:
+            return None
+        definition = self._make(node, node, name, "function", parent)
+        module = self._julia_module_of(call)  # `Base.length(...) = ...` belongs to Base
+        if module:
+            definition.parent = f"{definition.parent}.{module}" if definition.parent else module
+        return definition, node
+
+    @staticmethod
+    def _julia_call_of(node: Node) -> Node | None:
+        """The call at the head of ``node``, unwrapping ``where`` clauses and ``::`` types."""
+        while node.type in {"where_expression", "typed_expression"} and node.named_children:
+            node = node.named_children[0]
+        return node if node.type == "call_expression" else None
+
+    def _julia_callee_name(self, call: Node) -> str:
+        """The name a Julia call or signature call refers to: ``helper`` for
+        ``helper(x)``, ``helper`` for ``Demo.helper(x)``, ``+`` for ``+(a, b)``."""
+        if not call.named_children:
+            return ""
+        return self._julia_target_name(call.named_children[0])
+
+    def _julia_target_name(self, callee: Node) -> str:
+        """``Foo`` for ``Foo{T}(x)``, ``+`` for ``Base.:+(x)``, ``helper`` for ``Demo.helper(x)``."""
+        if callee.type == "parametrized_type_expression" and callee.named_children:
+            return self._julia_target_name(callee.named_children[0])
+        if callee.type == "field_expression":
+            parts = [self._julia_part_name(c) for c in callee.named_children]
+            parts = [part for part in parts if part]
+            return parts[-1] if parts else ""
+        return self._julia_part_name(callee)
+
+    def _julia_part_name(self, node: Node) -> str:
+        if node.type == "quote_expression":  # `Base.:+`, `Base.:(==)`: look inside, too
+            stack = list(node.named_children)
+            while stack:
+                child = stack.pop(0)
+                if child.type == "operator":
+                    return self._text(child)
+                stack[0:0] = child.named_children
+            return ""
+        if node.type in {"identifier", "operator"}:
+            return self._text(node)
+        return ""
+
+    def _julia_module_of(self, call: Node) -> str:
+        """The module a definition is qualified by: ``Base`` for ``Base.length(x)``, else ````."""
+        if not call.named_children:
+            return ""
+        callee = call.named_children[0]
+        if callee.type != "field_expression":
+            return ""
+        parts = [self._julia_part_name(c) for c in callee.named_children]
+        parts = [part for part in parts if part]
+        return ".".join(parts[:-1])
+
+    def _julia_signature_name(self, node: Node) -> str | None:
+        """``f`` for ``f(x)::Int``, ``foo`` for a bodyless ``function foo end``."""
+        signature = next((c for c in node.named_children if c.type == "signature"), None)
+        if signature is None or not signature.named_children:
+            return None
+        head = signature.named_children[0]
+        call = self._julia_call_of(head)
+        if call is not None:
+            return self._julia_callee_name(call) or None
+        while head.type in {"where_expression", "typed_expression"} and head.named_children:
+            head = head.named_children[0]
+        return self._julia_part_name(head) or None
+
+    @staticmethod
+    def _first_identifier(node: Node) -> Node | None:
+        """The first identifier in ``node``, reading depth-first."""
+        for child in node.named_children:
+            if child.type == "identifier":
+                return child
+            found = _Extractor._first_identifier(child)
+            if found is not None:
+                return found
+        return None
+
     def _lua_function(
         self, node: Node, parent: Definition | None
     ) -> tuple[Definition, Node] | None:
@@ -877,6 +1051,8 @@ class _Extractor:
         bound to a single variable."""
         if self.grammar == "lua":
             return self._lua_function_value(node, parent)
+        if self.grammar == "zig":
+            return self._zig_type(node, parent)
         if self.grammar not in {"javascript", "typescript", "tsx"}:
             return None
         if node.type not in {"lexical_declaration", "variable_declaration"}:
@@ -898,6 +1074,20 @@ class _Extractor:
         kind = "class" if value.type == "class" else "function"
         return self._make(node, value, name, kind, parent), value
 
+    def _zig_type(self, node: Node, parent: Definition | None) -> tuple[Definition, Node] | None:
+        """``const Point = struct {...};`` is the struct ``Point``."""
+        if node.type != "variable_declaration":
+            return None
+        # Only the value counts: `var state: struct {...} = ...` declares a variable.
+        parts = node.children
+        equals = next((i for i, c in enumerate(parts) if c.type == "="), len(parts))
+        value = next((c for c in parts[equals + 1 :] if c.type in _ZIG_TYPES), None)
+        name = next((c for c in node.named_children if c.type == "identifier"), None)
+        if value is None or name is None:
+            return None
+        kind = _ZIG_TYPES[value.type]
+        return self._make(node, value, self._text(name), kind, parent), value
+
     def _make(
         self, node: Node, inner: Node, name: str, kind: str, parent: Definition | None
     ) -> Definition:
@@ -912,19 +1102,29 @@ class _Extractor:
             outer = outer.parent
         start = outer.start_point[0]
         doc_lines: list[str] = []
-        sibling = outer.prev_named_sibling
+        sibling = self._above(outer, outer)
         expected = start - 1
-        while sibling is not None and sibling.type in _ATTACHED_TYPES:
+        while sibling is not None and (
+            sibling.type in _ATTACHED_TYPES
+            # A Julia docstring is a string literal directly above its definition.
+            or (self.grammar == "julia" and sibling.type == "string_literal")
+        ):
             # tree-sitter-rust ends `///` and `//!` comments at column 0 of the next line.
             end_row = sibling.end_point[0] - (sibling.end_point[1] == 0)
             if end_row != expected:
                 break  # a blank line separates it from the definition
             if any(c.type == "inner_doc_comment_marker" for c in sibling.children):
                 break  # `//!` and `/*! */` document the file or module around them
-            doc_lines.insert(0, self._text(sibling).rstrip())
+            if self.grammar == "zig" and self._text(sibling).startswith("//!"):
+                break  # the same in Zig
+            if sibling.type == "string_literal":
+                content = next((c for c in sibling.named_children if c.type == "content"), None)
+                doc_lines.insert(0, self._text(content).strip() if content is not None else "")
+            else:
+                doc_lines.insert(0, self._text(sibling).rstrip())
             start = sibling.start_point[0]
             expected = start - 1
-            sibling = sibling.prev_named_sibling
+            sibling = self._above(sibling, outer)
         docstring = self._python_docstring(inner) if self.grammar == "python" else ""
         if not docstring:
             docstring = "\n".join(line for line in doc_lines if not line.startswith("#["))
@@ -938,6 +1138,18 @@ class _Extractor:
             parent=parent.qualified_name if parent else "",
             code_line=outer.start_point[0] + 1,
         )
+
+    def _above(self, node: Node, definition: Node) -> Node | None:
+        """What comes before ``node``, which is ``definition`` or a comment above it. In Scala code
+        without braces, the comments above a definition are inside the one before it."""
+        sibling = node.prev_named_sibling
+        if self.grammar != "scala" or sibling is None:
+            return sibling
+        if sibling.type in _ATTACHED_TYPES:
+            inside = sibling.parent != definition.parent
+            return None if inside and not _comment_outside(sibling, definition) else sibling
+        last = _last_leaf(sibling)
+        return last if _comment_outside(last, definition) else None
 
     # --- names, signatures, docs ----------------------------------------------------------
 
@@ -970,6 +1182,17 @@ class _Extractor:
                 } or c.type.endswith("_operator"):
                     return f"operator{self._text(c)}"
             return "operator"
+        if self.grammar == "julia" and node.type in {"function_definition", "macro_definition"}:
+            return self._julia_signature_name(node)
+        if self.grammar == "julia" and node.type in {
+            "struct_definition",
+            "abstract_definition",
+            "primitive_definition",
+        }:
+            # The name heads the type head: `struct Foo{T} <: Bar` is Foo.
+            head = next((c for c in node.named_children if c.type == "type_head"), None)
+            ident = self._first_identifier(head) if head is not None else None
+            return self._text(ident) if ident is not None else None
         if self.grammar == "objc" and node.type in {"method_declaration", "method_definition"}:
             parts: list[str] = []
             for child in node.named_children:
@@ -1112,6 +1335,26 @@ class _Extractor:
             self.references.append(Reference(name, qualifier[:80], node.start_point[0] + 1))
 
     def _reference(self, node: Node) -> None:
+        if self.grammar == "julia":
+            # The name in `function greet(...)` or `greet(x)::Int = ...`: the call sits
+            # under a signature (possibly through `where`/`::` wrappers), never a call site.
+            head: Node | None = node
+            while (
+                head is not None
+                and head.parent is not None
+                and head.parent.type in {"where_expression", "typed_expression"}
+            ):
+                head = head.parent
+            if head is not None and head.parent is not None and head.parent.type == "signature":
+                return
+            if (
+                head is not None
+                and head.parent is not None
+                and head.parent.type == "assignment"
+                and head.parent.named_children
+                and head.parent.named_children[0] == head
+            ):
+                return  # a name being defined, not a call
         if self.language == "ocaml":
             return self._ocaml_reference(node)
         if self.grammar == "dart":
@@ -1120,6 +1363,8 @@ class _Extractor:
             return self._solidity_reference(node)
         if self.grammar == "elixir":
             return self._elixir_reference(node)
+        if self.grammar == "scala":
+            return self._scala_reference(node)
         callee: Node | None
         if node.type == "message_expression":  # Objective-C: `[receiver doThing:value]`
             callee = node
@@ -1139,7 +1384,15 @@ class _Extractor:
                 callee = node.named_children[0]
         if callee is None:
             return
+        if (
+            self.grammar == "zig"
+            and callee.type == "field_expression"
+            and callee.child_by_field_name("object") is None
+        ):
+            return self._zig_short_call(node, callee)
         name, qualifier = self._callee_parts(callee, node)
+        if self.grammar == "zig" and qualifier and self._zig_local_std(node, qualifier):
+            return
         if name:
             self.references.append(Reference(name, qualifier, node.start_point[0] + 1))
 
@@ -1197,6 +1450,249 @@ class _Extractor:
                 ):
                     return self._text(n.child_by_field_name("type"))
         return name
+
+    def _scala_reference(self, node: Node) -> None:
+        """``f(x)``, ``a.f[Int](x)``, ``new Foo[Int](x)`` and ``xs foreach f``."""
+        name_node: Node | None
+        qualifier_node: Node | None = None
+        if node.type == "infix_expression":
+            name_node = node.child_by_field_name("operator")
+            qualifier_node = node.child_by_field_name("left")
+        elif node.type == "instance_expression":
+            # The first child is the type, or the body of `new { ... }`.
+            name_node = node.named_children[0] if node.named_children else None
+            while name_node is not None and name_node.type in {
+                "compound_type",  # Foo with Bar
+                "applied_constructor_type",  # Foo(x), before a `with`
+                "generic_type",  # Foo[Int]
+            }:
+                name_node = name_node.named_children[0]
+            if name_node is not None and name_node.type == "stable_type_identifier":  # a.b.Foo
+                qualifier_node, name_node = (
+                    name_node.named_children[0],
+                    name_node.named_children[-1],
+                )
+        else:
+            name_node = node.child_by_field_name("function")
+            if name_node is not None and name_node.type == "generic_function":
+                name_node = name_node.child_by_field_name("function")
+            if name_node is not None and name_node.type == "field_expression":
+                qualifier_node = name_node.child_by_field_name("value")
+                name_node = name_node.child_by_field_name("field")
+        if name_node is None or name_node.type not in {"identifier", "type_identifier"}:
+            return  # an operator, or a call on a call's result: `fold(0)(f)`
+        name = self._text(name_node)
+        if name in {"this", "super"} or not _IDENT_RE.fullmatch(name):
+            return
+        qualifier = _WS_RE.sub("", self._text(qualifier_node))[:80]
+        self.references.append(Reference(name, qualifier, name_node.start_point[0] + 1))
+
+    def _zig_local_std(self, call: Node, qualifier: str) -> bool:
+        """Whether ``list`` in ``list.append()`` is a variable or parameter from the standard
+        library: by its written type (``allocator: std.mem.Allocator``), or by the value a
+        function's own declaration has (``const log = std.log.scoped(.x);``). Zig forbids
+        shadowing, so the innermost scope that declares the name decides."""
+        root, _, rest = qualifier.partition(".")
+        if not self._zig_std and b'@import("std")' not in self.source:
+            return False
+        for scope in self._around(call):
+            if scope.type not in _ZIG_SCOPES:
+                continue
+            names = self._zig_scopes.get(scope.id)
+            if names is None:
+                names = self._zig_scopes[scope.id] = self._zig_scope(scope)
+            if root in names:
+                project_type = names[root]
+                # `items: std.ArrayList(Item)`: `items.append()` is the library's, but
+                # `items.items[0].check()` may be `Item`'s.
+                return project_type is not None and not (rest and project_type)
+        return False
+
+    def _zig_scope(self, scope: Node) -> dict[str, bool | None]:
+        """The names ``scope`` declares. ``None``: not from the standard library. Otherwise,
+        whether the declaration also names a type of the project."""
+        names: dict[str, bool | None] = {}
+        if scope.type == "function_declaration":
+            for child in scope.named_children:
+                if child.type != "parameters":
+                    continue
+                for parameter in child.named_children:
+                    name = parameter.child_by_field_name("name")
+                    if name is not None:
+                        declared = parameter.child_by_field_name("type")
+                        names[self._text(name)] = self._zig_std_use(declared)
+            return names
+        for node in scope.named_children:
+            if node.type != "variable_declaration":
+                continue
+            parts = node.children
+            identifier = next((c for c in parts if c.type == "identifier"), None)
+            if identifier is None:
+                continue
+            declared = node.child_by_field_name("type")
+            if declared is not None:
+                names[self._text(identifier)] = self._zig_std_use(declared)
+                continue
+            equals = next((i for i, c in enumerate(parts) if c.type == "="), None)
+            # A container's own `const` without a type is followed as an import instead.
+            if equals is None or (
+                scope.type != "block" and not any(c.type == "var" for c in parts)
+            ):
+                names[self._text(identifier)] = None
+                continue
+            value: Node | None = parts[equals + 1]
+            while value is not None and value.type in {
+                "try_expression",
+                "catch_expression",
+                "binary_expression",  # `std.x() orelse return`
+            }:
+                value = value.named_children[0] if value.named_children else None
+            # `std.json.parseFromSliceLeaky(Config, ...)` returns the project's `Config`.
+            if (
+                value is not None
+                and value.type == "call_expression"
+                and self._zig_names_type(value)
+            ):
+                names[self._text(identifier)] = None
+                continue
+            names[self._text(identifier)] = self._zig_std_use(value)
+        return names
+
+    def _zig_std_use(self, node: Node | None) -> bool | None:
+        """For a written type or a value: ``None`` when it isn't the standard library's, else
+        whether it is given a type of the project (``std.ArrayList(Item)``)."""
+        project_type = False
+        while node is not None:
+            if node.type in {"nullable_type", "pointer_type", "error_union_type"}:
+                node = node.named_children[-1] if node.named_children else None
+            elif node.type == "field_expression":
+                node = node.child_by_field_name("object")
+            elif node.type == "call_expression":
+                project_type = project_type or self._zig_names_type(node)
+                node = node.child_by_field_name("function")
+            else:
+                break
+        if node is None:
+            return None
+        root = self._text(node)
+        return project_type if root in self._zig_std or root == '@import("std")' else None
+
+    def _zig_names_type(self, call: Node) -> bool:
+        """Whether an argument of ``call`` names a type that may be the project's: ``Item``,
+        ``*const lib.Item``. Not ``gobject.Value``, from ``std`` or a package named in an import."""
+        outside = {i.name for i in self.imports if not i.module.endswith(".zig")}
+        function = call.child_by_field_name("function")
+        pending = [child for child in call.named_children if child != function]
+        while pending:
+            node = pending.pop()
+            if node.type == "field_expression" and self._text(node).partition(".")[0] in outside:
+                continue
+            if node.type == "identifier" and self._text(node)[:1].isupper():
+                return True
+            pending.extend(node.named_children)
+        return False
+
+    def _zig_short_call(self, call: Node, callee: Node) -> None:
+        """``const list: List = .init(gpa);`` calls ``List.init``, and ``return .init(gpa);``
+        calls the ``init`` of the function's return type. Without a type written in one of those
+        places, ``.init()`` could be any type's, so it is not recorded."""
+        value = call
+        holder: Node | None = None
+        around = self._around(call)
+        for depth, outer in enumerate(around):
+            # `try .init()` and `.init() orelse return`; not the fallback in `other orelse .init()`.
+            if outer.type not in {"try_expression", "catch_expression"} and not (
+                outer.type == "binary_expression"
+                and outer.child_by_field_name("left") == value
+                and any(c.type == "orelse" for c in outer.children)
+            ):
+                holder = outer
+                break
+            value = outer
+        if holder is not None and holder.type == "return_expression":
+            holder = next((n for n in around[depth:] if n.type == "function_declaration"), None)
+        elif holder is not None and holder.type not in {"variable_declaration", "container_field"}:
+            return
+        if holder is None:
+            return
+        declared = holder.child_by_field_name("type")
+        while declared is not None and declared.type in {
+            "nullable_type",
+            "pointer_type",
+            "error_union_type",
+            "call_expression",  # a generic type: `std.ArrayList(u8)`
+        }:
+            field_name = "function" if declared.type == "call_expression" else None
+            declared = (
+                declared.child_by_field_name(field_name)
+                if field_name
+                else (declared.named_children[-1] if declared.named_children else None)
+            )
+        if declared is None:
+            return
+        qualifier = self._text(declared)
+        if qualifier == "@This":
+            qualifier = "Self"
+        elif declared.type not in {"identifier", "field_expression"}:
+            return
+        name = self._text(callee.child_by_field_name("member"))
+        if _IDENT_RE.fullmatch(name):
+            qualifier = _WS_RE.sub("", qualifier)[:80]
+            self.references.append(Reference(name, qualifier, call.start_point[0] + 1))
+
+    def _zig_imports(self, root: Node) -> None:
+        """``const x = @import("x.zig");`` and the names made from it (``const T = x.T;``,
+        ``const testing = std.testing;``). Zig declarations have no order, so aliases are
+        followed until no more are found."""
+        declarations: list[tuple[int, int, Node]] = []
+        stack = [(root, 0)]
+        while stack:
+            node, depth = stack.pop()
+            if node.type == "variable_declaration":
+                declarations.append((depth, node.start_byte, node))
+            inside = node.type == "block"
+            stack.extend((child, depth + inside) for child in node.named_children)
+        bound: dict[str, tuple[str, str]] = {}
+        aliases: list[tuple[str, str, list[str], bool]] = []
+        for depth, _, node in sorted(declarations, key=lambda item: item[:2]):  # outermost first
+            parts = node.children
+            equals = next((i for i, c in enumerate(parts) if c.type == "="), None)
+            if equals is None or equals + 1 >= len(parts) or any(c.type == "var" for c in parts):
+                continue
+            name = next((self._text(c) for c in parts[:equals] if c.type == "identifier"), "")
+            value: Node | None = parts[equals + 1]
+            path: list[str] = []
+            called = False
+            while value is not None and value.type in {"field_expression", "call_expression"}:
+                if value.type == "call_expression":
+                    called = True
+                    value = value.child_by_field_name("function")
+                else:
+                    path.insert(0, self._text(value.child_by_field_name("member")))
+                    value = value.child_by_field_name("object")
+            # A call's result is followed only for a container's own `const`: a type made by a
+            # generic function (`const Map = lib.Map(u8);`), or a value from the standard
+            # library (`const log = std.log.scoped(.x);`).
+            if not name or value is None or (called and depth):
+                continue
+            if value.type == "identifier":
+                aliases.append((name, self._text(value), path, called))
+            elif value.type == "builtin_function" and self._text(value).startswith("@import"):
+                text = self._text(value)
+                module = text.partition('"')[2].rpartition('"')[0]
+                if module and (not called or name[:1].isupper() or module == "std"):
+                    bound.setdefault(name, (module, ".".join(path)))
+        found = True
+        while found:
+            found = False
+            for name, base, path, called in aliases:
+                if name not in bound and base in bound:
+                    module, original = bound[base]
+                    if called and not name[:1].isupper() and module != "std":
+                        continue  # any other function's result could be any type
+                    bound[name] = (module, ".".join(p for p in [original, *path] if p))
+                    found = True
+        self.imports.extend(Import(name, *target) for name, target in bound.items())
 
     def _around(self, node: Node) -> list[Node]:
         """The nodes ``node`` is inside, innermost first. Following ``node.parent`` up instead
@@ -1305,8 +1801,11 @@ class _Extractor:
                 text = text.replace(separator, ".")
             qualifier, _, name = text.rpartition(".")
         name = name.strip().lstrip("$")
-        match = _IDENT_RE.fullmatch(name)
-        if match is None:
+        if self.grammar == "julia":
+            name = name.lstrip(":").split("{", 1)[0]  # `Base.:+`, `Foo{T}(x)`
+            if not _JULIA_IDENT_RE.fullmatch(name) and not re.fullmatch(r"[^\w\s]+", name):
+                return "", ""
+        elif _IDENT_RE.fullmatch(name) is None:
             return "", ""
         qualifier = _WS_RE.sub("", qualifier).lstrip("$")[:80]
         return name, qualifier
@@ -1362,6 +1861,8 @@ class _Extractor:
             module, _, name = text.rpartition(".")
             if name and name != "*":
                 self.imports.append(Import(name, module, name))
+        elif self.grammar == "scala":
+            self._scala_import(node)
         elif self.grammar == "dart" and node.type == "part_directive":
             uri = next((c for c in node.named_children if c.type == "uri"), None)
             module = self._text(uri).strip("'\"")
@@ -1424,6 +1925,66 @@ class _Extractor:
                 original = self._text(item)
                 self.imports.append(Import(original.split(".")[-1], module, original))
 
+    def _scala_packages(self, node: Node, outer: str = "") -> list[str]:
+        """The full name of each package declared in ``node``. `package a` followed by `package b`,
+        or holding it, gives `a` and `a.b`, and so does `package object b` in `a`."""
+        packages: list[str] = []
+        for child in node.named_children:
+            if child.type not in {"package_clause", "package_object"}:
+                continue
+            name = _WS_RE.sub("", self._text(child.child_by_field_name("name")))
+            package = f"{outer}.{name}" if outer else name
+            packages.append(package)
+            if child.type == "package_clause":
+                body = child.child_by_field_name("body")
+                if body is None:
+                    outer = package  # holds the rest of the file
+                else:
+                    packages += self._scala_packages(body, package)
+        return packages
+
+    def _scala_import(self, node: Node) -> None:
+        """``import a.b.Foo, c.{D, E => F}``. Wildcards and givens name nothing, so they're left
+        out."""
+        path: list[str] = []
+        names: list[tuple[str, str]] = []  # (local name, original name)
+
+        def add() -> None:
+            if path and not names:  # `a.b.Foo`: the last part is the name
+                names.append((path[-1], path.pop()))
+            if path[:1] == ["_root_"]:
+                del path[0]
+            # `Shape.parse`: a member of an object in scope, whose package isn't written.
+            if path and not path[0][:1].isupper():
+                module = ".".join(path)
+                self.imports.extend(
+                    Import(name, module, original)
+                    for name, original in names
+                    if name not in {"_", "*"}
+                )
+
+        for child in node.children:
+            if child.type == ",":
+                add()
+                path, names = [], []
+            elif child.type in {"identifier", "operator_identifier"}:
+                path.append(self._text(child))
+            elif child.type in {
+                "namespace_selectors",
+                "namespace_wildcard",
+                "as_renamed_identifier",
+            }:
+                items = child.named_children if child.type == "namespace_selectors" else [child]
+                for item in items:
+                    original = item.child_by_field_name("name") or item
+                    alias = item.child_by_field_name("alias") or item
+                    if original.type == "identifier" or item.type == "namespace_wildcard":
+                        names.append((self._text(alias), self._text(original)))
+                names = names or [("_", "_")]  # only givens: the path is still a module
+            elif child.is_named and "comment" not in child.type:  # `a.b.given Foo`
+                names.append(("_", "_"))
+        add()
+
     def _js_import(self, node: Node) -> None:
         source = node.child_by_field_name("source")
         if source is None:
@@ -1451,6 +2012,22 @@ class _Extractor:
         if node is None:
             return ""
         return self.source[node.start_byte : node.end_byte].decode("utf-8", errors="replace")
+
+
+def _last_leaf(node: Node) -> Node:
+    """The last thing written in ``node``: a comment, or a token such as a closing brace."""
+    while node.type not in _ATTACHED_TYPES and node.child_count:
+        last = node.child(node.child_count - 1)
+        if last is None:
+            break
+        node = last
+    return node
+
+
+def _comment_outside(node: Node, definition: Node) -> bool:
+    """Whether ``node`` is a comment indented no deeper than ``definition``, so not part of its
+    body, wherever the grammar puts it."""
+    return node.type in _ATTACHED_TYPES and node.start_point[1] <= definition.start_point[1]
 
 
 def _unwrapped(node: Node) -> Node:

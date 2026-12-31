@@ -130,8 +130,11 @@ class IndexConfig(BaseModel):
             "sql",
             "dart",
             "perl",
+            "julia",
             "lua",
             "solidity",
+            "scala",
+            "zig",
             "elixir",
         ]
     )

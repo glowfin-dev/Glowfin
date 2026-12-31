@@ -23,6 +23,9 @@ out/
 DerivedData/
 .gradle/
 .dart_tool/
+.bloop/
+.metals/
+.bsp/
 .stack-work/
 dist-newstyle/
 zig-cache/

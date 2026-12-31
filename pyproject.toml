@@ -54,6 +54,7 @@ dependencies = [
     "tree-sitter-lua>=0.5.0",
     "tree-sitter-dart==0.1.0",
     "tree-sitter-solidity>=1.2.13",
+    "tree-sitter-scala>=0.26.15",
     # Local models run on ONNX Runtime from their official ONNX exports (no PyTorch, no
     # trust_remote_code). See src/glowfin/models/.
     "onnxruntime>=1.20",
@@ -68,6 +69,8 @@ dependencies = [
     "aiofiles>=23.2.1",
     "tree-sitter-perl>=2.1.4",
     "tree-sitter-elixir>=0.3.5",
+    "tree-sitter-julia>=0.23.1",
+    "tree-sitter-zig>=1.1.2",
 ]
 
 [project.optional-dependencies]

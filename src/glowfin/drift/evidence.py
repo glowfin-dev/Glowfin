@@ -51,7 +51,7 @@ NON_CODE_KINDS = frozenset({"section", "config", "target", "stage", "cell", "mar
 _DOC_TREE_RE = re.compile(r"^(?:docs?|documentation|website)/")
 
 _DOC_SUFFIXES = frozenset({"md", "mdx", "markdown", "rst", "adoc", "asciidoc", "txt"})
-_CODE_SUFFIXES = CODE_SUFFIXES | {"scala"}
+_CODE_SUFFIXES = CODE_SUFFIXES
 _MIN_DOC_FILES = 5
 
 MAX_ANCHORS = 6

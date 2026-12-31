@@ -96,7 +96,7 @@ _RUBY_FRAME_RE = re.compile(
 )
 _PATH_LINE_RE = re.compile(
     r"(?<![\w/.@-])(?P<path>(?:[A-Za-z]:)?/?(?:[\w.@+-]+/)*[\w.@+-]+\."
-    rf"{any_suffix(CODE_SUFFIXES | {'scala'})}):"
+    rf"{any_suffix(CODE_SUFFIXES)}):"
     r"(?P<line>\d+)"
 )
 _GO_FUNC_RE = re.compile(r"^\s*(?:[\w.-]+/)*[\w.-]+\.(?:\(\*?(?P<type>\w+)\)\.)?(?P<func>\w+)\(")

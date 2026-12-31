@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
@@ -213,10 +214,22 @@ def test_imports_per_language(parser: TreeSitterParser) -> None:
             {"Foo", "Foo.greet"},
         ),
         (
+            "scala",
+            "a.scala",
+            "class Foo {\n  def greet(n: String): Int = 1\n}\n",
+            {"Foo", "Foo.greet"},
+        ),
+        (
             "perl",
             "a.pl",
             "package Foo;\n\nsub greet {\n    my $name = shift;\n    return helper($name);\n}\n",
             {"Foo", "Foo.greet"},
+        ),
+        (
+            "julia",
+            "a.jl",
+            "struct Foo\n    name::String\nend\n\nfunction greet(f::Foo)\n    return helper(f.name)\nend\n",
+            {"Foo", "greet"},
         ),
     ],
 )
@@ -297,6 +310,126 @@ sub outside {
 
     references = {(ref.name, ref.qualifier) for ref in parsed.references}
     assert ("helper", "") in references  # `helper $name;` has no parentheses
+
+
+def test_julia_module_struct_short_form_and_calls(parser: TreeSitterParser) -> None:
+    source = """\
+module Demo
+
+struct Greeter
+    name::String
+end
+
+function greet(g::Greeter)
+    return helper(g.name)
+end
+
+greet(name::String) = helper(name)
+
+helper(name) = uppercase(name)
+
+function main()
+    greet(Greeter("Ada"))
+end
+
+end
+"""
+    parsed = parser.parse_file("demo.jl", source, "julia")
+    defs = _defs(parsed)
+
+    assert defs["Demo"].kind == "module"  # type: ignore[attr-defined]
+    assert defs["Demo.Greeter"].kind == "struct"  # type: ignore[attr-defined]
+    assert defs["Demo.Greeter"].parent == "Demo"  # type: ignore[attr-defined]
+    assert defs["Demo.helper"].kind == "function"  # type: ignore[attr-defined]
+    # Multiple dispatch: two methods named greet are overloads of one name.
+    overloads = [d for d in parsed.walk() if d.qualified_name == "Demo.greet"]
+    assert len(overloads) == 2
+    assert all(d.kind == "function" for d in overloads)
+
+    referenced = {ref.name for ref in parsed.references}
+    assert {"helper", "greet", "uppercase"} <= referenced
+
+
+def test_julia_parametric_primitive_where_and_operator_forms(parser: TreeSitterParser) -> None:
+    source = """\
+struct Point{T} <: AbstractPoint
+    x::T
+end
+
+primitive type Handle 64 end
+
+greet(g::Point) where {T} = helper(g)
+
+function +(a::Point, b::Point)
+    return a
+end
+
+value = 1
+"""
+    parsed = parser.parse_file("forms.jl", source, "julia")
+    defs = _defs(parsed)
+
+    assert defs["Point"].kind == "struct"  # type: ignore[attr-defined]
+    assert defs["Handle"].kind == "type"  # type: ignore[attr-defined]
+    assert defs["greet"].kind == "function"  # type: ignore[attr-defined]
+    assert defs["+"].kind == "function"  # type: ignore[attr-defined]
+    assert "value" not in defs  # a plain assignment is not a definition
+
+    referenced = {ref.name for ref in parsed.references}
+    assert referenced == {"helper"}  # definition names are not calls to themselves
+
+
+def test_julia_typed_parametric_operator_and_bodyless_names(parser: TreeSitterParser) -> None:
+    source = """\
+function measure(x)::Float64
+    return x
+end
+
+function measure(x)::Float64 where {T}
+    return x
+end
+
+Foo{T}(x) = Foo(x, 1)
+
+function Base.:+(a::Int, b::Int)
+    return a + b
+end
+
+Base.:(==)(a::Int, b::Int) = a == b
+
+function declared end
+
+function use_all(x)
+    return measure(x) + reset!(x)
+end
+
+reset!(x) = x
+"""
+    parsed = parser.parse_file("names.jl", source, "julia")
+    defs = _defs(parsed)
+
+    assert defs["measure"].kind == "function"  # a `::Float64` return type keeps the name
+    assert defs["Foo"].kind == "function"
+    assert defs["Base.+"].parent == "Base"
+    assert all(d.qualified_name == "Base.+" for d in parsed.walk() if d.name == "+")
+    assert defs["Base.=="].parent == "Base"  # the operator inside `:(==)` is the name
+    assert defs["declared"].kind == "function"  # `function declared(x) end` has no call
+    assert defs["reset!"].kind == "function"
+
+    referenced = {ref.name for ref in parsed.references}
+    assert "measure" in referenced
+    assert "reset!" in referenced  # a trailing `!` is part of the name
+
+
+def test_julia_docstring_is_attached_to_the_definition_below_it(
+    parser: TreeSitterParser,
+) -> None:
+    source = '"""Measure a value."""\nfunction measure(x)\n    return x\nend\n'
+    parsed = parser.parse_file("docs.jl", source, "julia")
+    (definition,) = (d for d in parsed.walk() if d.name == "measure")
+
+    assert definition.docstring == "Measure a value."
+    assert definition.start_line == 1  # the span starts at the docstring
 
 
 def test_objective_c_definitions_and_message_sends(parser: TreeSitterParser) -> None:
@@ -386,7 +519,7 @@ else if ([keyPath isEqualToString:NSStringFromSelector(@selector(tasks))]) {
 
 
 def test_unknown_language_has_no_definitions(parser: TreeSitterParser) -> None:
-    parsed = parser.parse_file("a.zig", "const x = 1;\n", "zig")
+    parsed = parser.parse_file("a.nim", "const x = 1;\n", "nim")
     assert parsed.definitions == []
     assert parsed.lines == ["const x = 1;"]
 
@@ -1031,3 +1164,288 @@ def test_rust_blank_line_detaches_a_line_doc_comment(parser: TreeSitterParser) -
 def test_rust_other_comments_stay_attached(parser: TreeSitterParser, comment: str) -> None:
     (f,) = parser.parse_file("a.rs", f"{comment}\nfn f() {{}}\n", "rust").definitions
     assert (f.start_line, f.docstring) == (1, comment)
+
+
+def test_scala_definitions(parser: TreeSitterParser) -> None:
+    source = """\
+package shapes
+
+/** A shape. */
+sealed trait Shape {
+  type Unit
+  def area: Double
+}
+
+@deprecated
+case class Square(side: Double) extends Shape {
+  def this() = this(1)
+  def area: Double = side * side
+}
+
+object Square {
+  def unit(): Square = new Square(1)
+}
+
+package object syntax {
+  def show(s: Shape): String = s.toString
+}
+"""
+    parsed = parser.parse_file("Shape.scala", source, "scala")
+    assert [(d.qualified_name, d.kind) for d in parsed.walk()] == [
+        ("Shape", "trait"),
+        ("Shape.Unit", "type"),
+        ("Shape.area", "method"),
+        ("Square", "class"),
+        ("Square.this", "constructor"),
+        ("Square.area", "method"),
+        ("Square", "class"),
+        ("Square.unit", "method"),
+        ("syntax", "module"),
+        ("syntax.show", "function"),
+    ]
+    shape, square = parsed.definitions[:2]
+    assert (shape.start_line, shape.end_line) == (3, 7)
+    assert shape.docstring == "/** A shape. */"
+    assert shape.signature == "sealed trait Shape"
+    assert (square.start_line, square.end_line) == (9, 13)
+
+
+def test_scala_3_definitions_end_at_their_last_line(parser: TreeSitterParser) -> None:
+    source = """\
+enum Colour:
+  case Red, Green
+  def hex: String = "#000"
+
+given ordering: Ordering[Colour] with
+  def compare(a: Colour, b: Colour): Int =
+    0
+
+given Show[Colour] with
+  def show(c: Colour): String = c.hex
+
+extension (c: Colour)
+  def dark: Boolean = true
+
+
+def last(): Int =
+  1
+"""
+    parsed = parser.parse_file("Colour.scala", source, "scala")
+    assert [(d.qualified_name, d.kind, d.start_line, d.end_line) for d in parsed.walk()] == [
+        ("Colour", "enum", 1, 3),
+        ("Colour.hex", "method", 3, 3),
+        ("ordering", "class", 5, 7),
+        ("ordering.compare", "method", 6, 7),
+        ("show", "function", 10, 10),
+        ("dark", "function", 13, 13),
+        ("last", "function", 16, 17),
+    ]
+
+
+def test_scala_comments_without_braces_belong_to_the_definition_below(
+    parser: TreeSitterParser,
+) -> None:
+    source = """\
+object Foo:
+  def a(x: Int): Int =
+    x + 1
+    // the end of a
+  // about b
+  /** More on b. */
+  @inline
+  def b(x: Int): Int =
+    x + 2
+
+  // a section
+
+  // about Inner
+  object Inner:
+    def deep =
+      3
+  // about c
+  def c = {
+    4
+    /* in c */ }
+  def d =
+    5
+
+// about Bar
+class Bar:
+  val size =
+    6
+  // about e
+  def e = 7
+"""
+    parsed = parser.parse_file("Foo.scala", source, "scala")
+    found = [(d.qualified_name, d.start_line, d.end_line, d.docstring) for d in parsed.walk()]
+    assert found == [
+        ("Foo", 1, 22, ""),
+        ("Foo.a", 2, 4, ""),
+        ("Foo.b", 5, 9, "// about b\n/** More on b. */"),
+        ("Foo.Inner", 13, 16, "// about Inner"),
+        ("Foo.Inner.deep", 15, 16, ""),
+        ("Foo.c", 17, 20, "// about c"),
+        ("Foo.d", 21, 22, ""),
+        ("Bar", 24, 29, "// about Bar"),
+        ("Bar.e", 28, 29, "// about e"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("code", "expected"),
+    [
+        ("helper(1)", [("helper", "")]),
+        ("helper[Int](1)", [("helper", "")]),
+        ("a.b.run(1)", [("run", "a.b")]),
+        ("a.run[b.C](1)", [("run", "a")]),
+        ("xs.fold(0)(f)", [("fold", "xs")]),
+        ("xs.map { x => x }", [("map", "xs")]),
+        ("xs foreach show", [("foreach", "xs")]),
+        ("1 + 2", []),
+        ("new Foo", [("Foo", "")]),
+        ("new Foo[Int](1) { }", [("Foo", "")]),
+        ("new a.b.Foo[Int](1) with Bar", [("Foo", "a.b")]),
+        ("new { val x = 1 }", []),
+        ("this(1)", []),
+        ("this.run()", [("run", "this")]),
+    ],
+)
+def test_scala_calls(parser: TreeSitterParser, code: str, expected: list[tuple[str, str]]) -> None:
+    parsed = parser.parse_file("a.scala", f"def f = {{\n  {code}\n}}\n", "scala")
+    assert [(r.name, r.qualifier) for r in parsed.references] == expected
+
+
+def test_scala_calls_in_a_chain_keep_their_own_lines(parser: TreeSitterParser) -> None:
+    source = "def f = a\n  .first()\n  // then\n  .second()\n"
+    parsed = parser.parse_file("a.scala", source, "scala")
+    assert {(r.name, r.line) for r in parsed.references} == {("first", 2), ("second", 4)}
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("import a.b.Foo", [("Foo", "a.b", "Foo")]),
+        ("import a.Foo, b.Bar", [("Foo", "a", "Foo"), ("Bar", "b", "Bar")]),
+        ("import a.{Foo, Bar => Baz}", [("Foo", "a", "Foo"), ("Baz", "a", "Bar")]),
+        ("import a.Foo as Bar", [("Bar", "a", "Foo")]),
+        ("import _root_.a.Foo", [("Foo", "a", "Foo")]),
+        ("import a.b._", []),
+        ("import a.b.*, c.Foo", [("Foo", "c", "Foo")]),
+        ("import a.{Foo => _, given Show, *}", []),
+        ("import a.b.{given Show}", []),
+        ("import a.b.given Show", []),
+        ("import Shape.parse", []),
+    ],
+)
+def test_scala_imports(
+    parser: TreeSitterParser, line: str, expected: list[tuple[str, str, str]]
+) -> None:
+    parsed = parser.parse_file("a.scala", f"{line}\n", "scala")
+    assert [(i.name, i.module, i.original) for i in parsed.imports] == expected
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("package a.b\nclass X\n", ["a.b"]),
+        ("package a.b\npackage c\nclass X\n", ["a.b", "a.b.c"]),
+        ("package a {\n  package b { class X }\n}\npackage c { class Y }\n", ["a", "a.b", "c"]),
+        ("package a:\n  class X\n", ["a"]),
+        ("package a\npackage object b { def f() = 1 }\n", ["a", "a.b"]),
+        ("class X\n", []),
+    ],
+)
+def test_scala_packages(parser: TreeSitterParser, source: str, expected: list[str]) -> None:
+    assert parser.parse_file("a.scala", source, "scala").packages == expected
+
+
+def test_zig_definitions_and_calls(parser: TreeSitterParser) -> None:
+    source = """\
+const Point = struct {
+    x: i32,
+
+    /// Twice x.
+    pub fn double(self: Point) i32 {
+        return add(self.x, self.x);
+    }
+};
+
+const Color = enum { red, green };
+
+fn add(a: i32, b: i32) i32 {
+    return a + b;
+}
+"""
+    parsed = parser.parse_file("a.zig", source, "zig")
+    found = {d.qualified_name: d.kind for d in parsed.walk()}
+    assert found == {
+        "Point": "struct",
+        "Point.double": "method",
+        "Color": "enum",
+        "add": "function",
+    }
+    assert "add" in {r.name for r in parsed.references}
+
+
+def test_zig_methods_in_enums_and_generic_types(parser: TreeSitterParser) -> None:
+    source = """\
+const Color = enum {
+    red,
+    fn next(self: Color) Color {
+        return self;
+    }
+};
+
+fn List(comptime T: type) type {
+    return struct {
+        item: T,
+        fn get(self: @This()) T {
+            return self.item;
+        }
+    };
+}
+"""
+    parsed = parser.parse_file("a.zig", source, "zig")
+    assert {d.qualified_name: d.kind for d in parsed.walk()} == {
+        "Color": "enum",
+        "Color.next": "method",
+        "List": "function",
+        "List.get": "method",
+    }
+
+
+def test_zig_variable_of_an_anonymous_type_is_not_a_type(parser: TreeSitterParser) -> None:
+    source = """\
+const std = @import("std");
+var state: struct { n: u32 } = .{ .n = 0 };
+const max: usize = 10;
+"""
+    parsed = parser.parse_file("a.zig", source, "zig")
+    assert parsed.definitions == []
+    assert parsed.module_names == [(1, "std"), (2, "state"), (3, "max")]
+
+
+def test_zig_file_doc_comment_stays_with_the_file(parser: TreeSitterParser) -> None:
+    source = "//! About this file.\n/// Runs.\npub fn run() void {}\n"
+    (run,) = parser.parse_file("a.zig", source, "zig").definitions
+    assert (run.start_line, run.docstring) == (2, "/// Runs.")
+
+
+def test_a_long_zig_block_is_parsed_quickly(parser: TreeSitterParser) -> None:
+    lines = "".join(f"    const v{i} = make();\n    v{i}.run();\n" for i in range(1_000))
+    source = f'const std = @import("std");\nfn f() void {{\n{lines}}}\n'
+
+    started = time.perf_counter()
+    parsed = parser.parse_file("a.zig", source, "zig")
+
+    assert time.perf_counter() - started < 2
+    assert len(parsed.references) == 2_000
+
+
+def test_zig_deeply_nested_files_are_parsed_in_full(parser: TreeSitterParser) -> None:
+    parts = " +\n".join(["first()", *['"a"'] * 1_500, "last()"])
+    source = f'const std = @import("std");\nfn f() void {{\n    const s: T = {parts};\n}}\n'
+
+    parsed = parser.parse_file("a.zig", source, "zig")
+
+    assert [r.name for r in parsed.references] == ["first", "last"]

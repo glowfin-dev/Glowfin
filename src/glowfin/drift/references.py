@@ -549,7 +549,7 @@ def _env_read(m: Mention, before: list[tuple[str, int, str]]) -> bool:
 # generously (any string literal, any declaration named after it, any read form at all).
 
 # SQL files don't define commands or read environment variables.
-_CODE_FILE_SUFFIXES = (CODE_SUFFIXES - {"sql"}) | {"scala", "ex", "exs", "pl", "ps1"}
+_CODE_FILE_SUFFIXES = (CODE_SUFFIXES - {"sql"}) | {"ex", "exs", "pl", "ps1"}
 _CODE_FILE_RE = re.compile(rf"\.{any_suffix(_CODE_FILE_SUFFIXES)}$")
 _SHELL_FILE_RE = re.compile(r"\.(sh|bash|zsh)$")
 _COMMENT_RE = re.compile(

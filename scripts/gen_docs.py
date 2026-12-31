@@ -177,8 +177,8 @@ def languages() -> str:
         "python": "Python", "go": "Go", "javascript": "JavaScript", "typescript": "TypeScript",
         "rust": "Rust", "c": "C", "cpp": "C++", "java": "Java", "ruby": "Ruby", "php": "PHP",
         "csharp": "C#", "kotlin": "Kotlin", "swift": "Swift", "objc": "Objective-C",
-        "bash": "Bash", "ocaml": "OCaml", "sql": "SQL", "dart": "Dart", "perl": "Perl", "lua": "Lua",
-        "solidity": "Solidity", "elixir": "Elixir",
+        "bash": "Bash", "ocaml": "OCaml", "sql": "SQL", "dart": "Dart", "perl": "Perl", "julia": "Julia", "lua": "Lua",
+        "solidity": "Solidity", "scala": "Scala", "zig": "Zig", "elixir": "Elixir",
         "markdown": "Markdown", "rst": "reStructuredText", "toml": "TOML", "yaml": "YAML",
         "json": "JSON", "ini": "INI",
     }  # fmt: skip
