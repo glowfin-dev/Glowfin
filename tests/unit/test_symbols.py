@@ -90,6 +90,69 @@ def test_elixir_local_and_qualified_calls_resolve_to_module_functions() -> None:
     assert all(table.resolve(ref) == helper for ref in helper_refs)
 
 
+def test_elixir_calls_follow_aliases_imports_and_the_own_module() -> None:
+    files = {
+        "lib/helpers.ex": (
+            "defmodule MyApp.Helpers do\n"
+            "  def format(x), do: x\n"
+            "  def helper(x), do: x\n"
+            "end\n"
+            "defmodule MyApp.Other do\n"
+            "  def reject(list, fun), do: list\n"
+            "  def to_string(x), do: x\n"
+            "end\n"
+        ),
+        "lib/alpha.ex": "defmodule MyApp.Alpha do\n  def value, do: 1\nend\n",
+        "lib/beta.ex": "defmodule MyApp.Beta do\n  def value, do: 2\nend\n",
+        "lib/calls.ex": (
+            "defmodule MyApp.Calls do\n"
+            "  alias MyApp.Helpers\n"
+            "  alias MyApp.Helpers, as: H\n"
+            "  alias MyApp.{Alpha, Beta}\n"
+            "  import MyApp.Helpers\n"
+            "\n"
+            "  def helper(x), do: x\n"
+            "\n"
+            "  def run(list) do\n"
+            "    Enum.reject(list, fn x -> x end)\n"
+            "    Helpers.format(list)\n"
+            "    H.format(list)\n"
+            "    MyApp.Helpers.format(list)\n"
+            "    format(list)\n"
+            "    Alpha.value()\n"
+            "    Beta.value()\n"
+            "    helper(list)\n"
+            "    __MODULE__.helper(list)\n"
+            "    to_string(list)\n"
+            "    missing(list)\n"
+            "  end\n"
+            "end\n"
+        ),
+    }
+    parser = TreeSitterParser()
+    defs: list[DefRow] = []
+    refs: list[RefRow] = []
+    imports: list[tuple[str, str, str, str]] = []
+    for path, source in files.items():
+        facts = file_symbols(parser.parse_file(path, source, "elixir"), [])
+        defs += facts.defs
+        refs += facts.refs
+        imports += [(path, name, module, original) for name, module, original in facts.imports]
+    table = SymbolTable(defs, refs, imports)
+    resolved = {(r.qualifier, r.name): table.resolve(r) for r in refs if r.file == "lib/calls.ex"}
+    assert resolved[("Enum", "reject")] is None
+    assert resolved[("Helpers", "format")].qualified_name == "MyApp.Helpers.format"  # type: ignore[union-attr]
+    assert resolved[("H", "format")].qualified_name == "MyApp.Helpers.format"  # type: ignore[union-attr]
+    assert resolved[("MyApp.Helpers", "format")].qualified_name == "MyApp.Helpers.format"  # type: ignore[union-attr]
+    assert resolved[("", "format")].qualified_name == "MyApp.Helpers.format"  # type: ignore[union-attr]
+    assert resolved[("Alpha", "value")].qualified_name == "MyApp.Alpha.value"  # type: ignore[union-attr]
+    assert resolved[("Beta", "value")].qualified_name == "MyApp.Beta.value"  # type: ignore[union-attr]
+    assert resolved[("", "helper")].qualified_name == "MyApp.Calls.helper"  # type: ignore[union-attr]
+    assert resolved[("__MODULE__", "helper")].qualified_name == "MyApp.Calls.helper"  # type: ignore[union-attr]
+    assert resolved[("", "to_string")] is None
+    assert resolved[("", "missing")] is None
+
+
 def test_calls_resolve_through_imports_and_the_same_file(tmp_path: Path) -> None:
     table = _table(tmp_path)
     assert table.resolve(_ref(table, "pkg/service.py", "Store")).file == "pkg/store.py"  # type: ignore[arg-type,union-attr]

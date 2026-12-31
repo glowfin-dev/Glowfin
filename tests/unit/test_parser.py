@@ -784,6 +784,96 @@ end
     }
 
 
+def test_elixir_predicate_and_bang_calls_are_recorded(parser: TreeSitterParser) -> None:
+    source = """\
+defmodule MyApp.Valid do
+  def valid?(value), do: value
+
+  def run(value) do
+    valid?(value)
+    String.valid?(value)
+    save!(value)
+  end
+
+  def save!(value), do: value
+end
+"""
+    parsed = parser.parse_file("valid.ex", source, "elixir")
+    names = {d.qualified_name for d in parsed.walk()}
+    assert "MyApp.Valid.valid?" in names
+    assert "MyApp.Valid.save!" in names
+    calls = {(r.qualifier, r.name) for r in parsed.references}
+    assert calls == {("", "valid?"), ("String", "valid?"), ("", "save!")}
+
+
+def test_elixir_dot_calls_without_parentheses_need_a_module(
+    parser: TreeSitterParser,
+) -> None:
+    source = """\
+defmodule MyApp.Mail do
+  def run(user) do
+    user.email
+    __MODULE__.helper
+    MyApp.Mail.helper
+    user.email()
+  end
+
+  def helper(value), do: value
+end
+"""
+    parsed = parser.parse_file("mail.ex", source, "elixir")
+    calls = [(r.qualifier, r.name) for r in parsed.references]
+    assert ("__MODULE__", "helper") in calls
+    assert ("MyApp.Mail", "helper") in calls
+    assert calls.count(("user", "email")) == 1
+
+
+def test_elixir_module_names_docs_and_imports(parser: TreeSitterParser) -> None:
+    source = """\
+# Greets users.
+defmodule MyApp.Greeter do
+  @moduledoc \"\"\"
+  Greets people in the app.
+  \"\"\"
+
+  alias MyApp.Util
+  alias MyApp.Other, as: O
+  alias MyApp.{Alpha, Beta}
+  alias MyApp.Deep.{One, Two}
+  import MyApp.Helpers
+  import MyApp.Only, only: [format: 1, parse: 2]
+
+  @doc \"\"\"
+  Formats a greeting.
+  \"\"\"
+  @spec greet(String.t()) :: String.t()
+  def greet(name), do: name
+
+  @doc false
+  def hidden(value), do: value
+end
+"""
+    parsed = parser.parse_file("greeter.ex", source, "elixir")
+    defs = _defs(parsed)
+    greeter = defs["MyApp.Greeter"]
+    assert (greeter.name, greeter.parent) == ("Greeter", "MyApp")  # type: ignore[attr-defined]
+    assert "Greets users." in greeter.docstring  # type: ignore[attr-defined]
+    assert "Greets people in the app." in greeter.docstring  # type: ignore[attr-defined]
+    assert defs["MyApp.Greeter.greet"].docstring == "Formats a greeting."  # type: ignore[attr-defined]
+    assert defs["MyApp.Greeter.hidden"].docstring == ""  # type: ignore[attr-defined]
+    assert [(i.name, i.module, i.original) for i in parsed.imports] == [
+        ("Util", "MyApp.Util", ""),
+        ("O", "MyApp.Other", ""),
+        ("Alpha", "MyApp.Alpha", ""),
+        ("Beta", "MyApp.Beta", ""),
+        ("One", "MyApp.Deep.One", ""),
+        ("Two", "MyApp.Deep.Two", ""),
+        ("MyApp.Helpers", "MyApp.Helpers", "*"),
+        ("format", "MyApp.Only", "format"),
+        ("parse", "MyApp.Only", "parse"),
+    ]
+
+
 def test_solidity_definitions_and_calls(parser: TreeSitterParser) -> None:
     source = """\
 /// Holds tokens.

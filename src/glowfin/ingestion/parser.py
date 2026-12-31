@@ -19,6 +19,7 @@ definitions, and the chunker then splits it as plain text, so nothing is dropped
 from __future__ import annotations
 
 import re
+import textwrap
 from dataclasses import dataclass, field
 from functools import cache
 from typing import TYPE_CHECKING
@@ -353,6 +354,7 @@ _ATTACHED_TYPES = {"comment", "line_comment", "block_comment", "attribute_item",
 
 _WS_RE = re.compile(r"\s+")
 _IDENT_RE = re.compile(r"[A-Za-z_$][\w$]*")
+_ELIXIR_IDENT_RE = re.compile(r"[A-Za-z_][\w]*[?!]?")
 # Julia identifiers may end in `!` (`reset!(x)` bang-free mutation is the convention).
 _JULIA_IDENT_RE = re.compile(r"[A-Za-z_$][\w$]*!?")
 _SIGNATURE_CHARS = 240
@@ -582,10 +584,10 @@ class _Extractor:
                 if self._skip_subtree(child):
                     stack.append((node, children, after, parent, found, package))
                     continue
-                if child.type in self.call_types:
-                    self._reference(child)
-                elif self._is_import(child):
+                if self._is_import(child):
                     self._import(child)
+                elif child.type in self.call_types:
+                    self._reference(child)
                 stack.append((node, children, after, parent, found, package))
                 stack.append((child, child.named_children, 0, parent, found, self._current_package))
                 continue
@@ -796,7 +798,47 @@ class _Extractor:
             name = self._elixir_function_name(arguments)
         if not name:
             return None
-        return self._make(node, node, name, kind, parent), self._elixir_body(node, arguments)
+        definition = self._make(node, node, name, kind, parent)
+        if keyword in {"defmodule", "defprotocol", "defimpl"} and "." in definition.name:
+            prefix, _, last = definition.name.rpartition(".")
+            definition.name = last
+            definition.parent = f"{definition.parent}.{prefix}" if definition.parent else prefix
+        body = self._elixir_body(node, arguments)
+        if keyword in {"defmodule", "defprotocol", "defimpl"} and body is not None:
+            moduledoc = self._elixir_moduledoc(body)
+            if moduledoc:
+                definition.docstring = (
+                    f"{definition.docstring}\n\n{moduledoc}" if definition.docstring else moduledoc
+                )[:_DOC_CHARS]
+        return definition, body
+
+    def _elixir_attribute(self, node: Node) -> tuple[str, str] | None:
+        if node.type != "unary_operator":
+            return None
+        operand = node.child_by_field_name("operand")
+        if operand is None or operand.type != "call":
+            return None
+        target = operand.child_by_field_name("target")
+        if target is None or target.type != "identifier":
+            return None
+        name = self._text(target)
+        arguments = next((c for c in operand.named_children if c.type == "arguments"), None)
+        if arguments is None or not arguments.named_children:
+            return name, ""
+        value = arguments.named_children[0]
+        if value.type != "string":
+            return name, ""
+        content = next((c for c in value.named_children if c.type == "quoted_content"), None)
+        if content is None:
+            return name, ""
+        return name, textwrap.dedent(self._text(content)).strip()
+
+    def _elixir_moduledoc(self, body: Node) -> str:
+        for child in body.named_children:
+            attribute = self._elixir_attribute(child)
+            if attribute is not None and attribute[0] == "moduledoc" and attribute[1]:
+                return attribute[1]
+        return ""
 
     def _elixir_module_name(self, arguments: Node) -> str | None:
         first = arguments.named_children[0] if arguments.named_children else None
@@ -858,6 +900,86 @@ class _Extractor:
                 if key is not None and self._text(key).strip() == "do:":
                     return pair
         return None
+
+    def _elixir_import(self, node: Node) -> None:
+        target = node.child_by_field_name("target")
+        if target is None or target.type != "identifier":
+            return
+        keyword = self._text(target)
+        arguments = next((c for c in node.named_children if c.type == "arguments"), None)
+        if arguments is None:
+            return
+        parts = arguments.named_children
+        first = next((c for c in parts if c.type not in {"keywords", "comment"}), None)
+        if first is None:
+            return
+        if keyword == "alias":
+            alias = ""
+            for child in parts:
+                if child.type != "keywords":
+                    continue
+                for pair in child.named_children:
+                    if pair.type != "pair":
+                        continue
+                    key = next((c for c in pair.named_children if c.type == "keyword"), None)
+                    value = next((c for c in pair.named_children if c != key), None)
+                    if key is not None and self._text(key).strip() == "as:" and value is not None:
+                        alias = self._text(value)
+            for module, default_name in self._elixir_alias_targets(first):
+                self.imports.append(Import(alias or default_name, module))
+            return
+        module = self._text(first)
+        if not module:
+            return
+        only = self._elixir_only_names(parts)
+        if only:
+            self.imports.extend(Import(name, module, name) for name in only)
+        else:
+            self.imports.append(Import(module, module, "*"))
+
+    def _elixir_alias_targets(self, node: Node) -> list[tuple[str, str]]:
+        if node.type == "alias":
+            module = self._text(node)
+            return [(module, module.rsplit(".", 1)[-1])] if module else []
+        if node.type == "dot":
+            left = node.child_by_field_name("left")
+            right = node.child_by_field_name("right")
+            if left is not None and right is not None and right.type == "tuple":
+                prefix = self._text(left)
+                targets: list[tuple[str, str]] = []
+                for child in right.named_children:
+                    if child.type != "alias":
+                        continue
+                    suffix = self._text(child)
+                    module = f"{prefix}.{suffix}" if suffix else prefix
+                    targets.append((module, module.rsplit(".", 1)[-1]))
+                return targets
+        return []
+
+    def _elixir_only_names(self, parts: list[Node]) -> list[str]:
+        for child in parts:
+            if child.type != "keywords":
+                continue
+            for pair in child.named_children:
+                if pair.type != "pair":
+                    continue
+                key = next((c for c in pair.named_children if c.type == "keyword"), None)
+                if key is None or self._text(key).strip() != "only:":
+                    continue
+                value = next((c for c in pair.named_children if c != key), None)
+                if value is None or value.type != "list":
+                    return []
+                names: list[str] = []
+                for item in value.named_children:
+                    pairs = item.named_children if item.type == "keywords" else [item]
+                    for entry in pairs:
+                        if entry.type != "pair":
+                            continue
+                        name = next((c for c in entry.named_children if c.type == "keyword"), None)
+                        if name is not None:
+                            names.append(self._text(name).strip().rstrip(":"))
+                return names
+        return []
 
     def _ocaml_definition(
         self, node: Node, kind: str, parent: Definition | None
@@ -1108,6 +1230,25 @@ class _Extractor:
             sibling.type in _ATTACHED_TYPES
             # A Julia docstring is a string literal directly above its definition.
             or (self.grammar == "julia" and sibling.type == "string_literal")
+            or (
+                self.grammar == "elixir"
+                and sibling.type == "unary_operator"
+                and (self._elixir_attribute(sibling) or ("", ""))[0]
+                in {
+                    "doc",
+                    "moduledoc",
+                    "spec",
+                    "impl",
+                    "deprecated",
+                    "type",
+                    "typep",
+                    "callback",
+                    "macrocallback",
+                    "optional_callbacks",
+                    "behaviour",
+                    "derive",
+                }
+            )
         ):
             # tree-sitter-rust ends `///` and `//!` comments at column 0 of the next line.
             end_row = sibling.end_point[0] - (sibling.end_point[1] == 0)
@@ -1117,7 +1258,13 @@ class _Extractor:
                 break  # `//!` and `/*! */` document the file or module around them
             if self.grammar == "zig" and self._text(sibling).startswith("//!"):
                 break  # the same in Zig
-            if sibling.type == "string_literal":
+            if self.grammar == "elixir" and sibling.type == "unary_operator":
+                attribute = self._elixir_attribute(sibling)
+                if attribute is not None:
+                    attribute_name, text = attribute
+                    if attribute_name in {"doc", "moduledoc"} and text:
+                        doc_lines.insert(0, text)
+            elif sibling.type == "string_literal":
                 content = next((c for c in sibling.named_children if c.type == "content"), None)
                 doc_lines.insert(0, self._text(content).strip() if content is not None else "")
             else:
@@ -1403,6 +1550,15 @@ class _Extractor:
             return
         if target.type == "identifier" and self._text(target) in _ELIXIR_NOT_CALLS:
             return
+        if target.type == "dot":
+            arguments = next((c for c in node.named_children if c.type == "arguments"), None)
+            if arguments is None:
+                left = target.child_by_field_name("left")
+                if left is None or not (
+                    left.type == "alias"
+                    or (left.type == "identifier" and self._text(left) == "__MODULE__")
+                ):
+                    return
         name, qualifier = self._callee_parts(target, node)
         if name:
             self.references.append(Reference(name, qualifier, node.start_point[0] + 1))
@@ -1805,12 +1961,24 @@ class _Extractor:
             name = name.lstrip(":").split("{", 1)[0]  # `Base.:+`, `Foo{T}(x)`
             if not _JULIA_IDENT_RE.fullmatch(name) and not re.fullmatch(r"[^\w\s]+", name):
                 return "", ""
+        elif self.grammar == "elixir":
+            if _ELIXIR_IDENT_RE.fullmatch(name) is None:
+                return "", ""
         elif _IDENT_RE.fullmatch(name) is None:
             return "", ""
         qualifier = _WS_RE.sub("", qualifier).lstrip("$")[:80]
         return name, qualifier
 
     def _is_import(self, node: Node) -> bool:
+        if self.grammar == "elixir":
+            if node.type != "call":
+                return False
+            target = node.child_by_field_name("target")
+            return (
+                target is not None
+                and target.type == "identifier"
+                and self._text(target) in {"alias", "import"}
+            )
         if self.grammar == "dart":
             return node.type in {"import_or_export", "part_directive"}
         return node.type in {
@@ -1824,7 +1992,9 @@ class _Extractor:
         }
 
     def _import(self, node: Node) -> None:
-        if self.grammar == "python":
+        if self.grammar == "elixir":
+            self._elixir_import(node)
+        elif self.grammar == "python":
             self._python_import(node)
         elif self.grammar in {"javascript", "typescript", "tsx"}:
             self._js_import(node)
