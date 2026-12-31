@@ -80,6 +80,10 @@ def _same_origin(a: str | None, b: str | None) -> bool:
         pa, pb = Path(a), Path(b)
         if pa.is_absolute() and pb.is_absolute():
             return pa.resolve() == pb.resolve()
+    if is_url(a) and is_url(b):
+        return a.strip().rstrip("/").removesuffix(".git") == b.strip().rstrip("/").removesuffix(
+            ".git"
+        )
     return a == b
 
 
@@ -123,21 +127,18 @@ def index_target(
 
     def version_named(wanted: str, *origins: str | None) -> RepoRecord | None:
         """The indexed version (a snapshot of a ref) called ``wanted`` from the same repo."""
-        wanted_origins = [o for o in origins if o]
-        return next(
-            (
-                r
-                for r in state.metadata.list_repos()
-                if r.name == wanted
-                and is_snapshot(r.source, state.data_dir)
-                and any(
-                    _same_origin(existing, candidate)
-                    for existing in version_origins(r)
-                    for candidate in wanted_origins
-                )
-            ),
-            None,
-        )
+        versions = [
+            (r, version_origins(r))
+            for r in state.metadata.list_repos()
+            if r.name == wanted and is_snapshot(r.source, state.data_dir)
+        ]
+        for candidate in origins:
+            if not candidate:
+                continue
+            for record, existing_origins in versions:
+                if any(_same_origin(existing, candidate) for existing in existing_origins):
+                    return record
+        return None
 
     repo_id: str | None = None
     replaced: str | None = None  # a version's previous snapshot, deleted once re-indexed
@@ -208,7 +209,7 @@ def index_target(
         # adding a second one with its name. A version of a clone made for it keeps the clone's
         # id; any other version is a repository of its own.
         source_origin = repo_origin(source)
-        version = version_named(name, source_origin, str(Path(source).resolve()))
+        version = version_named(name, str(Path(source).resolve()), source_origin)
         if version is not None:
             repo_id = version.id
         elif repo_id is not None and state.metadata.get_repo(repo_id) is not None:

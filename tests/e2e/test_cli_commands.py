@@ -698,9 +698,14 @@ def test_dotless_ssh_host_ref_version_updates_in_place(
 
     first = json.loads(run("index", remote_url, "--ref", "v1", "--json").stdout)
     second = json.loads(run("index", remote_url, "--ref", "v1", "--json").stdout)
+    third = json.loads(run("index", f"{remote_url}.git", "--ref", "v1", "--json").stdout)
     assert second["id"] == first["id"]
+    assert third["id"] == first["id"]
     assert cloned == [remote_url]
-    assert pulls == [Path(get_config().data_dir) / "clones" / first["id"]]
+    assert pulls == [
+        Path(get_config().data_dir) / "clones" / first["id"],
+        Path(get_config().data_dir) / "clones" / first["id"],
+    ]
     names = [r["name"] for r in json.loads(run("list", "--json").stdout)]
     assert names.count("api@v1") == 1
 
@@ -812,6 +817,46 @@ def test_folder_ref_version_updates_after_adding_remote(
     assert second["id"] == first["id"]
     names = [r["name"] for r in json.loads(run("list", "--json").stdout)]
     assert names.count("api@main") == 1
+
+
+def test_folder_and_remote_ref_versions_do_not_share_snapshot_after_adding_remote(
+    indexed: tuple[Any, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from glowfin.storage import sources
+
+    remote_url = "https://github.com/ann/api"
+    local = tmp_path / "api"
+    local.mkdir()
+    (local / "app.py").write_text("OWNER = 'local'\n")
+    _git("init", "-q", "-b", "main", str(local))
+    _commit_all(local, "v1")
+    _git("-C", str(local), "tag", "v1")
+
+    def fake_clone(remote: str, target: Path) -> None:
+        target.mkdir(parents=True)
+        (target / "app.py").write_text("OWNER = 'remote'\n")
+        _git("init", "-q", "-b", "main", str(target))
+        _git("-C", str(target), "remote", "add", "origin", remote)
+        _commit_all(target, "v1")
+        _git("-C", str(target), "tag", "v1")
+
+    monkeypatch.setattr(sources, "clone_repository", fake_clone)
+    monkeypatch.setattr(sources, "update_clone", lambda source: None)
+
+    local_v1 = json.loads(run("index", str(local), "--ref", "v1", "--json").stdout)
+    remote_v1 = json.loads(run("index", remote_url, "--ref", "v1", "--json").stdout)
+
+    _git("-C", str(local), "remote", "add", "origin", remote_url)
+    local_v1_again = json.loads(run("index", str(local), "--ref", "v1", "--json").stdout)
+
+    assert local_v1_again["id"] == local_v1["id"]
+    assert local_v1_again["id"] != remote_v1["id"]
+    assert local_v1_again["source"] != remote_v1["source"]
+
+    removed = run("remove", local_v1["id"], "--yes")
+    assert removed.exit_code == 0, removed.output
+    assert Path(remote_v1["source"]).is_dir()
+    assert "OWNER = 'remote'" in (Path(remote_v1["source"]) / "app.py").read_text()
 
 
 def test_ref_version_updates_after_snapshot_folder_is_deleted(
