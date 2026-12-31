@@ -1,7 +1,7 @@
 """The programming languages Glowfin supports, by file extension.
 
 The index, the drift check, the issue finder and the symbol table all recognise source files by
-this one table. A few add endings of their own, such as ``.md`` or ``.scala``. It imports nothing
+this one table. A few add endings of their own, such as ``.md`` or ``.ex``. It imports nothing
 heavy, because the offline drift check loads it.
 """
 
@@ -38,6 +38,8 @@ EXTENSION_LANGUAGES: dict[str, str] = {
     ".cs": "csharp",
     ".kt": "kotlin",
     ".kts": "kotlin",
+    ".scala": "scala",
+    ".sc": "scala",
     ".swift": "swift",
     ".m": "objc",
     ".sh": "bash",
@@ -49,8 +51,12 @@ EXTENSION_LANGUAGES: dict[str, str] = {
     ".dart": "dart",
     ".pl": "perl",
     ".pm": "perl",
+    ".jl": "julia",
     ".lua": "lua",
     ".sol": "solidity",
+    ".ex": "elixir",
+    ".exs": "elixir",
+    ".zig": "zig",
 }
 
 # The same extensions without their dot: "py", "go".

@@ -72,6 +72,8 @@ def workspace(tmp_path_factory: pytest.TempPathFactory) -> Workspace:
     (root / "pkg").mkdir()
     (root / "scripts").mkdir()
     (root / "pyproject.toml").write_text(PYPROJECT)
+    (root / "t").mkdir()
+    (root / "t" / "basic.t").write_text("sub check_ball { return 1; }\n")
     (root / "lib.pm").write_text("sub fetch_ball { return $ENV{ACK_PAGER}; }\n")
     (root / "pkg" / "cli.py").write_text(OLD_CLI)
     (root / "pkg" / "net.py").write_text(OTHER)
@@ -80,6 +82,7 @@ def workspace(tmp_path_factory: pytest.TempPathFactory) -> Workspace:
     _git(root, "init", "-q", ".")
     _git(root, "add", "-A")
     _git(root, "commit", "-qm", "First version")
+    (root / "t" / "basic.t").write_text("1;\n")
     (root / "lib.pm").write_text("1;\n")
     (root / "pkg" / "cli.py").write_text(NEW_CLI)
     (root / "pkg" / "net.py").write_text(OTHER.replace(", legacy_timeout=3", ""))
@@ -112,6 +115,17 @@ def test_removed_function_with_its_rename(workspace: Workspace) -> None:
     assert _stale(workspace, "Call `old_helper()`.") == [
         ("identifier", "old_helper()", "new_helper()", "high")
     ]
+
+
+def test_removed_perl_test_helper(workspace: Workspace) -> None:
+    assert _stale(workspace, "Call `check_ball()`.") == [
+        ("identifier", "check_ball()", None, "low")
+    ]
+
+
+def test_perl_sub_defined_in_readme(workspace: Workspace) -> None:
+    text = "Call `check_ball()`.\n\n```perl\nsub check_ball { return 1; }\n```"
+    assert _stale(workspace, text) == []
 
 
 def test_removed_perl_sub(workspace: Workspace) -> None:

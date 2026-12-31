@@ -43,6 +43,7 @@ def _parse(path: str, source: str, language: str) -> ParsedFile:
         ("a.py", "python", "s = ({})\ndef after(): pass\n"),
         ("A.java", "java", "class A {{ String s = {};\nvoid after() {{}} }}\n"),
         ("a.go", "go", "package a\nvar s = {}\nfunc after() {{}}\n"),
+        ("a.scala", "scala", "object A {{ val s = {}\ndef after() = 1 }}\n"),
     ],
 )
 def test_a_string_built_from_a_thousand_parts(path: str, language: str, template: str) -> None:

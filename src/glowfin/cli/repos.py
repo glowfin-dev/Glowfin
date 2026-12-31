@@ -28,7 +28,7 @@ from glowfin.cli._common import (
     emit_json,
     print_table,
 )
-from glowfin.storage.lookup import is_url, match_repo, repo_at
+from glowfin.storage.lookup import _web_key, _web_port, is_url, match_repo, repo_at
 from glowfin.utils.files import remove_tree
 from glowfin.utils.shell import shell_quote
 
@@ -62,6 +62,31 @@ def _fail(message: str, code: int = 1) -> typer.Exit:
     return typer.Exit(code)
 
 
+def _same_origin(a: str | None, b: str | None) -> bool:
+    if not a or not b:
+        return False
+    from glowfin.storage.snapshots import strip_credentials
+
+    a, b = strip_credentials(a), strip_credentials(b)
+    key_a, key_b = _web_key(a), _web_key(b)
+    if key_a and key_b:
+        if key_a != key_b:
+            return False
+        port_a, port_b = _web_port(a), _web_port(b)
+        return port_a is None or port_b is None or port_a == port_b
+    if key_a or key_b:
+        return False
+    if not is_url(a) and not is_url(b):
+        pa, pb = Path(a), Path(b)
+        if pa.is_absolute() and pb.is_absolute():
+            return pa.resolve() == pb.resolve()
+    if is_url(a) and is_url(b):
+        return a.strip().rstrip("/").removesuffix(".git") == b.strip().rstrip("/").removesuffix(
+            ".git"
+        )
+    return a == b
+
+
 def index_target(
     state: AppState,
     target: str | None,
@@ -76,7 +101,7 @@ def index_target(
     A URL is cloned once into Glowfin's data folder; indexing it again pulls the latest
     commits first. Without a target, the repository the current folder is in is indexed.
     """
-    from glowfin.storage.snapshots import is_snapshot
+    from glowfin.storage.snapshots import is_snapshot, repo_origin, snapshot_origins
     from glowfin.storage.sources import (
         CloneError,
         clone_dir,
@@ -87,16 +112,33 @@ def index_target(
         update_clone,
     )
 
-    def version_named(wanted: str) -> RepoRecord | None:
-        """The indexed version (a snapshot of a ref) called ``wanted``."""
-        return next(
-            (
-                r
-                for r in state.metadata.list_repos()
-                if r.name == wanted and is_snapshot(r.source, state.data_dir)
-            ),
-            None,
-        )
+    def version_origins(record: RepoRecord) -> list[str]:
+        origins: list[str] = []
+        for raw in snapshot_origins(record.source):
+            if not is_url(raw) and is_clone(raw, state.data_dir):
+                if (Path(raw) / ".git").exists():
+                    origins.append(repo_origin(raw))
+            else:
+                origins.append(raw)
+        clone = clone_dir(state.data_dir, record.id)
+        if (clone / ".git").exists():
+            origins.append(repo_origin(clone))
+        return origins
+
+    def version_named(wanted: str, *origins: str | None) -> RepoRecord | None:
+        """The indexed version (a snapshot of a ref) called ``wanted`` from the same repo."""
+        versions = [
+            (r, version_origins(r))
+            for r in state.metadata.list_repos()
+            if r.name == wanted and is_snapshot(r.source, state.data_dir)
+        ]
+        for candidate in origins:
+            if not candidate:
+                continue
+            for record, existing_origins in versions:
+                if any(_same_origin(existing, candidate) for existing in existing_origins):
+                    return record
+        return None
 
     repo_id: str | None = None
     replaced: str | None = None  # a version's previous snapshot, deleted once re-indexed
@@ -129,7 +171,7 @@ def index_target(
             # A version of a URL that isn't indexed itself is made from a clone named after the
             # version's own id, so removing the version removes the clone too. Indexing that
             # version again reuses the clone.
-            version = version_named(given or f"{base}@{ref}") if ref else None
+            version = version_named(given or f"{base}@{ref}", target) if ref else None
             repo_id = version.id if version is not None else str(uuid.uuid4())
             folder = clone_dir(state.data_dir, repo_id)
             if (folder / ".git").is_dir():
@@ -166,7 +208,8 @@ def index_target(
         # The same version again (a branch that moved on) updates that repository rather than
         # adding a second one with its name. A version of a clone made for it keeps the clone's
         # id; any other version is a repository of its own.
-        version = version_named(name)
+        source_origin = repo_origin(source)
+        version = version_named(name, str(Path(source).resolve()), source_origin)
         if version is not None:
             repo_id = version.id
         elif repo_id is not None and state.metadata.get_repo(repo_id) is not None:

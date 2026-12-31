@@ -186,6 +186,17 @@ def test_objective_c_implementations_are_code_but_headers_stay_c(tmp_path: Path)
     assert languages == {"Worker.h": "c", "Worker.m": "objc"}
 
 
+def test_scala_files_and_scripts_are_code(tmp_path: Path) -> None:
+    _write(tmp_path, "Main.scala", "object Main\n")
+    _write(tmp_path, "build.sc", "def go() = 1\n")
+
+    languages = {
+        file.path: file.language for file in GitWalker(tmp_path, include_docs=False).walk()
+    }
+
+    assert languages == {"Main.scala": "scala", "build.sc": "scala"}
+
+
 def test_walker_reads_the_configured_ignore_file(tmp_path: Path) -> None:
     _write(tmp_path, "keep.py", "def keep():\n    return 1\n")
     _write(tmp_path, "skip/me.py", "def skip():\n    return 2\n")
@@ -218,11 +229,15 @@ def test_gitwalker_requires_directory(tmp_path: Path) -> None:
 def test_languages_whitelist_skips_other_code(tmp_path: Path) -> None:
     _write(tmp_path, "a.py", "x = 1\n")
     _write(tmp_path, "b.go", "package main\n")
-    langs = {f.path: f.language for f in GitWalker(tmp_path, include_docs=False, languages={"go"}).walk()}
+    langs = {
+        f.path: f.language for f in GitWalker(tmp_path, include_docs=False, languages={"go"}).walk()
+    }
     assert langs == {"b.go": "go"}
 
 
-def test_oversized_json_and_notebook_are_skipped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_oversized_json_and_notebook_are_skipped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(walker, "MAX_JSON_BYTES", 1)
     monkeypatch.setattr(walker, "MAX_NOTEBOOK_BYTES", 1)
     _write(tmp_path, "big.json", "{" + " " * 10 + "}")
@@ -251,7 +266,9 @@ def test_unreadable_exclude_is_skipped(tmp_path: Path, monkeypatch: pytest.Monke
     walker._unignored_files(tmp_path, tmp_path)
 
 
-def test_git_path_skips_symlinks_and_ignored_parents(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_git_path_skips_symlinks_and_ignored_parents(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(walker, "git_files", lambda root: ["link.py", "build/out.py"])
     target = tmp_path / "target.py"
     target.write_text("x = 1\n")

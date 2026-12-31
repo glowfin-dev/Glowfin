@@ -559,4 +559,4 @@ def file_symbols(parsed: ParsedFile, chunks: list[IndexChunk]) -> FileSymbols:
     ]
     imports = [(i.name, i.module, i.original) for i in parsed.imports]
     opens = [(i.module, i.start, i.end) for i in parsed.imports if i.end]
-    return FileSymbols(parsed.path, parsed.language, defs, refs, imports, opens)
+    return FileSymbols(parsed.path, parsed.language, defs, refs, imports, opens, parsed.packages)

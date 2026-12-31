@@ -259,7 +259,7 @@ def check_references(
 # Names an example in the doc itself defines: "simple_page = Blueprint(...)", "def show():".
 _DOC_DEF_RE = re.compile(
     r"\b(?:def|class|func|fn|function|type|struct|enum|interface|trait|const|let|var|val|"
-    r"module|macro)\s+\*?([A-Za-z_]\w*)|^\s*([A-Za-z_]\w*)\s*(?::[^=]+)?:?=(?!=)"
+    r"module|macro|sub)\s+\*?([A-Za-z_]\w*)|^\s*([A-Za-z_]\w*)\s*(?::[^=]+)?:?=(?!=)"
 )
 
 
@@ -555,7 +555,7 @@ def _env_read(m: Mention, before: list[tuple[str, int, str]]) -> bool:
 # generously (any string literal, any declaration named after it, any read form at all).
 
 # SQL files don't define commands or read environment variables.
-_CODE_FILE_SUFFIXES = (CODE_SUFFIXES - {"sql"}) | {"scala", "ex", "exs", "pl", "ps1"}
+_CODE_FILE_SUFFIXES = (CODE_SUFFIXES - {"sql"}) | {"ex", "exs", "pl", "ps1"}
 _CODE_FILE_RE = re.compile(rf"\.{any_suffix(_CODE_FILE_SUFFIXES)}$")
 _SHELL_FILE_RE = re.compile(r"\.(sh|bash|zsh)$")
 _COMMENT_RE = re.compile(
@@ -909,7 +909,7 @@ def _reads_env(name: str, path: str, lines: list[str]) -> bool:
 _TEST_PATH_RE = re.compile(
     r"(^|/)(tests?|testing|testdata|test-data|e2e|integration|fixtures?|spec|__tests__|mocks?)/|"
     r"(_test\.go|_test\.py|\.test\.[jt]sx?|\.spec\.[jt]sx?|_spec\.rb|Test\.java)$|(^|/)test_[^/]+\.py$|"
-    r"(^|/)(t|xt)/.*\.(pl|pm)$"  # Perl keeps its tests in `t/` and `xt/`
+    r"(^|/)(t|xt)/.*\.(pl|pm|t)$"  # Perl keeps its tests in `t/` and `xt/`
 )
 _SCHEMA_PATH_RE = re.compile(r"(^|/)(crds?|schemas?|openapi|api|apis)(/|\.)|\.schema\.json$", re.I)
 
