@@ -335,7 +335,8 @@ class Tools:
 
     def _source(self, state: AppState, target: str | None) -> tuple[str, str | None, str | None]:
         """The folder to index for ``target`` (a folder, clone URL or indexed repository; by
-        default the workspace), the id of its existing index, and a name for a new one."""
+        default the ``--repo`` the server was started with, else the workspace), the id of its
+        existing index, and a name for a new one."""
         from glowfin.storage.sources import (
             CloneError,
             clone_dir,
@@ -347,6 +348,20 @@ class Tools:
         )
 
         repos = state.metadata.list_repos()
+        default = self.engine.default_repo
+        if not target and default:
+            try:
+                existing = match_repo(repos, default, self.engine.cwd)
+            except AmbiguousRepoError as exc:
+                raise _ambiguous(exc) from None
+            # Anything else is read like a `path`: an indexed URL's clone is pulled, and a folder
+            # or URL that isn't indexed yet is indexed.
+            if existing is None or is_url(default):
+                target = default
+            elif not Path(existing.source).is_dir():
+                raise ToolError(f"{existing.name}'s folder {existing.source} no longer exists.")
+            else:
+                return existing.source, existing.id, None
         if not target:
             folder = self.engine.folders()[0]
             existing = match_repo(repos, None, folder)
@@ -398,7 +413,7 @@ class Tools:
         query = str(args["query"]).strip()
         limit = int(args.get("limit") or 8)
         await progress(1, 2, "Searching the code")
-        context = await retrieve_context(state, record.id, query)
+        context = await retrieve_context(state, record.id, query, results=limit)
         excerpts = select_context(
             context.chunks[:limit], max_tokens=_SEARCH_TOKENS, max_lines=_SEARCH_LINES
         )
@@ -697,6 +712,13 @@ class Tools:
 
         state, record = await self.engine.repo(args.get("repo"))
         text = str(args["issue"]).strip()
+        # A link on its own that can't be read would be searched for as if it were the issue.
+        lone_link = len(text.split()) == 1 and text.lower().startswith(("http://", "https://"))
+        if lone_link and not is_issue_url(text):
+            raise ToolError(
+                "Only GitHub issue and pull request links can be read; paste the issue's text "
+                "instead."
+            )
         if is_issue_url(text):
             await progress(1, 3, "Reading the issue")
             try:
@@ -1081,7 +1103,8 @@ def build(engine: Engine) -> list[Tool]:
             "Index a repository",
             "Index a folder or clone URL so it can be searched and asked about, or update an "
             "index after the code changed (only changed files are read again). Default: the "
-            "workspace. Takes seconds to update, minutes for a large repository the first time.",
+            "`--repo` the server was started with, else the workspace. Takes seconds to update, "
+            "minutes for a large repository the first time.",
             _schema(
                 {
                     "path": {

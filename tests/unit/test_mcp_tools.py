@@ -14,7 +14,8 @@ from typing import Any
 
 import pytest
 
-from glowfin.config import IndexConfig
+from glowfin.config import IndexConfig, RetrievalConfig
+from glowfin.ingestion.chunker import IndexChunk
 from glowfin.mcp import tools as mcp_tools
 from glowfin.mcp.protocol import Progress, ToolError, invalid_arguments
 from glowfin.mcp.tools import Engine, Tools, build, changed_since_indexed
@@ -137,6 +138,41 @@ async def test_indexing_an_ambiguous_repository_asks_for_an_id(
     assert str(raised.value) == (
         f"{target!r} matches 2 repositories. Name one by its id: api (aaaaaaaa), api (bbbbbbbb)."
     )
+
+
+def test_indexing_without_a_path_uses_the_servers_repository(tmp_path: Path) -> None:
+    demo, other = repo(tmp_path, "demo"), repo(tmp_path, "other")
+    state = FakeState(FakeMetadata([demo, other]))
+
+    def source(default: str | None, path: str | None = None) -> tuple[str, str | None]:
+        tools = Tools(engine_for(state, tmp_path / "other", default=default))
+        return tools._source(state, path)[:2]  # type: ignore[arg-type]
+
+    assert source("demo") == (demo.source, demo.id)
+    assert source(demo.id[:8]) == (demo.source, demo.id)
+    assert source("demo", other.source)[0] == str(Path(other.source).resolve())
+    assert source(None) == (other.source, other.id)
+
+
+def test_indexing_without_a_path_indexes_a_new_folder_given_as_repo(tmp_path: Path) -> None:
+    other = repo(tmp_path, "other")
+    (tmp_path / "new").mkdir()
+    state = FakeState(FakeMetadata([other]))
+    tools = Tools(engine_for(state, tmp_path / "other", default=str(tmp_path / "new")))
+    expected = (str((tmp_path / "new").resolve()), None, None)
+    assert tools._source(state, None) == expected  # type: ignore[arg-type]
+
+
+def test_indexing_without_a_path_reports_a_server_repository_it_cannot_use(
+    tmp_path: Path,
+) -> None:
+    other = repo(tmp_path, "other")
+    gone = RepoRecord(id="f" * 40, name="gone", source=str(tmp_path / "gone"), status="ready")
+    state = FakeState(FakeMetadata([other, gone]))
+    for default, message in [("gone", "no longer exists"), ("typo", "neither a folder")]:
+        tools = Tools(engine_for(state, tmp_path / "other", default=default))
+        with pytest.raises(ToolError, match=message):
+            tools._source(state, None)  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize(
@@ -570,6 +606,95 @@ async def test_locate_issue_reads_links_and_pasted_text(
     assert seen == [("Crash in send_file", 6), ("From GitHub", 3)]
     with pytest.raises(ToolError, match="was not found"):
         await tools.locate_issue({"issue": "https://github.com/o/r/issues/404"}, no_progress())
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        "https://gitlab.com/a/b/-/issues/2",
+        "  HTTP://example.com/bug/7\n",
+        "https://github.com/o/r",
+    ],
+)
+async def test_locate_issue_refuses_a_link_it_cannot_read(
+    code_repo: tuple[Engine, RepoRecord], link: str
+) -> None:
+    engine, _ = code_repo
+    with pytest.raises(ToolError, match="Only GitHub issue and pull request links can be read"):
+        await Tools(engine).locate_issue({"issue": link}, no_progress())
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "https://gitlab.com/a/b/-/issues/2 crashes send_file",
+        "Crash in send_file\nhttps://gitlab.com/a/b/-/issues/2",
+        "https://github.com/o/r/pull/3",
+    ],
+)
+async def test_locate_issue_still_reads_text_with_links_and_pull_requests(
+    code_repo: tuple[Engine, RepoRecord], monkeypatch: pytest.MonkeyPatch, text: str
+) -> None:
+    import glowfin.explore.issues as issues
+
+    async def locate(state: Any, record: Any, issue: Any, steps: int = 6) -> Any:
+        return issue
+
+    found = issues.Issue(title="Fetched", body="", comments=[], url=text, number=3)
+    monkeypatch.setattr(issues, "locate", locate)
+    monkeypatch.setattr(issues, "fetch_issue", lambda url: found)
+    monkeypatch.setattr(issues, "issue_payload", lambda state, record, r: {"title": r.title})
+    monkeypatch.setattr(issues, "issue_markdown", lambda data: data["title"])
+
+    engine, _ = code_repo
+    result = await Tools(engine).locate_issue({"issue": text}, no_progress())
+    assert result.text
+
+
+# --- searching code ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("limit", "expected"), [(None, 8), (3, 3), (20, 20)])
+async def test_search_code_returns_as_many_results_as_the_limit(
+    tmp_path: Path, limit: int | None, expected: int
+) -> None:
+    chunks = [
+        IndexChunk(
+            file_path=f"f{n}.py",
+            symbol_name=f"f{n}",
+            symbol_type="function",
+            signature=f"def f{n}()",
+            docstring="",
+            body=f"def f{n}(): pass",
+            start_line=1,
+            end_line=1,
+            language="python",
+            token_count=4,
+        )
+        for n in range(30)
+    ]
+
+    class Retriever:
+        symbols = None
+
+        async def retrieve(self, query: str, **kwargs: Any) -> list[IndexChunk]:
+            return chunks
+
+    state = FakeState(FakeMetadata([repo(tmp_path, "alpha")]))
+    state.config = SimpleNamespace(index=IndexConfig(), retrieval=RetrievalConfig())
+    state.glossary = lambda repo_id: None  # type: ignore[attr-defined]
+    state.build_retriever = lambda *a, **k: Retriever()  # type: ignore[attr-defined]
+    state.reranker = SimpleNamespace(  # type: ignore[attr-defined]
+        rerank_with_scores=lambda query, pool, top: [(c, 0.0) for c in pool[:top]]
+    )
+    state.precise_reranker = None  # type: ignore[attr-defined]
+    tools = Tools(engine_for(state, tmp_path / "alpha"))
+    args: dict[str, Any] = {"query": "what f does"}
+    if limit is not None:
+        args["limit"] = limit
+    result = await tools.search_code(args, no_progress())
+    assert result.data is not None
+    assert len(result.data["results"]) == expected
 
 
 # --- drift ------------------------------------------------------------------------------------

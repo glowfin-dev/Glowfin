@@ -386,6 +386,7 @@ async def retrieve_context(
     llm: BaseLLMClient | None = None,
     focus: Focus | None = None,
     deep: bool = False,
+    results: int = 0,
 ) -> RetrievedContext:
     """Find the code that answers ``query``: hybrid search, rerank, graph expansion, budget.
 
@@ -393,10 +394,13 @@ async def retrieve_context(
     what users get. ``llm`` enables query expansion (HyDE); without it no tokens are spent.
     With ``focus``, the definition at that line (and the code it calls and is called by) comes
     first, whatever the search ranks. ``deep`` searches wider and reads twice as much code
-    (about twice the tokens).
+    (about twice the tokens). ``results`` keeps at least that many chunks after reranking, for a
+    caller that lists more than ``top_k_rerank``.
     """
     retrieval = deepened(state.config.retrieval) if deep else state.config.retrieval
     config = state.config.model_copy(update={"retrieval": retrieval}) if deep else state.config
+    if results > retrieval.top_k_rerank:
+        retrieval = retrieval.model_copy(update={"top_k_rerank": results})
     # The project's own terms ("KCP", "CQ") are searched as the names they stand for.
     glossary = await asyncio.to_thread(state.glossary, repo_id)
     terms = await asyncio.to_thread(glossary.find, query) if glossary is not None else []
