@@ -512,3 +512,44 @@ def test_derived_env_with_removed_field_is_stale(tmp_path: Path) -> None:
     )
     (found,) = _stale(workspace, "Set `JOBS_DATA_DIR`.")
     assert found[:2] == ("env", "JOBS_DATA_DIR")
+
+
+@pytest.mark.parametrize(
+    ("name", "before", "after"),
+    [
+        pytest.param(
+            "DATABASE_URL",
+            'database_url = os.getenv("DATABASE_URL")',
+            'database_url = os.getenv("DB_URL")',
+            id="renamed-environment-variable",
+        ),
+        pytest.param(
+            "MAX_RETRIES",
+            "MAX_RETRIES = 3",
+            "def fetch(max_retries: int):\n    pass",
+            id="function-parameter",
+        ),
+        pytest.param(
+            "DATA_PATH",
+            '    data_path: str = os.getenv("DATA_PATH", ".")',
+            "    # data_path was removed",
+            id="comment",
+        ),
+        pytest.param(
+            "DATA_PATH",
+            '    data_path: str = os.getenv("DATA_PATH", ".")',
+            '    data_path: str = Field(validation_alias="STORAGE")',
+            id="changed-validation-alias",
+        ),
+    ],
+)
+def test_stale_despite_matching_name(tmp_path: Path, name: str, before: str, after: str) -> None:
+    settings = (
+        "import os\nfrom pydantic import Field\nfrom pydantic_settings import BaseSettings\n\n"
+        "class Settings(BaseSettings):\n    port: int\n"
+    )
+    workspace = _derived_env_workspace(
+        tmp_path, "settings.py", settings + before + "\n", settings + after + "\n"
+    )
+    (found,) = _stale(workspace, f"Set `{name}`.")
+    assert found[:2] == ("env", name)

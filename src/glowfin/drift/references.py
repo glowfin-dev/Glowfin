@@ -806,19 +806,15 @@ def _derived_env(m: Mention, history: History, prefixes: set[str], mechanisms: s
 
 
 def _field_exists(field_name: str, env: str, history: History) -> bool:
-    """Whether the code has a field or key spelled ``data_dir`` (or ``data-dir``,
-    ``data.dir``, ``dataDir``) in lower case, apart from the variable's own name."""
+    """Look for a field annotation at the start of a line or a quoted key such as
+    ``data_dir``, ``data-dir``, ``data.dir`` or ``dataDir``. Skip lines containing the
+    variable's own name or an explicit ``alias=``."""
     parts = [p for p in field_name.split("_") if p]
     camel = parts[0] + "".join(p.title() for p in parts[1:])
-    spelled = re.compile(
-        r"(?<![\w.-])(?:"
-        + "[_.-]".join(map(re.escape, parts))
-        + "|"
-        + re.escape(camel)
-        + r")(?![\w-])"
-    )
+    name = f"(?:{'[_.-]'.join(map(re.escape, parts))}|{re.escape(camel)})"
+    spelled = re.compile(rf"^\s*{name}\s*:(?!=)|[\"'`]{name}[\"'`,]")
     for path, _, text, _ in history.lines_now(["_".join(parts), camel], context=0):
-        if is_doc_path(path) or _is_test_path(path) or env in text:
+        if is_doc_path(path) or _is_test_path(path) or env in text or "alias=" in text:
             continue
         if spelled.search(text):
             return True
