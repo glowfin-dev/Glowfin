@@ -10,7 +10,14 @@ import pytest
 from typer.testing import CliRunner
 
 from glowfin.cli import app
-from glowfin.drift.changes import PREVIOUS_RELEASE, Change, ChangeError, changes_since
+from glowfin.drift.changes import (
+    PREVIOUS_RELEASE,
+    Change,
+    ChangedFile,
+    ChangeError,
+    changes_since,
+    pr_changes,
+)
 from glowfin.drift.findings import DriftFinding
 from glowfin.drift.runner import needs_llm
 from glowfin.drift.statements import Statement
@@ -84,6 +91,65 @@ def test_changes_include_files_with_spaces_in_their_name(repo: Path) -> None:
     (repo / "src" / "my file.py").write_text("Z = 1\n")
     _git(repo, "add", "src")
     assert {"docs/new page.md", "src/my file.py"} <= changes_since(repo, "base").files
+
+
+def test_pr_changes_only_reads_commits(repo: Path) -> None:
+    _git(repo, "add", "src/x.py")
+    assert pr_changes(repo, "base") == []
+
+    _git(repo, "commit", "-qm", "rename function")
+    (repo / "src" / "x.py").write_text("def new_name():\n    return 2\n")
+    (repo / "src" / "y.py").write_text("Y = 2\n")
+    _git(repo, "add", "src/y.py")
+    assert pr_changes(repo, "base") == [
+        ChangedFile("src/x.py", "src/x.py", ((range(1, 2), range(1, 2)),))
+    ]
+    assert changes_since(repo, "base").files == {"src/x.py", "src/y.py", "docs/b.md"}
+
+
+def test_pr_changes_uses_common_ancestor_of_diverged_branches(repo: Path) -> None:
+    _git(repo, "commit", "-qam", "branch change")
+    _git(repo, "checkout", "-qb", "upstream", "base")
+    _git(repo, "rm", "src/y.py")
+    _git(repo, "commit", "-qm", "upstream change")
+    _git(repo, "checkout", "-q", "-")
+    assert pr_changes(repo, "upstream") == [
+        ChangedFile("src/x.py", "src/x.py", ((range(1, 2), range(1, 2)),))
+    ]
+
+
+def test_pr_changes_tracks_both_paths_and_empty_sides(repo: Path) -> None:
+    _git(repo, "mv", "src/y.py", "src/new name.py")
+    _git(repo, "rm", "docs/a.md")
+    (repo / "docs" / "b.md").write_text("First\nSecond\n")
+    _git(repo, "add", "docs/b.md")
+    _git(repo, "commit", "-qm", "move, delete and add")
+    assert pr_changes(repo, "base") == [
+        ChangedFile("docs/a.md", None, ((range(1, 2), range(0, 0)),)),
+        ChangedFile(None, "docs/b.md", ((range(0, 0), range(1, 3)),)),
+        ChangedFile("src/y.py", "src/new name.py", ()),
+    ]
+
+
+def test_pr_changes_pairs_hunks_in_edited_rename(repo: Path) -> None:
+    source = repo / "src" / "x.py"
+    source.write_text("one\ntwo\nthree\nfour\nfive\nsix\n")
+    _git(repo, "commit", "-qam", "before move")
+    _git(repo, "mv", "src/x.py", "src/z.py")
+    (repo / "src" / "z.py").write_text("one\nadded\ntwo\nthree\nfive\nsix\n")
+    _git(repo, "commit", "-qam", "move and edit")
+    assert pr_changes(repo, "HEAD^") == [
+        ChangedFile(
+            "src/x.py",
+            "src/z.py",
+            ((range(1, 1), range(2, 3)), (range(4, 5), range(4, 4))),
+        )
+    ]
+
+
+def test_pr_changes_rejects_unknown_base(repo: Path) -> None:
+    with pytest.raises(ChangeError):
+        pr_changes(repo, "no-such-ref")
 
 
 def test_which_findings_the_change_caused(repo: Path) -> None:

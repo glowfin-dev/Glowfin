@@ -142,7 +142,7 @@ class Mention:
     attributed: bool = True  # tied to that program by the docs, not guessed
 
 
-def is_placeholder(name: str) -> bool:
+def is_placeholder(name: str, *, for_pr: bool = False) -> bool:
     """``foo``, ``my_cluster``, ``<name>``, ``your-key``, ``path/to/file``, ``XXX``..."""
     if any(c in name for c in "<>{}[]$*?…") or "..." in name or "path/to" in name.lower():
         return True
@@ -150,6 +150,9 @@ def is_placeholder(name: str) -> bool:
     lowered = [p.lower() for p in parts]
     if any(p in _PLACEHOLDER_PARTS for p in lowered):
         return True
+    # PRs often name the new function or the test they just added.
+    if for_pr and lowered and lowered[0] in ("new", "test"):
+        return False
     if lowered and lowered[0] in _PLACEHOLDER_PREFIXES and len(lowered) > 1:
         return True
     return bool(re.fullmatch(r"[A-Z]+|[a-z]|x+|n|\d+", name))
@@ -183,10 +186,12 @@ def about_the_past(statement: Statement) -> bool:
     return historical(statement) and _replaced(statement) is None
 
 
-def mentions(statement: Statement, project: Project) -> list[Mention]:
+def mentions(statement: Statement, project: Project, *, for_pr: bool = False) -> list[Mention]:
     """The checkable mentions in one statement (see the module docstring)."""
     replaced: set[str] = set()
-    if historical(statement):
+    # A PR can claim a removal or rename in this very diff. The checker can
+    # verify those names against the old side, unlike a documentation check.
+    if historical(statement) and not for_pr:
         exempt = _replaced(statement)
         if exempt is None:
             return []
@@ -205,7 +210,7 @@ def mentions(statement: Statement, project: Project) -> list[Mention]:
         if " " in span:
             found += _command(statement, span, project, in_block=False)
         else:
-            found += _single(statement, span, project, named)
+            found += _single(statement, span, project, named, for_pr=for_pr)
     return _unique(found)
 
 
@@ -224,11 +229,13 @@ def _programs_named(text: str, project: Project) -> list[str]:
     return [p for p in project.programs if re.search(rf"(?<![\w-]){re.escape(p)}(?![\w-])", plain)]
 
 
-def _single(statement: Statement, span: str, project: Project, named: list[str]) -> list[Mention]:
+def _single(
+    statement: Statement, span: str, project: Project, named: list[str], *, for_pr: bool
+) -> list[Mention]:
     text = span.strip().rstrip(".,;:")
     if text.startswith(("http://", "https://", "ftp://", "mailto:", "/", "~", "$")):
         return []
-    if is_placeholder(text):
+    if is_placeholder(text, for_pr=for_pr):
         return []
     if _ENV_RE.match(text):
         return [] if _tool_env(text, project) else [Mention(statement, "env", text, text)]
@@ -258,10 +265,12 @@ def _single(statement: Statement, span: str, project: Project, named: list[str])
             if re.fullmatch(r"[a-z0-9_-]+(?:/[a-z0-9_.-]+)+", path):
                 return [Mention(statement, "path", text, path)]
         return []
-    if _IDENT_RE.match(text) and _looks_like_code(text):
-        last = re.split(r"\.|::|#", text.removesuffix("()"))[-1]
-        if len(last) > 2 and not is_placeholder(last):
-            return [Mention(statement, "identifier", text, last)]
+    if _IDENT_RE.match(text) and (_looks_like_code(text) or for_pr):
+        name = re.sub(r"::|#", ".", text.removesuffix("()"))
+        last = name.rsplit(".", 1)[-1]
+        if len(last) > 2 and not is_placeholder(last, for_pr=for_pr):
+            # Keep both Client.connect and Server.connect in the same PR description.
+            return [Mention(statement, "identifier", text, name if for_pr else last)]
     return []
 
 

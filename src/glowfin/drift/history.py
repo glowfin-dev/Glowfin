@@ -845,9 +845,13 @@ class History:
             found.append((lines[0].strip(), blob))
         return found
 
+    def iter_blobs(self, shas: Iterable[str]) -> Iterator[tuple[str, bytes]]:
+        """Read each requested blob once without holding all the contents in memory."""
+        return self._cat_blobs([s for s in dict.fromkeys(shas) if s])
+
     def blobs(self, shas: Iterable[str]) -> dict[str, bytes]:
         """The contents of ``shas`` (blob ids)."""
-        return dict(self._cat_blobs([s for s in dict.fromkeys(shas) if s]))
+        return dict(self.iter_blobs(shas))
 
     def commit(self, sha: str) -> Commit | None:
         return self._commits({sha}).get(sha)

@@ -21,6 +21,43 @@ from glowfin.cli._app import DOCS, app, console, err
 from glowfin.cli._common import REPO_HELP, complete_repo, print_usage
 
 
+@app.command("check-pr", rich_help_panel=DOCS)
+def check_pr_command(
+    base: str = typer.Argument(..., help="Base branch, tag or commit to compare with HEAD."),
+    description_file: typer.FileText = typer.Option(
+        ...,
+        "--description-file",
+        help="UTF-8 PR description, or - for standard input.",
+        encoding="utf-8",
+    ),
+    path: Path = typer.Option(Path("."), "--path", help="Repository directory."),
+    fail_on_warning: bool = typer.Option(False, "--fail-on-warning", help="Exit 1 for warnings."),
+) -> None:
+    """Check a pull request description against its committed changes."""
+    from glowfin.drift.changes import ChangeError
+    from glowfin.drift.check_pr import check_pr
+
+    try:
+        report = check_pr(path, base, description_file.read())
+    except (ChangeError, OSError, UnicodeError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(2) from exc
+    reasons = {
+        "missing": "Name missing at HEAD",
+        "untouched": "Name untouched by the diff",
+        "no_tests": "No test file changed",
+        "no_docs": "No documentation file changed",
+    }
+    for warning in report.warnings:
+        typer.echo(f"{reasons[warning.kind]} ({warning.subject}): {warning.statement}")
+    if not report.warnings:
+        typer.echo("No PR description warnings.")
+    for file in report.unmentioned_files:
+        typer.echo(f"Unmentioned file: {file}")
+    if fail_on_warning and report.warnings:
+        raise typer.Exit(1)
+
+
 @app.command(rich_help_panel=DOCS)
 def drift(
     path: str = typer.Argument(".", help="Repository folder to check (indexed first if needed)."),
