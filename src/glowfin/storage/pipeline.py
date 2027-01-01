@@ -69,7 +69,8 @@ logger = get_logger("storage.pipeline")
 # the implementing type (not the trait, not <anonymous> when generic), Java enum constants with
 # bodies own their methods. 4: Rust `///` doc comments kept with the definition they describe,
 # definitions linked to the chunk with their code, not one with only their doc comment.
-# 6: Kotlin imports and packages recorded, Kotlin signatures start at `fun`, not an annotation.
+# 6: Kotlin imports and packages recorded, Kotlin signatures start after annotations, JS and
+# TS functions written as class fields indexed as methods.
 _CHUNKER_VERSION = 6
 # Chunks embedded between writes to the vector table (and progress saves).
 _VECTOR_BATCH = 256

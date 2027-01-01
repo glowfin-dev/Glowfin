@@ -1491,8 +1491,15 @@ class _Extractor:
                 (child for child in node.named_children if child.type == "compound_statement"), None
             )
         if self.grammar == "kotlin" and node.type == "function_declaration":
-            # Annotations are part of the node: `@JvmStatic` would be the whole first line.
-            start = next((c for c in node.children if c.type != "modifiers"), node)
+            # Annotations are among the modifiers: `@JvmStatic` would be the whole first line.
+            # Skip them, but keep `private`, `override` or `suspend`.
+            parts = [
+                part
+                for c in node.children
+                for part in (c.children if c.type == "modifiers" else [c])
+                if part.type != "annotation"
+            ]
+            start = parts[0] if parts else node
             end = next((c for c in node.children if c.type == "function_body"), None)
             raw = self.source[start.start_byte : end.start_byte if end else node.end_byte]
             raw = raw.split(b"\n", 1)[0] if end is None else raw

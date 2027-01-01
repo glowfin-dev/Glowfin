@@ -1655,6 +1655,24 @@ def test_kotlin_package_and_extension_signature(parser: TreeSitterParser) -> Non
 
 
 @pytest.mark.parametrize(
+    ("declaration", "expected"),
+    [
+        ("@JvmStatic\n    private suspend fun a() {}", "private suspend fun a()"),
+        ('@Deprecated("x") override fun b(): Int {', "override fun b(): Int"),
+        ("internal inline fun <T> c() {}", "internal inline fun <T> c()"),
+        ('@Suppress("u")\n    @JvmName("d")\n    fun d() {}', "fun d()"),
+    ],
+)
+def test_kotlin_signatures_skip_annotations_but_keep_modifiers(
+    parser: TreeSitterParser, declaration: str, expected: str
+) -> None:
+    closing = "\n        return 1\n    }" if declaration.endswith("{") else ""
+    source = f"class R {{\n    {declaration}{closing}\n}}\n"
+    (method,) = parser.parse_file("R.kt", source, "kotlin").definitions[0].children
+    assert method.signature == expected
+
+
+@pytest.mark.parametrize(
     ("source", "expected"),
     [
         ("package a.b\nclass X\n", ["a.b"]),
