@@ -290,6 +290,52 @@ def test_csharp_code_in_every_branch_of_an_if_is_read(parser: TreeSitterParser) 
     ]
 
 
+def test_csharp_trailing_comment_is_not_about_the_next_definition(parser: TreeSitterParser) -> None:
+    source = "class A {\n  int y; /// about y\n  void G() { }\n}\n"
+    method = _defs(parser.parse_file("a.cs", source, "csharp"))["A.G"]
+    assert (method.start_line, method.docstring) == (3, "")
+
+
+def test_csharp_comment_above_a_conditional_attribute(parser: TreeSitterParser) -> None:
+    source = "class A {\n  /// Doc.\n#if X\n  [Obsolete]\n#endif\n  void F() { }\n}\n"
+    method = _defs(parser.parse_file("a.cs", source, "csharp"))["A.F"]
+    assert (method.start_line, method.docstring) == (2, "/// Doc.")
+
+
+@pytest.mark.parametrize(
+    ("call", "expected"),
+    [
+        ("a?.B()?.C()", [("a", "B"), ("a.B()", "C")]),
+        ("a?.B().c?.D()", [("a", "B"), ("a.B().c", "D")]),
+        ("a?.B()?.C()?.D()", [("a", "B"), ("a.B()", "C"), ("a.B().C()", "D")]),
+        ("a?.M()!.N()", [("a", "M"), ("a.M()", "N")]),
+    ],
+)
+def test_csharp_chains_of_null_checks(
+    parser: TreeSitterParser, call: str, expected: list[tuple[str, str]]
+) -> None:
+    source = f"class A {{\n  void F() {{\n    {call};\n  }}\n}}\n"
+    references = parser.parse_file("a.cs", source, "csharp").references
+    assert sorted((r.qualifier, r.name) for r in references) == expected
+
+
+def test_csharp_long_chain_after_a_null_check_is_quick(parser: TreeSitterParser) -> None:
+    source = "class A {\n  void F() {\n    a?" + ".B()" * 1000 + ";\n  }\n}\n"
+    started = time.perf_counter()
+    references = parser.parse_file("a.cs", source, "csharp").references
+    assert len(references) == 1000
+    assert time.perf_counter() - started < 5  # climbing once per call took 15 s
+
+
+def test_csharp_branches_that_are_only_part_of_a_definition(parser: TreeSitterParser) -> None:
+    source = (
+        "class A {\n#if X\n  public async Task<int>\n#else\n  public int\n#endif\n  F() { return 1; }\n"
+        "#if X\n  [Obsolete]\n#endif\n  void G()\n#if X\n    => a.Run()\n#endif\n  ;\n  void H() { }\n}\n"
+    )
+    names = {name for name in _defs(parser.parse_file("a.cs", source, "csharp"))}
+    assert names == {"A", "A.F", "A.G", "A.H"}
+
+
 def test_perl_package_subs_and_method_calls(parser: TreeSitterParser) -> None:
     source = """\
 package Foo;

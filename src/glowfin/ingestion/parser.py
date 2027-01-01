@@ -354,12 +354,19 @@ _CLASS_LIKE_KINDS = {"class", "struct", "interface", "impl", "trait", "enum"}
 _ATTACHED_TYPES = {"comment", "line_comment", "block_comment", "attribute_item", "decorator"}
 
 _WS_RE = re.compile(r"\s+")
-_CSHARP_IF_RE = re.compile(rb"(?m)^[ \t]*#[ \t]*(?:if|elif|else|endif)\b[^\r\n]*")
+_CSHARP_IF_RE = re.compile(rb"(?m)^[ \t]*#[ \t]*(if|elif|else|endif)\b[^\r\n]*")
+# Comments, strings and characters, which may hold brackets of their own.
+_CSHARP_TEXT_RE = re.compile(
+    rb"//[^\n]*|/\*.*?\*/|\"\"\".*?\"\"\"|(?:@\$?|\$@)\"(?:[^\"]|\"\")*\""
+    rb"|\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])+'",
+    re.DOTALL,
+)
 _CSHARP_CHAIN_TYPES = {
     "conditional_access_expression",
     "member_access_expression",
     "invocation_expression",
     "element_access_expression",
+    "postfix_unary_expression",  # `a?.b()!.c()`
 }
 _IDENT_RE = re.compile(r"[A-Za-z_$][\w$]*")
 _ELIXIR_IDENT_RE = re.compile(r"[A-Za-z_][\w]*[?!]?")
@@ -479,11 +486,10 @@ class TreeSitterParser:
         if ts_language is None:
             return ParsedFile(path, language, lines)
         source = content.encode("utf-8")
-        code = source
-        if grammar == "csharp":
-            # The grammar skips the code after `#else`. Without these lines it reads every branch.
-            code = _CSHARP_IF_RE.sub(lambda m: b" " * len(m.group()), source)
-        root = Parser(ts_language).parse(code).root_node
+        parser = Parser(ts_language)
+        root = (
+            _csharp_root(parser, source) if grammar == "csharp" else parser.parse(source).root_node
+        )
         try:
             return _Extractor(path, language, grammar, source, lines).run(root)
         except _NestedTooDeeplyError:
@@ -512,6 +518,7 @@ class _Extractor:
         # Zig: the names standing for the standard library, and each scope's declarations.
         self._zig_std: set[str] = set()
         self._zig_scopes: dict[int, dict[str, bool | None]] = {}
+        self._csharp_starts: dict[int, int | None] = {}  # see `_csharp_object_start`
 
     def run(self, root: Node) -> ParsedFile:
         self.root = root
@@ -1321,6 +1328,12 @@ class _Extractor:
         ):
             # tree-sitter-rust ends `///` and `//!` comments at column 0 of the next line.
             end_row = sibling.end_point[0] - (sibling.end_point[1] == 0)
+            if self.grammar == "csharp":
+                # `#if X`, `[Obsolete]` and `#endif` may stand between the two.
+                while end_row < expected and _CSHARP_IF_RE.match(self.lines[expected].encode()):
+                    expected -= 1
+                if self._code_before(sibling):
+                    break  # `int y; /// about y` is about its own line
             if end_row != expected:
                 break  # a blank line separates it from the definition
             if any(c.type == "inner_doc_comment_marker" for c in sibling.children):
@@ -2007,18 +2020,36 @@ class _Extractor:
             inner = scope
         return False
 
+    def _code_before(self, node: Node) -> bool:
+        """Whether something else stands before ``node`` on its first line."""
+        return bool(self.source[node.start_byte - node.start_point[1] : node.start_byte].strip())
+
     def _csharp_conditional_callee(self, callee: Node, call: Node) -> str:
         """The whole callee of a C# call after ``?.``. Since tree-sitter-c-sharp 0.25, the object of
         ``a?.b.C()`` is on the ``?.`` expression around the call, and ``callee`` is only ``.b.C``."""
-        start = callee.start_byte
-        inner, outer = call, call.parent
-        while outer is not None and outer.type in _CSHARP_CHAIN_TYPES:
-            if outer.type == "conditional_access_expression":
-                if outer.child_by_field_name("condition") == inner:
-                    break
-                start = outer.start_byte
-            inner, outer = outer, outer.parent
-        return self.source[start : callee.end_byte].decode("utf-8", errors="replace")
+        start = self._csharp_object_start(call)
+        return self._text(callee) if start is None else self._slice(start, callee.end_byte)
+
+    def _csharp_object_start(self, node: Node) -> int | None:
+        """Where the object before the outermost ``?.`` around ``node`` starts. Each step is kept,
+        so a long chain of calls is climbed once and not once per call."""
+        climbed: list[tuple[int, int | None]] = []
+        while node.id not in self._csharp_starts:
+            outer = node.parent
+            if outer is None or outer.type not in _CSHARP_CHAIN_TYPES:
+                climbed.append((node.id, None))
+                break
+            after = (
+                outer.type == "conditional_access_expression"
+                and outer.child_by_field_name("condition") != node
+            )
+            climbed.append((node.id, outer.start_byte if after else None))
+            node = outer
+        start = self._csharp_starts.get(node.id)
+        for node_id, own in reversed(climbed):
+            start = own if start is None else start
+            self._csharp_starts[node_id] = start
+        return start
 
     def _callee_parts(self, callee: Node, call: Node) -> tuple[str, str]:
         if call.type == "message_expression":
@@ -2296,7 +2327,72 @@ class _Extractor:
     def _text(self, node: Node | None) -> str:
         if node is None:
             return ""
-        return self.source[node.start_byte : node.end_byte].decode("utf-8", errors="replace")
+        return self._slice(node.start_byte, node.end_byte)
+
+    def _slice(self, start: int, end: int) -> str:
+        return self.source[start:end].decode("utf-8", errors="replace")
+
+
+def _csharp_root(parser: Parser, source: bytes) -> Node:
+    """The syntax tree of a C# file with the code of every ``#if`` branch, or of the file as it is
+    when that reads better."""
+    code = _csharp_all_branches(source)
+    root = parser.parse(code).root_node
+    if root.has_error and code != source:
+        plain = parser.parse(source).root_node
+        if _error_count(plain) < _error_count(root):
+            return plain
+    return root
+
+
+def _error_count(root: Node) -> int:
+    count, nodes = 0, [root]
+    while nodes:
+        node = nodes.pop()
+        if node.is_error or node.is_missing:
+            count += 1
+        elif node.has_error:
+            nodes.extend(node.children)
+    return count
+
+
+def _csharp_all_branches(source: bytes) -> bytes:
+    """``source`` with ``#if`` ... ``#endif`` lines blanked out, at the same length, so the grammar
+    reads the code of every branch: since 0.25 it skips what follows ``#else``. A group stays as it
+    is when a branch is only part of something, such as one of two headers for the same body."""
+    code = bytearray(source)
+    groups: list[tuple[list[tuple[int, int]], list[bool]]] = []
+    for line in _CSHARP_IF_RE.finditer(source):
+        if line[1] == b"if":
+            groups.append(([line.span()], []))
+            continue
+        if not groups:
+            continue
+        lines, whole = groups[-1]
+        whole.append(_csharp_whole(source[lines[-1][1] : line.start()]))
+        lines.append(line.span())
+        if line[1] == b"endif":
+            groups.pop()
+            # Without `#else`, this is the code the compiler sees when the symbol is defined.
+            if len(whole) == 1 or all(whole):
+                for start, end in lines:
+                    code[start:end] = b" " * (end - start)
+    return bytes(code)
+
+
+def _csharp_whole(branch: bytes) -> bool:
+    """Whether the code of an ``#if`` branch stands on its own: its brackets are closed, and it ends
+    where a statement, a definition, an attribute or a list item ends."""
+    text = _CSHARP_IF_RE.sub(b"", _CSHARP_TEXT_RE.sub(b" ", branch)).strip()
+    if text and text[-1:] not in b";}],":
+        return False
+    opened = []
+    for char in text:
+        if char in b"([{":
+            opened.append(char)
+        elif char in b")]}" and (not opened or b")]}"[b"([{".index(opened.pop())] != char):
+            return False
+    return not opened
 
 
 def _last_leaf(node: Node) -> Node:
