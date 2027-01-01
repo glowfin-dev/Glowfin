@@ -509,3 +509,38 @@ def test_point2_path_tried_as_written_and_from_page_folder() -> None:
         merge_base_paths=frozenset({"other/y.py"}),
     )
     assert change3.caused(finding) is False
+
+
+def test_path_with_line_range_is_handled() -> None:
+    # A deleted-file reference written with a line range (tools/x.py:12-20) must be
+    # treated as the file path, not as a missing file.
+    change = Change(
+        files=frozenset(),
+        commits=frozenset(),
+        base_paths=frozenset({"tools/x.py"}),
+        merge_base_paths=frozenset({"tools/x.py"}),
+    )
+    finding = _finding(
+        kind="reference",
+        subject="tools/x.py:12-20",
+        doc_file="docs/guide.md",
+        evidence={"mention": "path"},
+    )
+    assert change.caused(finding) is True
+
+
+def test_saved_drift_report_path_is_kept(tmp_path: Path) -> None:
+    from glowfin.drift.changes import _words_and_paths_at_ref
+
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "report.json").write_text(
+        '{"findings": [], "counts": {}, "has_contradictions": false, "min_confidence": "low"}',
+        encoding="utf-8",
+    )
+    _git(root, "init", "-q", ".")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "base")
+
+    _words, paths = _words_and_paths_at_ref(root, "HEAD")
+    assert "report.json" in paths

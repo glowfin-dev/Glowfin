@@ -17,6 +17,7 @@ statements cost nothing), and the report keeps the findings the change is respon
 from __future__ import annotations
 
 import posixpath
+import re
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -85,9 +86,17 @@ class Change:
             object.__setattr__(self, "base_paths", bp)
             object.__setattr__(self, "merge_base_words", mbw)
             object.__setattr__(self, "merge_base_paths", mbp)
+        try:
+            now = (
+                frozenset(History(self._root).words_now())
+                if History(self._root).is_git
+                else frozenset()
+            )
+        except Exception:  # noqa: BLE001
+            now = frozenset()
+        object.__setattr__(self, "now_words", now)
 
     def caused(self, finding: DriftFinding) -> bool:
-        self._load()
         if finding.doc_file in self.files:
             return True
         if finding.code_file and finding.code_file in self.files:
@@ -132,14 +141,15 @@ class Change:
             if target and target in self.files:
                 return True
             return commit_check
+        self._load()
         # Anything with a space (e.g. "make fmt", headings) keeps the commit check.
         keep_commit = " " in subject or (finding.evidence or {}).get("heading") is not None
         # File paths: presence only (no commit check).
         if mention == "path":
             s = subject.strip()
-            # Drop a trailing line number (tools/x.py:12).
+            # Drop a trailing line number or range (tools/x.py:12, tools/x.py:12-20).
             head, sep, tail = s.rpartition(":")
-            if sep and tail.isdigit():
+            if sep and re.match(r"^\d+(?:-\d+)?$", tail):
                 s = head
             # Build candidate paths: as written, and (if relative) from the page's own folder.
             candidates: list[str] = []
@@ -148,7 +158,7 @@ class Change:
                 norm0 = ""
             candidates.append(norm0)
             if not s.startswith("/"):
-                doc_dir = str(Path(finding.doc_file).parent)
+                doc_dir = posixpath.dirname(finding.doc_file)
                 if doc_dir not in ("", "."):
                     norm1 = posixpath.normpath(doc_dir + "/" + s).removeprefix("./").strip("/")
                     if norm1 == ".":
@@ -161,8 +171,7 @@ class Change:
                 merge_has = True
                 if self.base_paths:
                     base_has = normalised in self.base_paths or any(
-                        p == normalised or p.endswith("/" + normalised)
-                        for p in self.base_paths
+                        p == normalised or p.endswith("/" + normalised) for p in self.base_paths
                     )
                     if self.merge_base_paths:
                         merge_has = normalised in self.merge_base_paths or any(
@@ -266,8 +275,6 @@ def _words_and_paths_at_ref(root: Path, ref: str) -> tuple[frozenset[bytes], fro
             continue
         manifest = bool(_MANIFEST_RE.search(rel))
         words |= words_of(blob, manifest=manifest)
-    if drift_files:
-        path_set -= drift_files
     return frozenset(words), frozenset(path_set)
 
 
@@ -310,14 +317,9 @@ def changes_since(root: str | Path, ref: str) -> Change:
     # Resolve names to commit ids so base == ref is detected by id, not by string.
     ref_commit = git("rev-parse", ref).strip() or ref
     base_commit = git("rev-parse", base).strip() or base
-    try:
-        now_words = frozenset(History(root).words_now()) if History(root).is_git else frozenset()
-    except Exception:  # noqa: BLE001
-        now_words = frozenset()
     return Change(
         frozenset(files - {""}),
         frozenset(commits),
-        now_words=now_words,
         _root=root,
         _ref_commit=ref_commit,
         _base_commit=base_commit,
