@@ -764,6 +764,7 @@ class Tools:
 
     async def drift_report(self, args: dict[str, Any], progress: Progress) -> ToolResult:
         from glowfin.api.engine import IndexOutdatedError, LLMUnavailableError, run_drift
+        from glowfin.drift.docset import DriftConfigError
 
         state, record = await self.engine.repo(args.get("repo"))
         level = str(args.get("min_confidence") or "medium")
@@ -788,7 +789,7 @@ class Tools:
 
             try:
                 reporter = await run_drift(state, record, use_llm=use_llm, progress=report_progress)
-            except (IndexOutdatedError, LLMUnavailableError) as exc:
+            except (DriftConfigError, IndexOutdatedError, LLMUnavailableError) as exc:
                 raise ToolError(str(exc)) from None
             report = dict(reporter.to_json())
         findings = [

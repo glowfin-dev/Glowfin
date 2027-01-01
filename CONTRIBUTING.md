@@ -75,9 +75,10 @@ uv sync --extra dev
 # 3. Install frontend dependencies
 cd frontend && npm install && cd ..
 
-# 4. Copy and fill in local configuration
+# 4. Copy the environment template, then uncomment only the values you need.
+#    Do not copy .glowfin.toml.example whole: create .glowfin.toml with only
+#    the lines you want to change, or the project file locks every setting.
 cp .env.example .env
-cp .glowfin.toml.example .glowfin.toml
 
 # 5. Install git hooks
 uv run pre-commit install --hook-type pre-commit --hook-type commit-msg

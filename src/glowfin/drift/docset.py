@@ -262,6 +262,22 @@ class Tree:
         return cls(frozenset(files), frozenset(dirs))
 
 
+class DriftConfigError(ValueError):
+    """A ``[drift]`` value that cannot be used. The message names the key and the file."""
+
+
+def _patterns(drift: dict[str, Any], key: str, path: Path) -> tuple[str, ...]:
+    """The patterns of one ``[drift]`` list; a single string is a list of one."""
+    value = drift.get(key)
+    if value is None:
+        return ()
+    if isinstance(value, str):
+        return (value,)
+    if isinstance(value, (list, tuple)) and all(isinstance(p, str) for p in value):
+        return tuple(value)
+    raise DriftConfigError(f"{path.name}: [drift] {key} must be a list of patterns, or one pattern")
+
+
 @dataclass(frozen=True)
 class DocRules:
     """A repository's own corrections (``[drift]`` in its ``.glowfin.toml``)."""
@@ -283,18 +299,34 @@ class DocRules:
                 logger.warning("Ignoring %s: %s", path, exc)
                 return cls()
             drift = data.get("drift", {})
+            if not isinstance(drift, dict):
+                raise DriftConfigError(f"{path.name}: [drift] must be a table of settings")
+            role_table = drift.get("roles") or {}
+            if not isinstance(role_table, dict):
+                raise DriftConfigError(
+                    f"{path.name}: [drift] roles must be a table of pattern = role"
+                )
             roles = []
-            for pattern, role in (drift.get("roles") or {}).items():
+            for pattern, role in role_table.items():
                 try:
                     roles.append((str(pattern), DocRole(str(role))))
                 except ValueError:
                     logger.warning("Unknown doc role %r for %r in %s", role, pattern, path)
             dismissed = drift.get("dismissed") or {}
             if isinstance(dismissed, list):  # IDs without reasons
+                if not all(isinstance(item, str) for item in dismissed):
+                    raise DriftConfigError(
+                        f"{path.name}: [drift] dismissed must be a list of finding IDs"
+                    )
                 dismissed = dict.fromkeys(dismissed, "")
+            elif not isinstance(dismissed, dict):
+                raise DriftConfigError(
+                    f"{path.name}: [drift] dismissed must be a table of ID = reason, "
+                    "or a list of IDs"
+                )
             return cls(
-                include=tuple(str(p) for p in drift.get("include") or ()),
-                exclude=tuple(str(p) for p in drift.get("exclude") or ()),
+                include=_patterns(drift, "include", path),
+                exclude=_patterns(drift, "exclude", path),
                 roles=tuple(roles),
                 dismissed=tuple((str(k).strip(), str(v)) for k, v in dismissed.items()),
             )
