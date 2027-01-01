@@ -461,6 +461,23 @@ def _derived_env_workspace(root: Path, filename: str, before: str, after: str) -
     return Workspace.open(root)
 
 
+def test_click_derives_a_variable_still_set_in_the_dockerfile(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "jobs"\n\n[project.scripts]\njobs = "cli:main"\n'
+    )
+    (tmp_path / "Dockerfile").write_text("FROM python:3.12\nENV JOBS_DATA_DIR=/data\n")
+    workspace = _derived_env_workspace(
+        tmp_path,
+        "cli.py",
+        'import os\n\ndef main():\n    print(os.getenv("JOBS_DATA_DIR"))\n',
+        "import click\n\n"
+        '@click.command(context_settings=dict(auto_envvar_prefix="JOBS"))\n'
+        '@click.option("--data-dir")\n'
+        "def main(data_dir):\n    print(data_dir)\n",
+    )
+    assert _stale(workspace, "Set `JOBS_DATA_DIR`.") == []
+
+
 def test_derived_env_with_prefix(tmp_path: Path) -> None:
     workspace = _derived_env_workspace(
         tmp_path,

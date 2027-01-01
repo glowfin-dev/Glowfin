@@ -172,7 +172,7 @@ def check_references(
             if m.kind == "env":
                 if env_sources is None:
                     env_sources = _env_prefixes(history)
-                if _derived_env(m, history, *env_sources):
+                if _derived_env(m, history, *env_sources, declared=True):
                     continue
             absent.append(m)
         elif m.kind == "flag" and "-" in m.lookup and m.lookup not in present:
@@ -790,7 +790,14 @@ def _env_prefixes(history: History) -> tuple[set[str], set[str]]:
     return prefixes, history.present_now(["BaseSettings", "AutomaticEnv", "envconfig"])
 
 
-def _derived_env(m: Mention, history: History, prefixes: set[str], mechanisms: set[str]) -> bool:
+def _derived_env(
+    m: Mention,
+    history: History,
+    prefixes: set[str],
+    mechanisms: set[str],
+    *,
+    declared: bool = False,
+) -> bool:
     """Whether the variable may be derived from a declared prefix and the name of a field or
     key that still exists (``GLOWFIN_`` + ``data_dir``), so it is read without being spelled."""
     if len(prefixes) == 1 and not mechanisms:
@@ -800,21 +807,26 @@ def _derived_env(m: Mention, history: History, prefixes: set[str], mechanisms: s
             continue
         if prefix == "" and not mechanisms:
             continue
-        if _field_exists(m.lookup[len(prefix) :].lower(), m.lookup, history):
+        if _field_exists(m.lookup[len(prefix) :].lower(), m.lookup, history, declared=declared):
             return True
     return False
 
 
-def _field_exists(field_name: str, env: str, history: History) -> bool:
-    """Look for a field annotation at the start of a line or a quoted key such as
-    ``data_dir``, ``data-dir``, ``data.dir`` or ``dataDir``. Skip lines containing the
-    variable's own name or an explicit ``alias=``."""
+def _field_exists(field_name: str, env: str, history: History, *, declared: bool = False) -> bool:
+    """Look for a name such as ``data_dir``, ``data-dir``, ``data.dir`` or ``dataDir``
+    apart from the variable's own name. With ``declared=True``, require a field annotation
+    or quoted key and skip lines containing ``alias=``."""
     parts = [p for p in field_name.split("_") if p]
     camel = parts[0] + "".join(p.title() for p in parts[1:])
     name = f"(?:{'[_.-]'.join(map(re.escape, parts))}|{re.escape(camel)})"
-    spelled = re.compile(rf"^\s*{name}\s*:(?!=)|[\"'`]{name}[\"'`,]")
+    if declared:
+        spelled = re.compile(rf"^\s*{name}\s*:(?!=)|[\"'`]{name}[\"'`,]")
+    else:
+        spelled = re.compile(rf"(?<![\w.-]){name}(?![\w-])")
     for path, _, text, _ in history.lines_now(["_".join(parts), camel], context=0):
-        if is_doc_path(path) or _is_test_path(path) or env in text or "alias=" in text:
+        if is_doc_path(path) or _is_test_path(path) or env in text:
+            continue
+        if declared and "alias=" in text:
             continue
         if spelled.search(text):
             return True
