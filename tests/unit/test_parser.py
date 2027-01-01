@@ -240,6 +240,56 @@ def test_more_languages(
     assert expected <= names
 
 
+def test_csharp_comments_belong_to_the_definition_below(parser: TreeSitterParser) -> None:
+    source = (
+        "/// <summary>\n/// Reads a file.\n/// </summary>\n[Obsolete]\npublic class Reader {\n"
+        "  /// <summary>Stops.</summary>\n  void Stop() { }\n\n"
+        "  /// <summary>Not about Go: a blank line follows.</summary>\n\n  void Go() { }\n}\n"
+    )
+    defs = _defs(parser.parse_file("a.cs", source, "csharp"))
+    assert (defs["Reader"].start_line, defs["Reader"].end_line) == (1, 12)
+    assert "Reads a file." in defs["Reader"].docstring
+    assert (defs["Reader.Stop"].start_line, defs["Reader.Stop"].end_line) == (6, 7)
+    assert "Stops." in defs["Reader.Stop"].docstring
+    assert defs["Reader.Go"].start_line == 11 and defs["Reader.Go"].docstring == ""
+
+
+def test_csharp_calls_after_a_null_check_keep_their_object(parser: TreeSitterParser) -> None:
+    source = (
+        "class A {\n  void F() {\n    a?.B();\n    a?.b.C();\n    a?.B().C();\n    a?.b?.C();\n"
+        "    this.a?.E();\n    a?.B(x.D(), y?.G());\n    H();\n  }\n}\n"
+    )
+    references = parser.parse_file("a.cs", source, "csharp").references
+    assert sorted((r.line, r.qualifier, r.name) for r in references) == [
+        (3, "a", "B"),
+        (4, "a.b", "C"),
+        (5, "a", "B"),
+        (5, "a.B()", "C"),
+        (6, "a.b", "C"),
+        (7, "this.a", "E"),
+        (8, "a", "B"),
+        (8, "x", "D"),
+        (8, "y", "G"),
+        (9, "", "H"),
+    ]
+
+
+def test_csharp_code_in_every_branch_of_an_if_is_read(parser: TreeSitterParser) -> None:
+    source = (
+        "class A {\n#if NET8\n  void F() { a.One(); }\n#elif NET6\n  void G() { b.Two(); }\n"
+        "  # else // older\n  void H() { c.Three(); }\n#endif\n  #region Rest\n  void I() { }\n"
+        "  #endregion\n}\n"
+    )
+    parsed = parser.parse_file("a.cs", source, "csharp")
+    lines = {name: d.start_line for name, d in _defs(parsed).items()}
+    assert lines == {"A": 1, "A.F": 3, "A.G": 5, "A.H": 7, "A.I": 10}
+    assert [(r.line, r.qualifier, r.name) for r in parsed.references] == [
+        (3, "a", "One"),
+        (5, "b", "Two"),
+        (7, "c", "Three"),
+    ]
+
+
 def test_perl_package_subs_and_method_calls(parser: TreeSitterParser) -> None:
     source = """\
 package Foo;

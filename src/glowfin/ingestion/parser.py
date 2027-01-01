@@ -354,6 +354,13 @@ _CLASS_LIKE_KINDS = {"class", "struct", "interface", "impl", "trait", "enum"}
 _ATTACHED_TYPES = {"comment", "line_comment", "block_comment", "attribute_item", "decorator"}
 
 _WS_RE = re.compile(r"\s+")
+_CSHARP_IF_RE = re.compile(rb"(?m)^[ \t]*#[ \t]*(?:if|elif|else|endif)\b[^\r\n]*")
+_CSHARP_CHAIN_TYPES = {
+    "conditional_access_expression",
+    "member_access_expression",
+    "invocation_expression",
+    "element_access_expression",
+}
 _IDENT_RE = re.compile(r"[A-Za-z_$][\w$]*")
 _ELIXIR_IDENT_RE = re.compile(r"[A-Za-z_][\w]*[?!]?")
 # Julia identifiers may end in `!` (`reset!(x)` bang-free mutation is the convention).
@@ -472,7 +479,11 @@ class TreeSitterParser:
         if ts_language is None:
             return ParsedFile(path, language, lines)
         source = content.encode("utf-8")
-        root = Parser(ts_language).parse(source).root_node
+        code = source
+        if grammar == "csharp":
+            # The grammar skips the code after `#else`. Without these lines it reads every branch.
+            code = _CSHARP_IF_RE.sub(lambda m: b" " * len(m.group()), source)
+        root = Parser(ts_language).parse(code).root_node
         try:
             return _Extractor(path, language, grammar, source, lines).run(root)
         except _NestedTooDeeplyError:
@@ -1285,6 +1296,7 @@ class _Extractor:
         expected = start - 1
         while sibling is not None and (
             sibling.type in _ATTACHED_TYPES
+            or (self.grammar == "csharp" and sibling.type == "documentation_comment")
             # A Julia docstring is a string literal directly above its definition.
             or (self.grammar == "julia" and sibling.type == "string_literal")
             or (
@@ -1995,6 +2007,19 @@ class _Extractor:
             inner = scope
         return False
 
+    def _csharp_conditional_callee(self, callee: Node, call: Node) -> str:
+        """The whole callee of a C# call after ``?.``. Since tree-sitter-c-sharp 0.25, the object of
+        ``a?.b.C()`` is on the ``?.`` expression around the call, and ``callee`` is only ``.b.C``."""
+        start = callee.start_byte
+        inner, outer = call, call.parent
+        while outer is not None and outer.type in _CSHARP_CHAIN_TYPES:
+            if outer.type == "conditional_access_expression":
+                if outer.child_by_field_name("condition") == inner:
+                    break
+                start = outer.start_byte
+            inner, outer = outer, outer.parent
+        return self.source[start : callee.end_byte].decode("utf-8", errors="replace")
+
     def _callee_parts(self, callee: Node, call: Node) -> tuple[str, str]:
         if call.type == "message_expression":
             methods = call.children_by_field_name("method")
@@ -2041,6 +2066,8 @@ class _Extractor:
                     self._text(callee.child_by_field_name("table"))[:80],
                 )
             text = self._text(callee)
+            if self.grammar == "csharp" and text.startswith((".", "[")):
+                text = self._csharp_conditional_callee(callee, call)
             for separator in ("?.", "::", "->", "!."):
                 text = text.replace(separator, ".")
             qualifier, _, name = text.rpartition(".")
