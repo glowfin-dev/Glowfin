@@ -76,6 +76,8 @@ _JS_DEFINITIONS = {
     "enum_declaration": "enum",
     "internal_module": "namespace",
 }
+# Values that make a JS/TS class field a method: `handleClick = () => {...}`.
+_JS_FUNCTION_VALUES = {"arrow_function", "function_expression", "function", "generator_function"}
 
 # What makes an OCaml `let` a function rather than a value.
 _OCAML_FUNCTION_PARTS = {"parameter", "fun_expression", "function_expression", "function_type"}
@@ -1234,6 +1236,8 @@ class _Extractor:
             return self._zig_type(node, parent)
         if self.grammar not in {"javascript", "typescript", "tsx"}:
             return None
+        if node.type in {"field_definition", "public_field_definition"}:
+            return self._function_field(node, parent)
         if node.type not in {"lexical_declaration", "variable_declaration"}:
             return None
         declarators = [c for c in node.named_children if c.type == "variable_declarator"]
@@ -1252,6 +1256,22 @@ class _Extractor:
         name = self._text(name_node) if name_node is not None else "<anonymous>"
         kind = "class" if value.type == "class" else "function"
         return self._make(node, value, name, kind, parent), value
+
+    def _function_field(
+        self, node: Node, parent: Definition | None
+    ) -> tuple[Definition, Node] | None:
+        """``handleClick = () => {...}`` in a class body: a method written as a field. A field
+        that holds anything else (``state = {}``) is not a definition."""
+        value = node.child_by_field_name("value")
+        if value is None or value.type not in _JS_FUNCTION_VALUES:
+            return None
+        # JavaScript names the field `property`, TypeScript `name`.
+        name_node = node.child_by_field_name("property") or node.child_by_field_name("name")
+        if name_node is None:
+            return None
+        # Walk the whole field, not only its value: calls in its decorators (`@debounce(100)`)
+        # and a computed name (`[key()]`) count too, as they do for a method.
+        return self._make(node, value, self._text(name_node), "method", parent), node
 
     def _zig_type(self, node: Node, parent: Definition | None) -> tuple[Definition, Node] | None:
         """``const Point = struct {...};`` is the struct ``Point``."""
