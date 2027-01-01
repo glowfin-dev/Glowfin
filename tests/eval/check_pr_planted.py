@@ -24,13 +24,15 @@ import re
 import subprocess
 import tempfile
 from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
 from glowfin.drift.changes import pr_changes
-from glowfin.drift.check_pr import check_pr
+from glowfin.drift.check_pr import PRWarning, check_pr
 from glowfin.drift.docset import is_doc_path
 from glowfin.drift.history import History
+from glowfin.drift.statements import read_statements
 from glowfin.ingestion.parser import TreeSitterParser
 from glowfin.ingestion.walker import detect_language
 from glowfin.retrieval.router import is_test_path
@@ -40,6 +42,30 @@ DEV_AUDIT = EVAL_DIR / "check_pr_audit.json"
 FRESH_AUDIT = EVAL_DIR / "check_pr_fresh_audit.json"
 REPORT = EVAL_DIR / "check_pr_planted_results.md"
 PER_REPO = 9
+
+
+_TEST_CLAIMS = (
+    "Adds unit tests.",
+    "Tests added.",
+    "Added two unit tests.",
+    "Unit tests were added.",
+)
+_DOC_CLAIMS = (
+    "Updates the docs.",
+    "Docs updated.",
+    "Documentation updated.",
+    "Docs have been updated.",
+)
+_MISSING_CLAIMS = (
+    "Fixes the timeout in `nonexistent_helper`.",
+    "Updates `nonexistent_helper` to validate inputs.",
+    "Removes `nonexistent_helper`.",
+)
+_UNTOUCHED_CLAIMS = (
+    "Updates `{name}`.",
+    "Fixes a bug in `{name}`.",
+    "Simplifies `{name}`.",
+)
 
 
 @dataclass(frozen=True)
@@ -54,6 +80,18 @@ class PlantedCase:
 
 def _git(root: Path, *args: str) -> None:
     subprocess.run(["git", "-C", str(root), *args], check=True, stdout=subprocess.DEVNULL)
+
+
+def match_planted_warning(
+    baseline: Iterable[PRWarning],
+    warnings: Iterable[PRWarning],
+    kind: str,
+    subject: str,
+    claim: str,
+) -> bool:
+    """Credit only a new warning attributable to the injected statement."""
+    expected = {PRWarning(kind, subject, s.text) for s in read_statements("pr.md", claim)}
+    return bool(expected.intersection(set(warnings).difference(baseline)))
 
 
 def _pick_untouched_symbol(
@@ -121,15 +159,15 @@ def run(rows: list[dict[str, object]]) -> list[PlantedCase]:
             _git(root, "init", "-q")
             commits = sorted({str(row[key]) for row in cases for key in ("base", "head")})
             _git(root, "fetch", "-q", "--no-tags", f"https://github.com/{repo}.git", *commits)
-            history = History(root)
 
-            for row in cases:
+            for idx, row in enumerate(cases):
                 base = str(row["base"])
                 head = str(row["head"])
                 url = str(row["url"])
                 description = str(row["description"])
                 _git(root, "update-ref", "--no-deref", "HEAD", head)
 
+                history = History(root)
                 changes = pr_changes(root, base)
                 changed_paths = {
                     p for change in changes for p in (change.old_path, change.new_path) if p
@@ -142,23 +180,27 @@ def run(rows: list[dict[str, object]]) -> list[PlantedCase]:
                     errors="replace",
                 )
 
-                baseline = {(w.kind, w.subject) for w in check_pr(root, base, description).warnings}
+                baseline = check_pr(root, base, description).warnings
 
+                missing_claim = _MISSING_CLAIMS[idx % len(_MISSING_CLAIMS)]
                 planted: list[tuple[str, str, str]] = [
-                    ("missing", "nonexistent_helper", "Fixes the timeout in `nonexistent_helper`.")
+                    ("missing", "nonexistent_helper", missing_claim)
                 ]
                 untouched = _pick_untouched_symbol(history, changed_paths, diff_text, parser)
                 if untouched:
-                    planted.append(("untouched", untouched, f"Updates `{untouched}`."))
+                    untouched_claim = _UNTOUCHED_CLAIMS[idx % len(_UNTOUCHED_CLAIMS)].format(
+                        name=untouched
+                    )
+                    planted.append(("untouched", untouched, untouched_claim))
                 if not has_tests:
-                    planted.append(("no_tests", "tests", "Adds unit tests."))
+                    planted.append(("no_tests", "tests", _TEST_CLAIMS[idx % len(_TEST_CLAIMS)]))
                 if not has_docs:
-                    planted.append(("no_docs", "docs", "Updates the docs."))
+                    planted.append(("no_docs", "docs", _DOC_CLAIMS[idx % len(_DOC_CLAIMS)]))
 
                 for kind, subject, claim in planted:
                     mutated = f"{description}\n\n{claim}" if description.strip() else claim
-                    warnings = {(w.kind, w.subject) for w in check_pr(root, base, mutated).warnings}
-                    caught = (kind, subject) in (warnings - baseline)
+                    warnings = check_pr(root, base, mutated).warnings
+                    caught = match_planted_warning(baseline, warnings, kind, subject, claim)
                     results.append(PlantedCase(repo, url, kind, subject, claim, caught))
 
             print(f"{repo}: {len(cases)} PRs evaluated", flush=True)

@@ -5,9 +5,9 @@ This independent evaluation sampled **54 merged pull requests** from three repos
 | Repository | Merged PRs | Initial warnings | Final warnings | True positives | False positives |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | psf/requests | 18 | 14 | 0 | 0 | 0 |
-| pytest-dev/pytest | 18 | 21 | 3 | 0 | 3 |
-| pydantic/pydantic | 18 | 23 | 1 | 0 | 1 |
-| **Total** | **54** | **58** | **4** | **0** | **4** |
+| pytest-dev/pytest | 18 | 21 | 0 | 0 | 0 |
+| pydantic/pydantic | 18 | 23 | 0 | 0 | 0 |
+| **Total** | **54** | **58** | **0** | **0** | **0** |
 
 For each repository, `tests/eval/check_pr_fresh.py` collected the first 18 merged PRs from GitHub's closed-PR list sorted by most recently updated, keeping empty descriptions and zero-warning PRs. Replaying the saved commit SHAs checks the exact descriptions captured at collection time.
 
@@ -20,14 +20,12 @@ Every emitted warning was inspected against the saved description and diff and c
 - **5 warnings** were Dependabot HTML changelog quotes (`<blockquote>` / `<details>`) in `psf/requests` #7010 and #7026 triggering `no_docs`.
 - **53 warnings** were backticked names in non-change sentences: stdlib/third-party modules (`ssl`, `math`, `pickle`, `typing`, `typing_extensions`, `difflib.ndiff`, `json.loads`, `annotated_types`), dev tools (`ruff`, `mypy`, `grep`), branch names (`main`), commit SHAs (`b252dc21`), directory/category names (`changelog`, `reproducer`, `improvement`, `bugfix`), and background/backport explanations.
 
-### Final run after tightening filters (4 warnings)
+### Final run after review feedback (0 warnings)
 
-Removing the ambiguous words `call`, `patch`, and `set` from `_CHANGE_VERB` and skipping hex commit SHAs (7–40 characters containing both digits and letters) reduced the 10 warnings to **4** across the 54 fresh merged PRs (and kept **0 warnings** across the 51 `pallets` merged PRs):
+Requiring identifiers to be the direct object of a leading change verb (skipping unticked `[ ]` items, `"without changing x"`, and passive sentences like `"x was removed"`), checking fallback presence across text files at `HEAD` and changed lines, and counting inline Rust tests reduced the remaining 4 false alarms to **0** across all 54 fresh merged PRs (and kept **0 warnings** across the 51 `pallets` merged PRs):
 
-- **4 wrong warnings across 105 merged PRs = 0.76 per 20 PRs** (meets the maintainer's threshold of ≤ 1 wrong warning per 20 PRs).
-- `pytest-dev/pytest` #15048 (`untouched`, `pytest.exit()`): explains preserved exit statuses; `pytest.exit()` is not edited.
-- `pytest-dev/pytest` #15317 (`missing`, `improvement` and `bugfix`): towncrier changelog filename categories, not code symbols.
-- `pydantic/pydantic` #14692 (`untouched`, `GenerateJsonSchema.bool_schema`): states a JSON example in `docs/internals/architecture.md` matches that method.
+- **0 wrong warnings across 105 merged PRs.**
+- Earlier warnings removed by the leading-verb rule: `pytest-dev/pytest` #15048 (`pytest.exit()`), `pytest-dev/pytest` #15317 (`improvement` and `bugfix`), and `pydantic/pydantic` #14692 (`GenerateJsonSchema.bool_schema`).
 
 ### Recall (what it catches)
 

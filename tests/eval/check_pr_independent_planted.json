@@ -1,0 +1,1993 @@
+{
+  "positives": [
+    {
+      "repo": "BurntSushi/ripgrep",
+      "url": "https://github.com/BurntSushi/ripgrep/pull/3534",
+      "kind": "missing",
+      "template": "fixes_timeout",
+      "subject": "nonexistent_helper",
+      "claim": "Fixes the timeout in `nonexistent_helper`.",
+      "caught": true
+    },
+    {
+      "repo": "BurntSushi/ripgrep",
+      "url": "https://github.com/BurntSushi/ripgrep/pull/3534",
+      "kind": "untouched",
+      "template": "updates_sym",
+      "subject": "set_windows_exe_options",
+      "claim": "Updates `set_windows_exe_options`.",
+      "caught": true
+    },
+    {
+      "repo": "BurntSushi/ripgrep",
+      "url": "https://github.com/BurntSushi/ripgrep/pull/3534",
+      "kind": "no_docs",
+      "template": "updates_docs",
+      "subject": "docs",
+      "claim": "Updates the docs.",
+      "caught": true
+    },
+    {
+      "repo": "BurntSushi/ripgrep",
+      "url": "https://github.com/BurntSushi/ripgrep/pull/3680",
+      "kind": "missing",
+      "template": "updates_validate",
+      "subject": "nonexistent_helper",
+      "claim": "Updates `nonexistent_helper` to handle empty input.",
+      "caught": true
+    },
+    {
+      "repo": "BurntSushi/ripgrep",
+      "url": "https://github.com/BurntSushi/ripgrep/pull/3680",
+      "kind": "untouched",
+      "template": "fixes_bug_in",
+      "subject": "set_windows_exe_options",
+      "claim": "Fixes a bug in `set_windows_exe_options`.",
+      "caught": true
+    },
+    {
+      "repo": "BurntSushi/ripgrep",
+      "url": "https://github.com/BurntSushi/ripgrep/pull/3680",
+      "kind": "no_tests",
+      "template": "tests_added",
+      "subject": "tests",
+      "claim": "Tests added.",
+      "caught": true
+    },
+    {
+      "repo": "BurntSushi/ripgrep",
+      "url": "https://github.com/BurntSushi/ripgrep/pull/3680",
+      "kind": "no_docs",
+      "template": "docs_updated",
+      "subject": "docs",
+      "claim": "Docs updated.",
+      "caught": true
+    },
+    {
+      "repo": "BurntSushi/ripgrep",
+      "url": "https://github.com/BurntSushi/ripgrep/pull/3576",
+      "kind": "missing",
+      "template": "removes_fn",
+      "subject": "nonexistent_helper",
+      "claim": "Removes `nonexistent_helper`.",
+      "caught": true
+    },
+    {
+      "repo": "BurntSushi/ripgrep",
+      "url": "https://github.com/BurntSushi/ripgrep/pull/3576",
+      "kind": "untouched",
+      "template": "simplifies_sym",
+      "subject": "set_windows_exe_options",
+      "claim": "Simplifies `set_windows_exe_options`.",
+      "caught": true
+    },
+    {
+      "repo": "BurntSushi/ripgrep",
+      "url": "https://github.com/BurntSushi/ripgrep/pull/3576",
+      "kind": "no_docs",
+      "template": "documentation_updated",
+      "subject": "docs",
+      "claim": "Documentation updated.",
+      "caught": true
+    },
+    {
+      "repo": "BurntSushi/ripgrep",
+      "url": "https://github.com/BurntSushi/ripgrep/pull/3630",
+      "kind": "missing",
+      "template": "refactors_fn",
+      "subject": "nonexistent_helper",
+      "claim": "Refactors `nonexistent_helper` for clarity.",
+      "caught": true
+    },
+    {
+      "repo": "BurntSushi/ripgrep",
+      "url": "https://github.com/BurntSushi/ripgrep/pull/3630",
+      "kind": "untouched",
+      "template": "refactors_sym",
+      "subject": "set_windows_exe_options",
+      "claim": "Refactors `set_windows_exe_options`.",
+      "caught": true
+    },
+    {
+      "repo": "BurntSushi/ripgrep",
+      "url": "https://github.com/BurntSushi/ripgrep/pull/3630",
+      "kind": "no_docs",
+      "template": "docs_have_been_updated",
+      "subject": "docs",
+      "claim": "Docs have been updated.",
+      "caught": true
+    },
+    {
+      "repo": "BurntSushi/ripgrep",
+      "url": "https://github.com/BurntSushi/ripgrep/pull/3628",
+      "kind": "missing",
+      "template": "checked_item",
+      "subject": "nonexistent_helper",
+      "claim": "- [x] Fixes `nonexistent_helper`.",
+      "caught": true
+    },
+    {
+      "repo": "BurntSushi/ripgrep",
+      "url": "https://github.com/BurntSushi/ripgrep/pull/3628",
+      "kind": "untouched",
+      "template": "this_pr_updates",
+      "subject": "set_windows_exe_options",
+      "claim": "This PR updates `set_windows_exe_options`.",
+      "caught": true
+    },
+    {
+      "repo": "BurntSushi/ripgrep",
+      "url": "https://github.com/BurntSushi/ripgrep/pull/3628",
+      "kind": "no_tests",
+      "template": "added_3_regression_tests",
+      "subject": "tests",
+      "claim": "Added 3 regression tests.",
+      "caught": true
+    },
+    {
+      "repo": "BurntSushi/ripgrep",
+      "url": "https://github.com/BurntSushi/ripgrep/pull/3627",
+      "kind": "missing",
+      "template": "renames_fn",
+      "subject": "nonexistent_helper",
+      "claim": "This PR renames `nonexistent_helper` to `other_missing_helper`.",
+      "caught": true
+    },
+    {
+      "repo": "BurntSushi/ripgrep",
+      "url": "https://github.com/BurntSushi/ripgrep/pull/3627",
+      "kind": "untouched",
+      "template": "updates_sym",
+      "subject": "set_windows_exe_options",
+      "claim": "Updates `set_windows_exe_options`.",
+      "caught": true
+    },
+    {
+      "repo": "BurntSushi/ripgrep",
+      "url": "https://github.com/BurntSushi/ripgrep/pull/3627",
+      "kind": "no_docs",
+      "template": "adds_documentation",
+      "subject": "docs",
+      "claim": "Adds documentation.",
+      "caught": true
+    },
+    {
+      "repo": "BurntSushi/ripgrep",
+      "url": "https://github.com/BurntSushi/ripgrep/pull/3626",
+      "kind": "missing",
+      "template": "fixes_timeout",
+      "subject": "nonexistent_helper",
+      "claim": "Fixes the timeout in `nonexistent_helper`.",
+      "caught": true
+    },
+    {
+      "repo": "BurntSushi/ripgrep",
+      "url": "https://github.com/BurntSushi/ripgrep/pull/3626",
+      "kind": "untouched",
+      "template": "fixes_bug_in",
+      "subject": "set_windows_exe_options",
+      "claim": "Fixes a bug in `set_windows_exe_options`.",
+      "caught": true
+    },
+    {
+      "repo": "BurntSushi/ripgrep",
+      "url": "https://github.com/BurntSushi/ripgrep/pull/3626",
+      "kind": "no_docs",
+      "template": "updates_docs",
+      "subject": "docs",
+      "claim": "Updates the docs.",
+      "caught": true
+    },
+    {
+      "repo": "sharkdp/fd",
+      "url": "https://github.com/sharkdp/fd/pull/2271",
+      "kind": "missing",
+      "template": "fixes_timeout",
+      "subject": "nonexistent_helper",
+      "claim": "Fixes the timeout in `nonexistent_helper`.",
+      "caught": true
+    },
+    {
+      "repo": "sharkdp/fd",
+      "url": "https://github.com/sharkdp/fd/pull/2271",
+      "kind": "untouched",
+      "template": "updates_sym",
+      "subject": "prompt",
+      "claim": "Updates `prompt`.",
+      "caught": true
+    },
+    {
+      "repo": "sharkdp/fd",
+      "url": "https://github.com/sharkdp/fd/pull/2257",
+      "kind": "missing",
+      "template": "updates_validate",
+      "subject": "nonexistent_helper",
+      "claim": "Updates `nonexistent_helper` to handle empty input.",
+      "caught": true
+    },
+    {
+      "repo": "sharkdp/fd",
+      "url": "https://github.com/sharkdp/fd/pull/2257",
+      "kind": "untouched",
+      "template": "fixes_bug_in",
+      "subject": "prompt",
+      "claim": "Fixes a bug in `prompt`.",
+      "caught": true
+    },
+    {
+      "repo": "sharkdp/fd",
+      "url": "https://github.com/sharkdp/fd/pull/2257",
+      "kind": "no_tests",
+      "template": "tests_added",
+      "subject": "tests",
+      "claim": "Tests added.",
+      "caught": true
+    },
+    {
+      "repo": "sharkdp/fd",
+      "url": "https://github.com/sharkdp/fd/pull/2257",
+      "kind": "no_docs",
+      "template": "docs_updated",
+      "subject": "docs",
+      "claim": "Docs updated.",
+      "caught": true
+    },
+    {
+      "repo": "sharkdp/fd",
+      "url": "https://github.com/sharkdp/fd/pull/2092",
+      "kind": "missing",
+      "template": "removes_fn",
+      "subject": "nonexistent_helper",
+      "claim": "Removes `nonexistent_helper`.",
+      "caught": true
+    },
+    {
+      "repo": "sharkdp/fd",
+      "url": "https://github.com/sharkdp/fd/pull/2092",
+      "kind": "untouched",
+      "template": "simplifies_sym",
+      "subject": "prompt",
+      "claim": "Simplifies `prompt`.",
+      "caught": true
+    },
+    {
+      "repo": "sharkdp/fd",
+      "url": "https://github.com/sharkdp/fd/pull/2092",
+      "kind": "no_tests",
+      "template": "added_two_unit_tests",
+      "subject": "tests",
+      "claim": "Added two unit tests.",
+      "caught": true
+    },
+    {
+      "repo": "sharkdp/fd",
+      "url": "https://github.com/sharkdp/fd/pull/1995",
+      "kind": "missing",
+      "template": "refactors_fn",
+      "subject": "nonexistent_helper",
+      "claim": "Refactors `nonexistent_helper` for clarity.",
+      "caught": true
+    },
+    {
+      "repo": "sharkdp/fd",
+      "url": "https://github.com/sharkdp/fd/pull/1995",
+      "kind": "untouched",
+      "template": "refactors_sym",
+      "subject": "prompt",
+      "claim": "Refactors `prompt`.",
+      "caught": true
+    },
+    {
+      "repo": "sharkdp/fd",
+      "url": "https://github.com/sharkdp/fd/pull/1995",
+      "kind": "no_tests",
+      "template": "unit_tests_were_added",
+      "subject": "tests",
+      "claim": "Unit tests were added.",
+      "caught": true
+    },
+    {
+      "repo": "sharkdp/fd",
+      "url": "https://github.com/sharkdp/fd/pull/2229",
+      "kind": "missing",
+      "template": "checked_item",
+      "subject": "nonexistent_helper",
+      "claim": "- [x] Fixes `nonexistent_helper`.",
+      "caught": true
+    },
+    {
+      "repo": "sharkdp/fd",
+      "url": "https://github.com/sharkdp/fd/pull/2229",
+      "kind": "untouched",
+      "template": "this_pr_updates",
+      "subject": "prompt",
+      "claim": "This PR updates `prompt`.",
+      "caught": true
+    },
+    {
+      "repo": "sharkdp/fd",
+      "url": "https://github.com/sharkdp/fd/pull/2229",
+      "kind": "no_tests",
+      "template": "added_3_regression_tests",
+      "subject": "tests",
+      "claim": "Added 3 regression tests.",
+      "caught": true
+    },
+    {
+      "repo": "sharkdp/fd",
+      "url": "https://github.com/sharkdp/fd/pull/2229",
+      "kind": "no_docs",
+      "template": "updated_readme",
+      "subject": "docs",
+      "claim": "Updated the README.",
+      "caught": true
+    },
+    {
+      "repo": "sharkdp/fd",
+      "url": "https://github.com/sharkdp/fd/pull/1571",
+      "kind": "missing",
+      "template": "renames_fn",
+      "subject": "nonexistent_helper",
+      "claim": "This PR renames `nonexistent_helper` to `other_missing_helper`.",
+      "caught": true
+    },
+    {
+      "repo": "sharkdp/fd",
+      "url": "https://github.com/sharkdp/fd/pull/1571",
+      "kind": "untouched",
+      "template": "updates_sym",
+      "subject": "prompt",
+      "claim": "Updates `prompt`.",
+      "caught": true
+    },
+    {
+      "repo": "sharkdp/fd",
+      "url": "https://github.com/sharkdp/fd/pull/2221",
+      "kind": "missing",
+      "template": "fixes_timeout",
+      "subject": "nonexistent_helper",
+      "claim": "Fixes the timeout in `nonexistent_helper`.",
+      "caught": true
+    },
+    {
+      "repo": "sharkdp/fd",
+      "url": "https://github.com/sharkdp/fd/pull/2221",
+      "kind": "untouched",
+      "template": "fixes_bug_in",
+      "subject": "prompt",
+      "claim": "Fixes a bug in `prompt`.",
+      "caught": true
+    },
+    {
+      "repo": "spf13/cobra",
+      "url": "https://github.com/spf13/cobra/pull/2607",
+      "kind": "missing",
+      "template": "fixes_timeout",
+      "subject": "nonexistent_helper",
+      "claim": "Fixes the timeout in `nonexistent_helper`.",
+      "caught": true
+    },
+    {
+      "repo": "spf13/cobra",
+      "url": "https://github.com/spf13/cobra/pull/2607",
+      "kind": "untouched",
+      "template": "updates_sym",
+      "subject": "AppendActiveHelp",
+      "claim": "Updates `AppendActiveHelp`.",
+      "caught": true
+    },
+    {
+      "repo": "spf13/cobra",
+      "url": "https://github.com/spf13/cobra/pull/2607",
+      "kind": "no_tests",
+      "template": "adds_unit_tests",
+      "subject": "tests",
+      "claim": "Adds unit tests.",
+      "caught": true
+    },
+    {
+      "repo": "spf13/cobra",
+      "url": "https://github.com/spf13/cobra/pull/2599",
+      "kind": "missing",
+      "template": "updates_validate",
+      "subject": "nonexistent_helper",
+      "claim": "Updates `nonexistent_helper` to handle empty input.",
+      "caught": true
+    },
+    {
+      "repo": "spf13/cobra",
+      "url": "https://github.com/spf13/cobra/pull/2599",
+      "kind": "untouched",
+      "template": "fixes_bug_in",
+      "subject": "AppendActiveHelp",
+      "claim": "Fixes a bug in `AppendActiveHelp`.",
+      "caught": true
+    },
+    {
+      "repo": "spf13/cobra",
+      "url": "https://github.com/spf13/cobra/pull/2599",
+      "kind": "no_tests",
+      "template": "tests_added",
+      "subject": "tests",
+      "claim": "Tests added.",
+      "caught": true
+    },
+    {
+      "repo": "spf13/cobra",
+      "url": "https://github.com/spf13/cobra/pull/2429",
+      "kind": "missing",
+      "template": "removes_fn",
+      "subject": "nonexistent_helper",
+      "claim": "Removes `nonexistent_helper`.",
+      "caught": true
+    },
+    {
+      "repo": "spf13/cobra",
+      "url": "https://github.com/spf13/cobra/pull/2429",
+      "kind": "untouched",
+      "template": "simplifies_sym",
+      "subject": "AppendActiveHelp",
+      "claim": "Simplifies `AppendActiveHelp`.",
+      "caught": true
+    },
+    {
+      "repo": "spf13/cobra",
+      "url": "https://github.com/spf13/cobra/pull/2429",
+      "kind": "no_tests",
+      "template": "added_two_unit_tests",
+      "subject": "tests",
+      "claim": "Added two unit tests.",
+      "caught": true
+    },
+    {
+      "repo": "spf13/cobra",
+      "url": "https://github.com/spf13/cobra/pull/2429",
+      "kind": "no_docs",
+      "template": "documentation_updated",
+      "subject": "docs",
+      "claim": "Documentation updated.",
+      "caught": true
+    },
+    {
+      "repo": "spf13/cobra",
+      "url": "https://github.com/spf13/cobra/pull/2397",
+      "kind": "missing",
+      "template": "refactors_fn",
+      "subject": "nonexistent_helper",
+      "claim": "Refactors `nonexistent_helper` for clarity.",
+      "caught": true
+    },
+    {
+      "repo": "spf13/cobra",
+      "url": "https://github.com/spf13/cobra/pull/2397",
+      "kind": "untouched",
+      "template": "refactors_sym",
+      "subject": "AppendActiveHelp",
+      "claim": "Refactors `AppendActiveHelp`.",
+      "caught": true
+    },
+    {
+      "repo": "spf13/cobra",
+      "url": "https://github.com/spf13/cobra/pull/2356",
+      "kind": "missing",
+      "template": "checked_item",
+      "subject": "nonexistent_helper",
+      "claim": "- [x] Fixes `nonexistent_helper`.",
+      "caught": true
+    },
+    {
+      "repo": "spf13/cobra",
+      "url": "https://github.com/spf13/cobra/pull/2356",
+      "kind": "untouched",
+      "template": "this_pr_updates",
+      "subject": "AppendActiveHelp",
+      "claim": "This PR updates `AppendActiveHelp`.",
+      "caught": true
+    },
+    {
+      "repo": "spf13/cobra",
+      "url": "https://github.com/spf13/cobra/pull/2356",
+      "kind": "no_docs",
+      "template": "updated_readme",
+      "subject": "docs",
+      "claim": "Updated the README.",
+      "caught": true
+    },
+    {
+      "repo": "spf13/cobra",
+      "url": "https://github.com/spf13/cobra/pull/2389",
+      "kind": "missing",
+      "template": "renames_fn",
+      "subject": "nonexistent_helper",
+      "claim": "This PR renames `nonexistent_helper` to `other_missing_helper`.",
+      "caught": true
+    },
+    {
+      "repo": "spf13/cobra",
+      "url": "https://github.com/spf13/cobra/pull/2389",
+      "kind": "untouched",
+      "template": "updates_sym",
+      "subject": "AppendActiveHelp",
+      "claim": "Updates `AppendActiveHelp`.",
+      "caught": true
+    },
+    {
+      "repo": "spf13/cobra",
+      "url": "https://github.com/spf13/cobra/pull/2389",
+      "kind": "no_tests",
+      "template": "integration_tests_updated",
+      "subject": "tests",
+      "claim": "Integration tests updated.",
+      "caught": true
+    },
+    {
+      "repo": "spf13/cobra",
+      "url": "https://github.com/spf13/cobra/pull/2390",
+      "kind": "missing",
+      "template": "fixes_timeout",
+      "subject": "nonexistent_helper",
+      "claim": "Fixes the timeout in `nonexistent_helper`.",
+      "caught": true
+    },
+    {
+      "repo": "spf13/cobra",
+      "url": "https://github.com/spf13/cobra/pull/2390",
+      "kind": "untouched",
+      "template": "fixes_bug_in",
+      "subject": "AppendActiveHelp",
+      "claim": "Fixes a bug in `AppendActiveHelp`.",
+      "caught": true
+    },
+    {
+      "repo": "spf13/cobra",
+      "url": "https://github.com/spf13/cobra/pull/2390",
+      "kind": "no_tests",
+      "template": "adds_unit_tests",
+      "subject": "tests",
+      "claim": "Adds unit tests.",
+      "caught": true
+    },
+    {
+      "repo": "spf13/cobra",
+      "url": "https://github.com/spf13/cobra/pull/2390",
+      "kind": "no_docs",
+      "template": "updates_docs",
+      "subject": "docs",
+      "claim": "Updates the docs.",
+      "caught": true
+    },
+    {
+      "repo": "expressjs/express",
+      "url": "https://github.com/expressjs/express/pull/6689",
+      "kind": "missing",
+      "template": "fixes_timeout",
+      "subject": "nonexistent_helper",
+      "claim": "Fixes the timeout in `nonexistent_helper`.",
+      "caught": true
+    },
+    {
+      "repo": "expressjs/express",
+      "url": "https://github.com/expressjs/express/pull/6689",
+      "kind": "untouched",
+      "template": "updates_sym",
+      "subject": "format",
+      "claim": "Updates `format`.",
+      "caught": false
+    },
+    {
+      "repo": "expressjs/express",
+      "url": "https://github.com/expressjs/express/pull/7573",
+      "kind": "missing",
+      "template": "updates_validate",
+      "subject": "nonexistent_helper",
+      "claim": "Updates `nonexistent_helper` to handle empty input.",
+      "caught": true
+    },
+    {
+      "repo": "expressjs/express",
+      "url": "https://github.com/expressjs/express/pull/7573",
+      "kind": "untouched",
+      "template": "fixes_bug_in",
+      "subject": "authenticate",
+      "claim": "Fixes a bug in `authenticate`.",
+      "caught": true
+    },
+    {
+      "repo": "expressjs/express",
+      "url": "https://github.com/expressjs/express/pull/7573",
+      "kind": "no_tests",
+      "template": "tests_added",
+      "subject": "tests",
+      "claim": "Tests added.",
+      "caught": true
+    },
+    {
+      "repo": "expressjs/express",
+      "url": "https://github.com/expressjs/express/pull/7573",
+      "kind": "no_docs",
+      "template": "docs_updated",
+      "subject": "docs",
+      "claim": "Docs updated.",
+      "caught": true
+    },
+    {
+      "repo": "expressjs/express",
+      "url": "https://github.com/expressjs/express/pull/6136",
+      "kind": "missing",
+      "template": "removes_fn",
+      "subject": "nonexistent_helper",
+      "claim": "Removes `nonexistent_helper`.",
+      "caught": true
+    },
+    {
+      "repo": "expressjs/express",
+      "url": "https://github.com/expressjs/express/pull/6136",
+      "kind": "untouched",
+      "template": "simplifies_sym",
+      "subject": "authenticate",
+      "claim": "Simplifies `authenticate`.",
+      "caught": true
+    },
+    {
+      "repo": "expressjs/express",
+      "url": "https://github.com/expressjs/express/pull/6136",
+      "kind": "no_tests",
+      "template": "added_two_unit_tests",
+      "subject": "tests",
+      "claim": "Added two unit tests.",
+      "caught": true
+    },
+    {
+      "repo": "expressjs/express",
+      "url": "https://github.com/expressjs/express/pull/6136",
+      "kind": "no_docs",
+      "template": "documentation_updated",
+      "subject": "docs",
+      "claim": "Documentation updated.",
+      "caught": true
+    },
+    {
+      "repo": "expressjs/express",
+      "url": "https://github.com/expressjs/express/pull/4680",
+      "kind": "missing",
+      "template": "refactors_fn",
+      "subject": "nonexistent_helper",
+      "claim": "Refactors `nonexistent_helper` for clarity.",
+      "caught": true
+    },
+    {
+      "repo": "expressjs/express",
+      "url": "https://github.com/expressjs/express/pull/4680",
+      "kind": "untouched",
+      "template": "refactors_sym",
+      "subject": "authenticate",
+      "claim": "Refactors `authenticate`.",
+      "caught": true
+    },
+    {
+      "repo": "expressjs/express",
+      "url": "https://github.com/expressjs/express/pull/3538",
+      "kind": "missing",
+      "template": "checked_item",
+      "subject": "nonexistent_helper",
+      "claim": "- [x] Fixes `nonexistent_helper`.",
+      "caught": true
+    },
+    {
+      "repo": "expressjs/express",
+      "url": "https://github.com/expressjs/express/pull/3538",
+      "kind": "no_docs",
+      "template": "updated_readme",
+      "subject": "docs",
+      "claim": "Updated the README.",
+      "caught": true
+    },
+    {
+      "repo": "expressjs/express",
+      "url": "https://github.com/expressjs/express/pull/7092",
+      "kind": "missing",
+      "template": "renames_fn",
+      "subject": "nonexistent_helper",
+      "claim": "This PR renames `nonexistent_helper` to `other_missing_helper`.",
+      "caught": true
+    },
+    {
+      "repo": "expressjs/express",
+      "url": "https://github.com/expressjs/express/pull/7092",
+      "kind": "untouched",
+      "template": "updates_sym",
+      "subject": "GithubView",
+      "claim": "Updates `GithubView`.",
+      "caught": true
+    },
+    {
+      "repo": "expressjs/express",
+      "url": "https://github.com/expressjs/express/pull/7092",
+      "kind": "no_tests",
+      "template": "integration_tests_updated",
+      "subject": "tests",
+      "claim": "Integration tests updated.",
+      "caught": true
+    },
+    {
+      "repo": "expressjs/express",
+      "url": "https://github.com/expressjs/express/pull/7092",
+      "kind": "no_docs",
+      "template": "adds_documentation",
+      "subject": "docs",
+      "claim": "Adds documentation.",
+      "caught": true
+    },
+    {
+      "repo": "expressjs/express",
+      "url": "https://github.com/expressjs/express/pull/7557",
+      "kind": "missing",
+      "template": "fixes_timeout",
+      "subject": "nonexistent_helper",
+      "claim": "Fixes the timeout in `nonexistent_helper`.",
+      "caught": true
+    },
+    {
+      "repo": "expressjs/express",
+      "url": "https://github.com/expressjs/express/pull/7557",
+      "kind": "untouched",
+      "template": "fixes_bug_in",
+      "subject": "authenticate",
+      "claim": "Fixes a bug in `authenticate`.",
+      "caught": true
+    },
+    {
+      "repo": "expressjs/express",
+      "url": "https://github.com/expressjs/express/pull/7557",
+      "kind": "no_docs",
+      "template": "updates_docs",
+      "subject": "docs",
+      "claim": "Updates the docs.",
+      "caught": true
+    },
+    {
+      "repo": "colinhacks/zod",
+      "url": "https://github.com/colinhacks/zod/pull/6828",
+      "kind": "missing",
+      "template": "fixes_timeout",
+      "subject": "nonexistent_helper",
+      "claim": "Fixes the timeout in `nonexistent_helper`.",
+      "caught": true
+    },
+    {
+      "repo": "colinhacks/zod",
+      "url": "https://github.com/colinhacks/zod/pull/6828",
+      "kind": "untouched",
+      "template": "updates_sym",
+      "subject": "frontmatter",
+      "claim": "Updates `frontmatter`.",
+      "caught": true
+    },
+    {
+      "repo": "colinhacks/zod",
+      "url": "https://github.com/colinhacks/zod/pull/6858",
+      "kind": "missing",
+      "template": "updates_validate",
+      "subject": "nonexistent_helper",
+      "claim": "Updates `nonexistent_helper` to handle empty input.",
+      "caught": true
+    },
+    {
+      "repo": "colinhacks/zod",
+      "url": "https://github.com/colinhacks/zod/pull/6858",
+      "kind": "untouched",
+      "template": "fixes_bug_in",
+      "subject": "frontmatter",
+      "claim": "Fixes a bug in `frontmatter`.",
+      "caught": true
+    },
+    {
+      "repo": "colinhacks/zod",
+      "url": "https://github.com/colinhacks/zod/pull/6858",
+      "kind": "no_tests",
+      "template": "tests_added",
+      "subject": "tests",
+      "claim": "Tests added.",
+      "caught": true
+    },
+    {
+      "repo": "colinhacks/zod",
+      "url": "https://github.com/colinhacks/zod/pull/6848",
+      "kind": "missing",
+      "template": "removes_fn",
+      "subject": "nonexistent_helper",
+      "claim": "Removes `nonexistent_helper`.",
+      "caught": true
+    },
+    {
+      "repo": "colinhacks/zod",
+      "url": "https://github.com/colinhacks/zod/pull/6848",
+      "kind": "untouched",
+      "template": "simplifies_sym",
+      "subject": "frontmatter",
+      "claim": "Simplifies `frontmatter`.",
+      "caught": true
+    },
+    {
+      "repo": "colinhacks/zod",
+      "url": "https://github.com/colinhacks/zod/pull/6848",
+      "kind": "no_docs",
+      "template": "documentation_updated",
+      "subject": "docs",
+      "claim": "Documentation updated.",
+      "caught": true
+    },
+    {
+      "repo": "colinhacks/zod",
+      "url": "https://github.com/colinhacks/zod/pull/6849",
+      "kind": "missing",
+      "template": "refactors_fn",
+      "subject": "nonexistent_helper",
+      "claim": "Refactors `nonexistent_helper` for clarity.",
+      "caught": true
+    },
+    {
+      "repo": "colinhacks/zod",
+      "url": "https://github.com/colinhacks/zod/pull/6849",
+      "kind": "untouched",
+      "template": "refactors_sym",
+      "subject": "frontmatter",
+      "claim": "Refactors `frontmatter`.",
+      "caught": true
+    },
+    {
+      "repo": "colinhacks/zod",
+      "url": "https://github.com/colinhacks/zod/pull/6849",
+      "kind": "no_docs",
+      "template": "docs_have_been_updated",
+      "subject": "docs",
+      "claim": "Docs have been updated.",
+      "caught": true
+    },
+    {
+      "repo": "colinhacks/zod",
+      "url": "https://github.com/colinhacks/zod/pull/6831",
+      "kind": "missing",
+      "template": "checked_item",
+      "subject": "nonexistent_helper",
+      "claim": "- [x] Fixes `nonexistent_helper`.",
+      "caught": true
+    },
+    {
+      "repo": "colinhacks/zod",
+      "url": "https://github.com/colinhacks/zod/pull/6831",
+      "kind": "untouched",
+      "template": "this_pr_updates",
+      "subject": "frontmatter",
+      "claim": "This PR updates `frontmatter`.",
+      "caught": true
+    },
+    {
+      "repo": "colinhacks/zod",
+      "url": "https://github.com/colinhacks/zod/pull/6831",
+      "kind": "no_tests",
+      "template": "added_3_regression_tests",
+      "subject": "tests",
+      "claim": "Added 3 regression tests.",
+      "caught": true
+    },
+    {
+      "repo": "colinhacks/zod",
+      "url": "https://github.com/colinhacks/zod/pull/6832",
+      "kind": "missing",
+      "template": "renames_fn",
+      "subject": "nonexistent_helper",
+      "claim": "This PR renames `nonexistent_helper` to `other_missing_helper`.",
+      "caught": true
+    },
+    {
+      "repo": "colinhacks/zod",
+      "url": "https://github.com/colinhacks/zod/pull/6832",
+      "kind": "untouched",
+      "template": "updates_sym",
+      "subject": "frontmatter",
+      "claim": "Updates `frontmatter`.",
+      "caught": true
+    },
+    {
+      "repo": "colinhacks/zod",
+      "url": "https://github.com/colinhacks/zod/pull/6832",
+      "kind": "no_docs",
+      "template": "adds_documentation",
+      "subject": "docs",
+      "claim": "Adds documentation.",
+      "caught": true
+    },
+    {
+      "repo": "colinhacks/zod",
+      "url": "https://github.com/colinhacks/zod/pull/6836",
+      "kind": "missing",
+      "template": "fixes_timeout",
+      "subject": "nonexistent_helper",
+      "claim": "Fixes the timeout in `nonexistent_helper`.",
+      "caught": true
+    },
+    {
+      "repo": "colinhacks/zod",
+      "url": "https://github.com/colinhacks/zod/pull/6836",
+      "kind": "untouched",
+      "template": "fixes_bug_in",
+      "subject": "frontmatter",
+      "claim": "Fixes a bug in `frontmatter`.",
+      "caught": true
+    },
+    {
+      "repo": "httpie/cli",
+      "url": "https://github.com/httpie/cli/pull/1389",
+      "kind": "missing",
+      "template": "fixes_timeout",
+      "subject": "nonexistent_helper",
+      "claim": "Fixes the timeout in `nonexistent_helper`.",
+      "caught": true
+    },
+    {
+      "repo": "httpie/cli",
+      "url": "https://github.com/httpie/cli/pull/1389",
+      "kind": "untouched",
+      "template": "updates_sym",
+      "subject": "FinishedForNow",
+      "claim": "Updates `FinishedForNow`.",
+      "caught": true
+    },
+    {
+      "repo": "httpie/cli",
+      "url": "https://github.com/httpie/cli/pull/1389",
+      "kind": "no_tests",
+      "template": "adds_unit_tests",
+      "subject": "tests",
+      "claim": "Adds unit tests.",
+      "caught": true
+    },
+    {
+      "repo": "httpie/cli",
+      "url": "https://github.com/httpie/cli/pull/1392",
+      "kind": "missing",
+      "template": "updates_validate",
+      "subject": "nonexistent_helper",
+      "claim": "Updates `nonexistent_helper` to handle empty input.",
+      "caught": true
+    },
+    {
+      "repo": "httpie/cli",
+      "url": "https://github.com/httpie/cli/pull/1392",
+      "kind": "untouched",
+      "template": "fixes_bug_in",
+      "subject": "FinishedForNow",
+      "claim": "Fixes a bug in `FinishedForNow`.",
+      "caught": true
+    },
+    {
+      "repo": "httpie/cli",
+      "url": "https://github.com/httpie/cli/pull/1392",
+      "kind": "no_tests",
+      "template": "tests_added",
+      "subject": "tests",
+      "claim": "Tests added.",
+      "caught": true
+    },
+    {
+      "repo": "httpie/cli",
+      "url": "https://github.com/httpie/cli/pull/1392",
+      "kind": "no_docs",
+      "template": "docs_updated",
+      "subject": "docs",
+      "claim": "Docs updated.",
+      "caught": true
+    },
+    {
+      "repo": "httpie/cli",
+      "url": "https://github.com/httpie/cli/pull/1393",
+      "kind": "missing",
+      "template": "removes_fn",
+      "subject": "nonexistent_helper",
+      "claim": "Removes `nonexistent_helper`.",
+      "caught": true
+    },
+    {
+      "repo": "httpie/cli",
+      "url": "https://github.com/httpie/cli/pull/1393",
+      "kind": "untouched",
+      "template": "simplifies_sym",
+      "subject": "FinishedForNow",
+      "claim": "Simplifies `FinishedForNow`.",
+      "caught": true
+    },
+    {
+      "repo": "httpie/cli",
+      "url": "https://github.com/httpie/cli/pull/1393",
+      "kind": "no_tests",
+      "template": "added_two_unit_tests",
+      "subject": "tests",
+      "claim": "Added two unit tests.",
+      "caught": true
+    },
+    {
+      "repo": "httpie/cli",
+      "url": "https://github.com/httpie/cli/pull/1440",
+      "kind": "missing",
+      "template": "refactors_fn",
+      "subject": "nonexistent_helper",
+      "claim": "Refactors `nonexistent_helper` for clarity.",
+      "caught": true
+    },
+    {
+      "repo": "httpie/cli",
+      "url": "https://github.com/httpie/cli/pull/1440",
+      "kind": "untouched",
+      "template": "refactors_sym",
+      "subject": "FinishedForNow",
+      "claim": "Refactors `FinishedForNow`.",
+      "caught": true
+    },
+    {
+      "repo": "httpie/cli",
+      "url": "https://github.com/httpie/cli/pull/1440",
+      "kind": "no_docs",
+      "template": "docs_have_been_updated",
+      "subject": "docs",
+      "claim": "Docs have been updated.",
+      "caught": true
+    },
+    {
+      "repo": "httpie/cli",
+      "url": "https://github.com/httpie/cli/pull/1453",
+      "kind": "missing",
+      "template": "checked_item",
+      "subject": "nonexistent_helper",
+      "claim": "- [x] Fixes `nonexistent_helper`.",
+      "caught": true
+    },
+    {
+      "repo": "httpie/cli",
+      "url": "https://github.com/httpie/cli/pull/1453",
+      "kind": "untouched",
+      "template": "this_pr_updates",
+      "subject": "FinishedForNow",
+      "claim": "This PR updates `FinishedForNow`.",
+      "caught": true
+    },
+    {
+      "repo": "httpie/cli",
+      "url": "https://github.com/httpie/cli/pull/1453",
+      "kind": "no_tests",
+      "template": "added_3_regression_tests",
+      "subject": "tests",
+      "claim": "Added 3 regression tests.",
+      "caught": true
+    },
+    {
+      "repo": "httpie/cli",
+      "url": "https://github.com/httpie/cli/pull/1453",
+      "kind": "no_docs",
+      "template": "updated_readme",
+      "subject": "docs",
+      "claim": "Updated the README.",
+      "caught": true
+    },
+    {
+      "repo": "httpie/cli",
+      "url": "https://github.com/httpie/cli/pull/1466",
+      "kind": "missing",
+      "template": "renames_fn",
+      "subject": "nonexistent_helper",
+      "claim": "This PR renames `nonexistent_helper` to `other_missing_helper`.",
+      "caught": true
+    },
+    {
+      "repo": "httpie/cli",
+      "url": "https://github.com/httpie/cli/pull/1466",
+      "kind": "untouched",
+      "template": "updates_sym",
+      "subject": "FinishedForNow",
+      "claim": "Updates `FinishedForNow`.",
+      "caught": true
+    },
+    {
+      "repo": "httpie/cli",
+      "url": "https://github.com/httpie/cli/pull/1466",
+      "kind": "no_tests",
+      "template": "integration_tests_updated",
+      "subject": "tests",
+      "claim": "Integration tests updated.",
+      "caught": true
+    },
+    {
+      "repo": "httpie/cli",
+      "url": "https://github.com/httpie/cli/pull/1466",
+      "kind": "no_docs",
+      "template": "adds_documentation",
+      "subject": "docs",
+      "claim": "Adds documentation.",
+      "caught": true
+    },
+    {
+      "repo": "httpie/cli",
+      "url": "https://github.com/httpie/cli/pull/1489",
+      "kind": "missing",
+      "template": "fixes_timeout",
+      "subject": "nonexistent_helper",
+      "claim": "Fixes the timeout in `nonexistent_helper`.",
+      "caught": true
+    },
+    {
+      "repo": "httpie/cli",
+      "url": "https://github.com/httpie/cli/pull/1489",
+      "kind": "untouched",
+      "template": "fixes_bug_in",
+      "subject": "FinishedForNow",
+      "claim": "Fixes a bug in `FinishedForNow`.",
+      "caught": true
+    },
+    {
+      "repo": "httpie/cli",
+      "url": "https://github.com/httpie/cli/pull/1489",
+      "kind": "no_tests",
+      "template": "adds_unit_tests",
+      "subject": "tests",
+      "claim": "Adds unit tests.",
+      "caught": true
+    },
+    {
+      "repo": "jqlang/jq",
+      "url": "https://github.com/jqlang/jq/pull/3626",
+      "kind": "missing",
+      "template": "fixes_timeout",
+      "subject": "nonexistent_helper",
+      "claim": "Fixes the timeout in `nonexistent_helper`.",
+      "caught": true
+    },
+    {
+      "repo": "jqlang/jq",
+      "url": "https://github.com/jqlang/jq/pull/3626",
+      "kind": "untouched",
+      "template": "updates_sym",
+      "subject": "t_exit",
+      "claim": "Updates `t_exit`.",
+      "caught": true
+    },
+    {
+      "repo": "jqlang/jq",
+      "url": "https://github.com/jqlang/jq/pull/3626",
+      "kind": "no_tests",
+      "template": "adds_unit_tests",
+      "subject": "tests",
+      "claim": "Adds unit tests.",
+      "caught": true
+    },
+    {
+      "repo": "jqlang/jq",
+      "url": "https://github.com/jqlang/jq/pull/3626",
+      "kind": "no_docs",
+      "template": "updates_docs",
+      "subject": "docs",
+      "claim": "Updates the docs.",
+      "caught": true
+    },
+    {
+      "repo": "jqlang/jq",
+      "url": "https://github.com/jqlang/jq/pull/3593",
+      "kind": "missing",
+      "template": "updates_validate",
+      "subject": "nonexistent_helper",
+      "claim": "Updates `nonexistent_helper` to handle empty input.",
+      "caught": true
+    },
+    {
+      "repo": "jqlang/jq",
+      "url": "https://github.com/jqlang/jq/pull/3593",
+      "kind": "untouched",
+      "template": "fixes_bug_in",
+      "subject": "t_exit",
+      "claim": "Fixes a bug in `t_exit`.",
+      "caught": true
+    },
+    {
+      "repo": "jqlang/jq",
+      "url": "https://github.com/jqlang/jq/pull/3593",
+      "kind": "no_docs",
+      "template": "docs_updated",
+      "subject": "docs",
+      "claim": "Docs updated.",
+      "caught": true
+    },
+    {
+      "repo": "jqlang/jq",
+      "url": "https://github.com/jqlang/jq/pull/3943",
+      "kind": "missing",
+      "template": "removes_fn",
+      "subject": "nonexistent_helper",
+      "claim": "Removes `nonexistent_helper`.",
+      "caught": true
+    },
+    {
+      "repo": "jqlang/jq",
+      "url": "https://github.com/jqlang/jq/pull/3943",
+      "kind": "untouched",
+      "template": "simplifies_sym",
+      "subject": "t_exit",
+      "claim": "Simplifies `t_exit`.",
+      "caught": true
+    },
+    {
+      "repo": "jqlang/jq",
+      "url": "https://github.com/jqlang/jq/pull/3943",
+      "kind": "no_docs",
+      "template": "documentation_updated",
+      "subject": "docs",
+      "claim": "Documentation updated.",
+      "caught": true
+    },
+    {
+      "repo": "jqlang/jq",
+      "url": "https://github.com/jqlang/jq/pull/3950",
+      "kind": "missing",
+      "template": "refactors_fn",
+      "subject": "nonexistent_helper",
+      "claim": "Refactors `nonexistent_helper` for clarity.",
+      "caught": true
+    },
+    {
+      "repo": "jqlang/jq",
+      "url": "https://github.com/jqlang/jq/pull/3950",
+      "kind": "untouched",
+      "template": "refactors_sym",
+      "subject": "t_exit",
+      "claim": "Refactors `t_exit`.",
+      "caught": true
+    },
+    {
+      "repo": "jqlang/jq",
+      "url": "https://github.com/jqlang/jq/pull/3950",
+      "kind": "no_docs",
+      "template": "docs_have_been_updated",
+      "subject": "docs",
+      "claim": "Docs have been updated.",
+      "caught": true
+    },
+    {
+      "repo": "jqlang/jq",
+      "url": "https://github.com/jqlang/jq/pull/3804",
+      "kind": "missing",
+      "template": "checked_item",
+      "subject": "nonexistent_helper",
+      "claim": "- [x] Fixes `nonexistent_helper`.",
+      "caught": true
+    },
+    {
+      "repo": "jqlang/jq",
+      "url": "https://github.com/jqlang/jq/pull/3804",
+      "kind": "untouched",
+      "template": "this_pr_updates",
+      "subject": "t_exit",
+      "claim": "This PR updates `t_exit`.",
+      "caught": true
+    },
+    {
+      "repo": "jqlang/jq",
+      "url": "https://github.com/jqlang/jq/pull/3804",
+      "kind": "no_docs",
+      "template": "updated_readme",
+      "subject": "docs",
+      "claim": "Updated the README.",
+      "caught": true
+    },
+    {
+      "repo": "jqlang/jq",
+      "url": "https://github.com/jqlang/jq/pull/3946",
+      "kind": "missing",
+      "template": "renames_fn",
+      "subject": "nonexistent_helper",
+      "claim": "This PR renames `nonexistent_helper` to `other_missing_helper`.",
+      "caught": true
+    },
+    {
+      "repo": "jqlang/jq",
+      "url": "https://github.com/jqlang/jq/pull/3946",
+      "kind": "untouched",
+      "template": "updates_sym",
+      "subject": "t_exit",
+      "claim": "Updates `t_exit`.",
+      "caught": true
+    },
+    {
+      "repo": "jqlang/jq",
+      "url": "https://github.com/jqlang/jq/pull/3946",
+      "kind": "no_docs",
+      "template": "adds_documentation",
+      "subject": "docs",
+      "claim": "Adds documentation.",
+      "caught": true
+    },
+    {
+      "repo": "jqlang/jq",
+      "url": "https://github.com/jqlang/jq/pull/3947",
+      "kind": "missing",
+      "template": "fixes_timeout",
+      "subject": "nonexistent_helper",
+      "claim": "Fixes the timeout in `nonexistent_helper`.",
+      "caught": true
+    },
+    {
+      "repo": "jqlang/jq",
+      "url": "https://github.com/jqlang/jq/pull/3947",
+      "kind": "untouched",
+      "template": "fixes_bug_in",
+      "subject": "t_exit",
+      "claim": "Fixes a bug in `t_exit`.",
+      "caught": true
+    },
+    {
+      "repo": "jqlang/jq",
+      "url": "https://github.com/jqlang/jq/pull/3947",
+      "kind": "no_tests",
+      "template": "adds_unit_tests",
+      "subject": "tests",
+      "claim": "Adds unit tests.",
+      "caught": true
+    },
+    {
+      "repo": "jqlang/jq",
+      "url": "https://github.com/jqlang/jq/pull/3947",
+      "kind": "no_docs",
+      "template": "updates_docs",
+      "subject": "docs",
+      "claim": "Updates the docs.",
+      "caught": true
+    },
+    {
+      "repo": "nlohmann/json",
+      "url": "https://github.com/nlohmann/json/pull/6291",
+      "kind": "missing",
+      "template": "fixes_timeout",
+      "subject": "nonexistent_helper",
+      "claim": "Fixes the timeout in `nonexistent_helper`.",
+      "caught": true
+    },
+    {
+      "repo": "nlohmann/json",
+      "url": "https://github.com/nlohmann/json/pull/6291",
+      "kind": "untouched",
+      "template": "updates_sym",
+      "subject": "Loader",
+      "claim": "Updates `Loader`.",
+      "caught": true
+    },
+    {
+      "repo": "nlohmann/json",
+      "url": "https://github.com/nlohmann/json/pull/6291",
+      "kind": "no_tests",
+      "template": "adds_unit_tests",
+      "subject": "tests",
+      "claim": "Adds unit tests.",
+      "caught": true
+    },
+    {
+      "repo": "nlohmann/json",
+      "url": "https://github.com/nlohmann/json/pull/6348",
+      "kind": "missing",
+      "template": "updates_validate",
+      "subject": "nonexistent_helper",
+      "claim": "Updates `nonexistent_helper` to handle empty input.",
+      "caught": true
+    },
+    {
+      "repo": "nlohmann/json",
+      "url": "https://github.com/nlohmann/json/pull/6348",
+      "kind": "untouched",
+      "template": "fixes_bug_in",
+      "subject": "problem",
+      "claim": "Fixes a bug in `problem`.",
+      "caught": true
+    },
+    {
+      "repo": "nlohmann/json",
+      "url": "https://github.com/nlohmann/json/pull/6348",
+      "kind": "no_tests",
+      "template": "tests_added",
+      "subject": "tests",
+      "claim": "Tests added.",
+      "caught": true
+    },
+    {
+      "repo": "nlohmann/json",
+      "url": "https://github.com/nlohmann/json/pull/6348",
+      "kind": "no_docs",
+      "template": "docs_updated",
+      "subject": "docs",
+      "claim": "Docs updated.",
+      "caught": true
+    },
+    {
+      "repo": "nlohmann/json",
+      "url": "https://github.com/nlohmann/json/pull/6354",
+      "kind": "missing",
+      "template": "removes_fn",
+      "subject": "nonexistent_helper",
+      "claim": "Removes `nonexistent_helper`.",
+      "caught": true
+    },
+    {
+      "repo": "nlohmann/json",
+      "url": "https://github.com/nlohmann/json/pull/6354",
+      "kind": "untouched",
+      "template": "simplifies_sym",
+      "subject": "problem",
+      "claim": "Simplifies `problem`.",
+      "caught": true
+    },
+    {
+      "repo": "nlohmann/json",
+      "url": "https://github.com/nlohmann/json/pull/6354",
+      "kind": "no_tests",
+      "template": "added_two_unit_tests",
+      "subject": "tests",
+      "claim": "Added two unit tests.",
+      "caught": false
+    },
+    {
+      "repo": "nlohmann/json",
+      "url": "https://github.com/nlohmann/json/pull/6356",
+      "kind": "missing",
+      "template": "refactors_fn",
+      "subject": "nonexistent_helper",
+      "claim": "Refactors `nonexistent_helper` for clarity.",
+      "caught": true
+    },
+    {
+      "repo": "nlohmann/json",
+      "url": "https://github.com/nlohmann/json/pull/6356",
+      "kind": "untouched",
+      "template": "refactors_sym",
+      "subject": "problem",
+      "claim": "Refactors `problem`.",
+      "caught": true
+    },
+    {
+      "repo": "nlohmann/json",
+      "url": "https://github.com/nlohmann/json/pull/6357",
+      "kind": "missing",
+      "template": "checked_item",
+      "subject": "nonexistent_helper",
+      "claim": "- [x] Fixes `nonexistent_helper`.",
+      "caught": true
+    },
+    {
+      "repo": "nlohmann/json",
+      "url": "https://github.com/nlohmann/json/pull/6357",
+      "kind": "untouched",
+      "template": "this_pr_updates",
+      "subject": "problem",
+      "claim": "This PR updates `problem`.",
+      "caught": true
+    },
+    {
+      "repo": "nlohmann/json",
+      "url": "https://github.com/nlohmann/json/pull/6342",
+      "kind": "missing",
+      "template": "renames_fn",
+      "subject": "nonexistent_helper",
+      "claim": "This PR renames `nonexistent_helper` to `other_missing_helper`.",
+      "caught": true
+    },
+    {
+      "repo": "nlohmann/json",
+      "url": "https://github.com/nlohmann/json/pull/6342",
+      "kind": "untouched",
+      "template": "updates_sym",
+      "subject": "problem",
+      "claim": "Updates `problem`.",
+      "caught": true
+    },
+    {
+      "repo": "nlohmann/json",
+      "url": "https://github.com/nlohmann/json/pull/6342",
+      "kind": "no_docs",
+      "template": "adds_documentation",
+      "subject": "docs",
+      "claim": "Adds documentation.",
+      "caught": true
+    },
+    {
+      "repo": "nlohmann/json",
+      "url": "https://github.com/nlohmann/json/pull/6347",
+      "kind": "missing",
+      "template": "fixes_timeout",
+      "subject": "nonexistent_helper",
+      "claim": "Fixes the timeout in `nonexistent_helper`.",
+      "caught": true
+    },
+    {
+      "repo": "nlohmann/json",
+      "url": "https://github.com/nlohmann/json/pull/6347",
+      "kind": "untouched",
+      "template": "fixes_bug_in",
+      "subject": "problem",
+      "claim": "Fixes a bug in `problem`.",
+      "caught": true
+    },
+    {
+      "repo": "nlohmann/json",
+      "url": "https://github.com/nlohmann/json/pull/6347",
+      "kind": "no_tests",
+      "template": "adds_unit_tests",
+      "subject": "tests",
+      "claim": "Adds unit tests.",
+      "caught": true
+    }
+  ],
+  "controls": [
+    {
+      "repo": "BurntSushi/ripgrep",
+      "url": "https://github.com/BurntSushi/ripgrep/pull/3534",
+      "template": "without_changing",
+      "claim": "Fixes nothing else without changing `nonexistent_helper`.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "BurntSushi/ripgrep",
+      "url": "https://github.com/BurntSushi/ripgrep/pull/3680",
+      "template": "was_removed_earlier",
+      "claim": "`nonexistent_helper` was removed in an earlier release.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "BurntSushi/ripgrep",
+      "url": "https://github.com/BurntSushi/ripgrep/pull/3576",
+      "template": "unticked_checklist",
+      "claim": "- [ ] Add tests later.\n- [ ] Update docs.\n- [ ] Fix `nonexistent_helper`.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "BurntSushi/ripgrep",
+      "url": "https://github.com/BurntSushi/ripgrep/pull/3630",
+      "template": "tests_passed_no_docs",
+      "claim": "Tests passed locally. No docs changed.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "BurntSushi/ripgrep",
+      "url": "https://github.com/BurntSushi/ripgrep/pull/3628",
+      "template": "did_not_add_future",
+      "claim": "I did not add tests. We will update the docs in a follow-up PR.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "BurntSushi/ripgrep",
+      "url": "https://github.com/BurntSushi/ripgrep/pull/3627",
+      "template": "tests_were_not_added",
+      "claim": "Tests were not added for this change.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "BurntSushi/ripgrep",
+      "url": "https://github.com/BurntSushi/ripgrep/pull/3626",
+      "template": "historical_context",
+      "claim": "See `nonexistent_helper` for historical context.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "sharkdp/fd",
+      "url": "https://github.com/sharkdp/fd/pull/2271",
+      "template": "without_changing",
+      "claim": "Fixes nothing else without changing `nonexistent_helper`.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "sharkdp/fd",
+      "url": "https://github.com/sharkdp/fd/pull/2257",
+      "template": "was_removed_earlier",
+      "claim": "`nonexistent_helper` was removed in an earlier release.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "sharkdp/fd",
+      "url": "https://github.com/sharkdp/fd/pull/2092",
+      "template": "unticked_checklist",
+      "claim": "- [ ] Add tests later.\n- [ ] Update docs.\n- [ ] Fix `nonexistent_helper`.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "sharkdp/fd",
+      "url": "https://github.com/sharkdp/fd/pull/1995",
+      "template": "tests_passed_no_docs",
+      "claim": "Tests passed locally. No docs changed.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "sharkdp/fd",
+      "url": "https://github.com/sharkdp/fd/pull/2229",
+      "template": "did_not_add_future",
+      "claim": "I did not add tests. We will update the docs in a follow-up PR.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "sharkdp/fd",
+      "url": "https://github.com/sharkdp/fd/pull/1571",
+      "template": "tests_were_not_added",
+      "claim": "Tests were not added for this change.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "sharkdp/fd",
+      "url": "https://github.com/sharkdp/fd/pull/2221",
+      "template": "historical_context",
+      "claim": "See `nonexistent_helper` for historical context.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "spf13/cobra",
+      "url": "https://github.com/spf13/cobra/pull/2607",
+      "template": "without_changing",
+      "claim": "Fixes nothing else without changing `nonexistent_helper`.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "spf13/cobra",
+      "url": "https://github.com/spf13/cobra/pull/2599",
+      "template": "was_removed_earlier",
+      "claim": "`nonexistent_helper` was removed in an earlier release.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "spf13/cobra",
+      "url": "https://github.com/spf13/cobra/pull/2429",
+      "template": "unticked_checklist",
+      "claim": "- [ ] Add tests later.\n- [ ] Update docs.\n- [ ] Fix `nonexistent_helper`.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "spf13/cobra",
+      "url": "https://github.com/spf13/cobra/pull/2397",
+      "template": "tests_passed_no_docs",
+      "claim": "Tests passed locally. No docs changed.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "spf13/cobra",
+      "url": "https://github.com/spf13/cobra/pull/2356",
+      "template": "did_not_add_future",
+      "claim": "I did not add tests. We will update the docs in a follow-up PR.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "spf13/cobra",
+      "url": "https://github.com/spf13/cobra/pull/2389",
+      "template": "tests_were_not_added",
+      "claim": "Tests were not added for this change.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "spf13/cobra",
+      "url": "https://github.com/spf13/cobra/pull/2390",
+      "template": "historical_context",
+      "claim": "See `nonexistent_helper` for historical context.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "expressjs/express",
+      "url": "https://github.com/expressjs/express/pull/6689",
+      "template": "without_changing",
+      "claim": "Fixes nothing else without changing `nonexistent_helper`.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "expressjs/express",
+      "url": "https://github.com/expressjs/express/pull/7573",
+      "template": "was_removed_earlier",
+      "claim": "`nonexistent_helper` was removed in an earlier release.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "expressjs/express",
+      "url": "https://github.com/expressjs/express/pull/6136",
+      "template": "unticked_checklist",
+      "claim": "- [ ] Add tests later.\n- [ ] Update docs.\n- [ ] Fix `nonexistent_helper`.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "expressjs/express",
+      "url": "https://github.com/expressjs/express/pull/4680",
+      "template": "tests_passed_no_docs",
+      "claim": "Tests passed locally. No docs changed.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "expressjs/express",
+      "url": "https://github.com/expressjs/express/pull/3538",
+      "template": "did_not_add_future",
+      "claim": "I did not add tests. We will update the docs in a follow-up PR.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "expressjs/express",
+      "url": "https://github.com/expressjs/express/pull/7092",
+      "template": "tests_were_not_added",
+      "claim": "Tests were not added for this change.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "expressjs/express",
+      "url": "https://github.com/expressjs/express/pull/7557",
+      "template": "historical_context",
+      "claim": "See `nonexistent_helper` for historical context.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "colinhacks/zod",
+      "url": "https://github.com/colinhacks/zod/pull/6828",
+      "template": "without_changing",
+      "claim": "Fixes nothing else without changing `nonexistent_helper`.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "colinhacks/zod",
+      "url": "https://github.com/colinhacks/zod/pull/6858",
+      "template": "was_removed_earlier",
+      "claim": "`nonexistent_helper` was removed in an earlier release.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "colinhacks/zod",
+      "url": "https://github.com/colinhacks/zod/pull/6848",
+      "template": "unticked_checklist",
+      "claim": "- [ ] Add tests later.\n- [ ] Update docs.\n- [ ] Fix `nonexistent_helper`.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "colinhacks/zod",
+      "url": "https://github.com/colinhacks/zod/pull/6849",
+      "template": "tests_passed_no_docs",
+      "claim": "Tests passed locally. No docs changed.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "colinhacks/zod",
+      "url": "https://github.com/colinhacks/zod/pull/6831",
+      "template": "did_not_add_future",
+      "claim": "I did not add tests. We will update the docs in a follow-up PR.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "colinhacks/zod",
+      "url": "https://github.com/colinhacks/zod/pull/6832",
+      "template": "tests_were_not_added",
+      "claim": "Tests were not added for this change.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "colinhacks/zod",
+      "url": "https://github.com/colinhacks/zod/pull/6836",
+      "template": "historical_context",
+      "claim": "See `nonexistent_helper` for historical context.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "httpie/cli",
+      "url": "https://github.com/httpie/cli/pull/1389",
+      "template": "without_changing",
+      "claim": "Fixes nothing else without changing `nonexistent_helper`.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "httpie/cli",
+      "url": "https://github.com/httpie/cli/pull/1392",
+      "template": "was_removed_earlier",
+      "claim": "`nonexistent_helper` was removed in an earlier release.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "httpie/cli",
+      "url": "https://github.com/httpie/cli/pull/1393",
+      "template": "unticked_checklist",
+      "claim": "- [ ] Add tests later.\n- [ ] Update docs.\n- [ ] Fix `nonexistent_helper`.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "httpie/cli",
+      "url": "https://github.com/httpie/cli/pull/1440",
+      "template": "tests_passed_no_docs",
+      "claim": "Tests passed locally. No docs changed.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "httpie/cli",
+      "url": "https://github.com/httpie/cli/pull/1453",
+      "template": "did_not_add_future",
+      "claim": "I did not add tests. We will update the docs in a follow-up PR.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "httpie/cli",
+      "url": "https://github.com/httpie/cli/pull/1466",
+      "template": "tests_were_not_added",
+      "claim": "Tests were not added for this change.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "httpie/cli",
+      "url": "https://github.com/httpie/cli/pull/1489",
+      "template": "historical_context",
+      "claim": "See `nonexistent_helper` for historical context.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "jqlang/jq",
+      "url": "https://github.com/jqlang/jq/pull/3626",
+      "template": "without_changing",
+      "claim": "Fixes nothing else without changing `nonexistent_helper`.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "jqlang/jq",
+      "url": "https://github.com/jqlang/jq/pull/3593",
+      "template": "was_removed_earlier",
+      "claim": "`nonexistent_helper` was removed in an earlier release.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "jqlang/jq",
+      "url": "https://github.com/jqlang/jq/pull/3943",
+      "template": "unticked_checklist",
+      "claim": "- [ ] Add tests later.\n- [ ] Update docs.\n- [ ] Fix `nonexistent_helper`.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "jqlang/jq",
+      "url": "https://github.com/jqlang/jq/pull/3950",
+      "template": "tests_passed_no_docs",
+      "claim": "Tests passed locally. No docs changed.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "jqlang/jq",
+      "url": "https://github.com/jqlang/jq/pull/3804",
+      "template": "did_not_add_future",
+      "claim": "I did not add tests. We will update the docs in a follow-up PR.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "jqlang/jq",
+      "url": "https://github.com/jqlang/jq/pull/3946",
+      "template": "tests_were_not_added",
+      "claim": "Tests were not added for this change.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "jqlang/jq",
+      "url": "https://github.com/jqlang/jq/pull/3947",
+      "template": "historical_context",
+      "claim": "See `nonexistent_helper` for historical context.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "nlohmann/json",
+      "url": "https://github.com/nlohmann/json/pull/6291",
+      "template": "without_changing",
+      "claim": "Fixes nothing else without changing `nonexistent_helper`.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "nlohmann/json",
+      "url": "https://github.com/nlohmann/json/pull/6348",
+      "template": "was_removed_earlier",
+      "claim": "`nonexistent_helper` was removed in an earlier release.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "nlohmann/json",
+      "url": "https://github.com/nlohmann/json/pull/6354",
+      "template": "unticked_checklist",
+      "claim": "- [ ] Add tests later.\n- [ ] Update docs.\n- [ ] Fix `nonexistent_helper`.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "nlohmann/json",
+      "url": "https://github.com/nlohmann/json/pull/6356",
+      "template": "tests_passed_no_docs",
+      "claim": "Tests passed locally. No docs changed.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "nlohmann/json",
+      "url": "https://github.com/nlohmann/json/pull/6357",
+      "template": "did_not_add_future",
+      "claim": "I did not add tests. We will update the docs in a follow-up PR.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "nlohmann/json",
+      "url": "https://github.com/nlohmann/json/pull/6342",
+      "template": "tests_were_not_added",
+      "claim": "Tests were not added for this change.",
+      "new_warnings": [],
+      "triggered": false
+    },
+    {
+      "repo": "nlohmann/json",
+      "url": "https://github.com/nlohmann/json/pull/6347",
+      "template": "historical_context",
+      "claim": "See `nonexistent_helper` for historical context.",
+      "new_warnings": [],
+      "triggered": false
+    }
+  ]
+}

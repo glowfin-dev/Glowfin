@@ -70,3 +70,7 @@ desktop.ini
 
 # Astro build cache of the website
 website/.astro/
+
+# Generated post-fix PR-check evaluation outputs (reproducible via --replay / --planted)
+tests/eval/check_pr_independent_postfix.json
+tests/eval/check_pr_independent_postfix_planted.json
