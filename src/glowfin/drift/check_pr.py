@@ -46,7 +46,8 @@ _COUNT_MOD = (
     r"e2e|automated|existing|API|user|project|\d+)"
 )
 _TARGET = (
-    r"(?P<target>test suite|tests|test(?!\s+(?:runner|framework|tool|command|environment)\b)|"
+    r"(?P<target>test suite|"
+    r"tests?(?!\s+(?:runner|framework|tool|command|environment|dependenc\w*|requirements?)\b)|"
     r"docs?|documentation|README(?:\.md)?)"
 )
 _CLAIM = re.compile(
@@ -70,12 +71,19 @@ _TARGET_FIRST_CLAIM = re.compile(
 _NEGATED = re.compile(
     r"\b(?:no|not|never|without|\w+n't|will|should|could|plan to|need to)\b", re.I
 )
-_UNTICKED = re.compile(r"^\s*(?:[-*+]\s*)?\[ \]")
+_NEGATIVE_ANSWER = re.compile(
+    r"^\s*(?:\?|:\s*(?:no|n/a|none|nope|not\s+(?:yet|needed|applicable))\b)", re.I
+)
+_UNTICKED_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+\[ \]")
+_LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
+_FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})")
 _REMOVAL = re.compile(
     r"\b(?:remov(?:e[sd]?|ing)|delet(?:e[sd]?|ing)|drop(?:s|ped)?|renam(?:e[sd]?|ing)|"
     r"merg(?:e[sd]?|ing)|replac(?:e[sd]?|ing))\b",
     re.I,
 )
+_PR_TEST_PATH_RE = re.compile(r"(?:^|/)tests\.py$|(?:^|/)[\w.-]+Tests\.cs$|\.feature$", re.I)
+_PR_DOC_PATH_RE = re.compile(r"(?:^|/)docs/|(?:^|/)README$", re.I)
 _PYTHON_BUILTINS = frozenset(dir(builtins)) | frozenset(keyword.kwlist)
 _STDLIB_MODULES = sys.stdlib_module_names
 _DEV_TOOLS_AND_BRANCHES = frozenset(
@@ -124,13 +132,21 @@ _START_CLAIM = re.compile(
     rf"(?P<verb>{_VERB_WORDS})\b",
     re.I,
 )
-# Text between the change verb and its direct object, including a coordinated list.
-_OBJECT_PREFIX = re.compile(
-    r"\s*(?:(?:the|a|an)\s+)?(?:(?:bug|timeout)\s+in\s+|how\s+to\s+activate\s+|"
-    r"docstrings?\s+with\s+a\s+)?(?:`[^`]+`\s*(?:,\s*(?:and\s+)?|and\s+|to\s+))*",
+# Reject attribution, subordination and prose clause boundaries between a verb and its object.
+_CLAUSE_BREAK = re.compile(
+    r"[;(—–]|\b(?:without|not|never|instead\s+of|for\s+example|such\s+as|because|since|"
+    r"when|while|matching|unlike|than|so\s+that|which|where|if|before|after|unless|"
+    r"by|via)\b",
     re.I,
 )
-_QUOTED_HTML_BLOCK = re.compile(r"<(details|blockquote)\b[^>]*>.*?(?:</\1>|$)", re.I | re.S)
+_NON_LIST_COMMA = re.compile(r",\s*(?![\s,]|and\b|$)", re.I)
+_HIDDEN_MARKUP_RE = re.compile(
+    r"(?P<fence>^[ \t]*(?P<tick>`{3,}|~{3,}).*?(?:^[ \t]*(?P=tick)[ \t]*$|\Z))"
+    r"|(?P<code>(`+)(?:(?!\4).)+?\4)"
+    r"|<!--.*?(?:-->|\Z)"
+    r"|<(?P<tag>details|blockquote)\b[^>]*>.*?</(?P=tag)>",
+    re.I | re.S | re.M,
+)
 _EXTERNAL_PR_REF = re.compile(r"\bin\s+https?://github\.com/[\w.-]+/[\w.-]+/pull/\d+", re.I)
 _UNCHANGED_CLAIM = re.compile(
     r"\b(?:still\s+(?:both\s+)?exists?|remains?\s+unchanged|is\s+unchanged|are\s+unchanged)\b",
@@ -141,22 +157,82 @@ _RUST_CFG_TEST_RE = re.compile(r"#\[\s*cfg\s*\(\s*test\s*\)\s*\]")
 _RUST_TEST_ATTR_RE = re.compile(r"#\[\s*(?:[\w:]+::)?test\b")
 
 
+def _is_pr_doc_path(path: str) -> bool:
+    """Docs for PR checks: shared doc paths, plain ``README`` and anything under ``docs/``."""
+    return is_doc_path(path) or bool(_PR_DOC_PATH_RE.search(path))
+
+
+def _is_pr_test_path(path: str) -> bool:
+    """Tests for PR checks: shared test paths plus ``tests.py``, ``*Tests.cs`` and ``.feature``."""
+    return (is_test_path(path) or bool(_PR_TEST_PATH_RE.search(path))) and not _is_pr_doc_path(path)
+
+
+def _strip_hidden_markup(description: str) -> str:
+    """Remove comments, matched details/blockquote blocks, ``>`` quotes and unticked items.
+
+    Inline code spans and fenced code blocks are left intact so literal tags such as
+    ``<details>`` inside backticks never hide the rest of the description.
+    """
+
+    def _replace(match: re.Match[str]) -> str:
+        if match.group("fence") is not None or match.group("code") is not None:
+            return match.group(0)
+        return " "
+
+    cleaned = _HIDDEN_MARKUP_RE.sub(_replace, description)
+    out: list[str] = []
+    fence_marker: str | None = None
+    in_unticked = False
+    for line in cleaned.split("\n"):
+        fence = _FENCE.match(line)
+        if fence:
+            marker = fence.group(1)
+            if fence_marker is None:
+                fence_marker = marker[0] * len(marker)
+            elif marker.startswith(fence_marker):
+                fence_marker = None
+            in_unticked = False
+            out.append(line)
+            continue
+        if fence_marker is not None:
+            out.append(line)
+            continue
+        if line.lstrip().startswith(">"):
+            in_unticked = False
+            continue
+        if _UNTICKED_ITEM.match(line):
+            in_unticked = True
+            continue
+        if in_unticked:
+            if not line.strip() or line.lstrip().startswith("#") or _LIST_ITEM.match(line):
+                in_unticked = False
+            else:
+                continue
+        out.append(line)
+    return "\n".join(out)
+
+
 def _claims(text: str) -> set[str]:
     """Only explicit changes count. Running tests or planning to add them isn't a change."""
     claims: set[str] = set()
     text = text.replace("`", "")
-    if _UNTICKED.match(text):
+    if _UNTICKED_ITEM.match(text) or text.lstrip().startswith(">"):
         return claims
     for match in _CLAIM.finditer(text):
         before = text[: match.start()]
         if _NEGATED.search(re.split(r"[,;]|\bbut\b", before, flags=re.I)[-1]):
             continue
+        if _NEGATIVE_ANSWER.match(text[match.end() :]):
+            continue
         if match["verb"].lower().endswith("ing") and _SUBORDINATE_CLAUSE.search(before):
             continue
         claims.add("tests" if match["target"].lower().startswith("test") else "docs")
     for match in _TARGET_FIRST_CLAIM.finditer(text):
-        if not _NEGATED.search(re.split(r"[,;]|\bbut\b", text[: match.start()], flags=re.I)[-1]):
-            claims.add("tests" if match["target"].lower().startswith("test") else "docs")
+        if _NEGATED.search(re.split(r"[,;]|\bbut\b", text[: match.start()], flags=re.I)[-1]):
+            continue
+        if _NEGATIVE_ANSWER.match(text[match.end() :]):
+            continue
+        claims.add("tests" if match["target"].lower().startswith("test") else "docs")
     return claims
 
 
@@ -183,13 +259,14 @@ def _unmentioned(changes: list[ChangedFile], text: str, files: set[str]) -> tupl
 
 def _names_at(
     history: History, rev: str, ranges: dict[str, tuple[range, ...]], wanted: set[str]
-) -> tuple[set[str], set[str], set[str]]:
-    """Find names in the committed tree, those touched, and those defined in non-Python code."""
+) -> tuple[set[str], set[str], set[str], set[str]]:
+    """Find names in the tree, touched names, callable/class definitions and non-Python names."""
     present: set[str] = set()
     touched: set[str] = set()
+    defined_symbols: set[str] = set()
     non_python_defs: set[str] = set()
     if not wanted:
-        return present, touched, non_python_defs
+        return present, touched, defined_symbols, non_python_defs
 
     files: dict[str, list[str]] = {}
     for path, sha in history.tree(rev).items():
@@ -226,6 +303,7 @@ def _names_at(
             for definition in parsed.walk():
                 matches = wanted.intersection((definition.name, definition.qualified_name))
                 present.update(matches)
+                defined_symbols.update(matches)
                 if matches and language != "python":
                     non_python_defs.update(matches)
                 if matches and any(
@@ -234,8 +312,6 @@ def _names_at(
                     if lines
                 ):
                     touched.update(matches)
-            if language != "python":
-                non_python_defs.update(name for _, name in parsed.module_names if name in wanted)
             sites = [(ref.line, ref.name) for ref in parsed.references]
             sites.extend(
                 (ref.line, f"{ref.qualifier}.{ref.name}")
@@ -251,7 +327,7 @@ def _names_at(
                 non_python_defs.update(
                     name for _lineno, name in parsed.module_names if name in wanted
                 )
-    return present, touched, non_python_defs
+    return present, touched, defined_symbols, non_python_defs
 
 
 def _removed(mention: Mention) -> bool:
@@ -391,7 +467,7 @@ def _is_non_claim_mention(mention: Mention) -> bool:
     """Exclude backticked names that are not the direct object of a leading change verb."""
     text = mention.statement.text
     shown = mention.shown
-    if _UNTICKED.match(text):
+    if _UNTICKED_ITEM.match(text) or text.lstrip().startswith(">"):
         return True
     if re.match(r"^(?:[-*+]\s*)?\[[ xX]\]\s*(?:run|execute)\b", text, re.I):
         return True
@@ -413,7 +489,8 @@ def _is_non_claim_mention(mention: Mention) -> bool:
     idx = text.find(f"`{shown}`", verb.end())
     if idx < 0:
         return True
-    return _OBJECT_PREFIX.fullmatch(text[verb.end() : idx]) is None
+    between = re.sub(r"`[^`]*`", " ", text[verb.end() : idx])
+    return bool(_CLAUSE_BREAK.search(between) or _NON_LIST_COMMA.search(between))
 
 
 def check_pr(root: str | Path, base: str, description: str) -> PRReport:
@@ -431,15 +508,14 @@ def check_pr(root: str | Path, base: str, description: str) -> PRReport:
     base_sha = merge_base(root, base) if old else ""
     touches_python = any(detect_language(path, include_docs=False) == "python" for path in paths)
     has_tests = (
-        any(is_test_path(path) and not is_doc_path(path) for path in paths)
+        any(_is_pr_test_path(path) for path in paths)
         or _has_rust_tests(history, "HEAD", new)
         or (bool(old) and _has_rust_tests(history, base_sha, old))
     )
-    has_docs = any(is_doc_path(path) for path in paths)
+    has_docs = any(_is_pr_doc_path(path) for path in paths)
 
     project = Project()
-    visible = re.sub(r"<!--.*?(?:-->|$)", " ", description, flags=re.S)
-    visible = _QUOTED_HTML_BLOCK.sub(" ", visible)
+    visible = _strip_hidden_markup(description)
     statements = [s for s in read_statements("pr.md", visible) if not s.in_code_block]
     names = [
         m
@@ -448,18 +524,19 @@ def check_pr(root: str | Path, base: str, description: str) -> PRReport:
         if m.kind == "identifier" and not _is_non_claim_mention(m)
     ]
     wanted = {m.lookup for m in names}
-    present, touched, non_python_defs = _names_at(history, "HEAD", new, wanted)
+    present, touched, defined_symbols, non_python_defs = _names_at(history, "HEAD", new, wanted)
     removed: set[str] = set()
     if old and wanted:
-        _, removed, old_non_python_defs = _names_at(history, base_sha, old, wanted)
+        _, removed, _, old_non_python_defs = _names_at(history, base_sha, old, wanted)
         non_python_defs.update(old_non_python_defs)
 
-    # A changed candidate is sufficient when the description uses an ambiguous basename.
+    # Recognise extensionless filenames from Git's own path sets (no hardcoded filename list).
     for path in files:
         basename = PurePosixPath(path).name
         if "." not in basename and basename in wanted:
             if path in head:
                 present.add(basename)
+                defined_symbols.add(basename)
             if path in new:
                 touched.add(basename)
             if path in old:
@@ -476,26 +553,38 @@ def check_pr(root: str | Path, base: str, description: str) -> PRReport:
         names = [m for m in names if m.lookup not in ignored_python]
         wanted -= ignored_python
 
-    missing_candidates = wanted - present - removed
-    if missing_candidates:
-        present.update(_words_in_tree(history, "HEAD", missing_candidates))
-
     changed_line_touched = _tokens_on_changed_lines(history, "HEAD", new, wanted, lambda _: True)
     old_line_touched: set[str] = set()
     if old and wanted:
         old_line_touched = _tokens_on_changed_lines(history, base_sha, old, wanted, lambda _: True)
 
+    # For "missing", also accept the last segment (e.g. load_config in config.load_config)
+    # when it appears anywhere at HEAD or was removed on the old side of this PR.
+    last_parts = {name.rsplit(".", 1)[-1] for name in wanted}
+    missing_words = (wanted | last_parts) - present - removed
+    head_words = _words_in_tree(history, "HEAD", missing_words) if missing_words else set()
+    present.update(head_words)
+    head_basenames = {PurePosixPath(path).name for path in head}
+    old_removed_words = (
+        _tokens_on_changed_lines(history, base_sha, old, last_parts, lambda _: True)
+        if old and last_parts
+        else set()
+    )
+
     warnings: list[PRWarning] = []
     for mention in names:
         name = mention.lookup
+        last = name.rsplit(".", 1)[-1]
         if name in changed_line_touched:
             continue
         if name in old_line_touched and _removed(mention):
             continue
-        if name not in present:
-            if name not in removed or not _removed(mention):
+        is_present = name in present or last in present or last in head_basenames
+        was_removed = name in removed or last in removed or last in old_removed_words
+        if not is_present:
+            if not was_removed:
                 warnings.append(PRWarning("missing", mention.shown, mention.statement.text))
-        elif name not in touched and name not in removed:
+        elif name in defined_symbols and name not in touched and name not in removed:
             warnings.append(PRWarning("untouched", mention.shown, mention.statement.text))
     for statement in statements:
         claims = _claims(statement.text)

@@ -159,14 +159,29 @@ runs:
         BASE_SHA: ${{ github.event.pull_request.base.sha }}
         HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       run: |
+        repo=$(git -C "$REPO" rev-parse --show-toplevel)
+        if [ "$(git -C "$repo" rev-parse --is-shallow-repository 2>/dev/null)" = "true" ]; then
+          echo "::notice::PR description check skipped: shallow clone requires actions/checkout fetch-depth 0."
+          exit 0
+        fi
+        base="$BASE_SHA"
+        # base.sha can be older than the branch GitHub merged the pull request into.
+        # In GitHub's merge commit, HEAD^2 is the pull request and HEAD^1 the branch.
+        merged=$(git -C "$repo" rev-parse --verify --quiet "HEAD^2" || true)
+        if [ -n "$merged" ] && [ "$merged" = "$HEAD_SHA" ]; then
+          base=$(git -C "$repo" rev-parse --verify "HEAD^1")
+        fi
+        if ! git -C "$repo" cat-file -e "${base}^{commit}" 2>/dev/null || ! git -C "$repo" cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null; then
+          echo "::notice::PR description check skipped: base or head commit is not available locally (use actions/checkout fetch-depth 0)."
+          exit 0
+        fi
         # The checkout may be GitHub's synthetic merge commit. Read the PR head
         # through a temporary worktree without checking out or executing its files.
-        repo=$(git -C "$REPO" rev-parse --show-toplevel)
         scratch=$(mktemp -d)
         git -C "$repo" worktree add --detach --no-checkout "$scratch/pr" "$HEAD_SHA"
         trap 'git -C "$repo" worktree remove --force "$scratch/pr"; rm -f "$scratch/report"; rmdir "$scratch"' EXIT
         "$GLOWFIN_PYTHON" -P -c 'import json, sys; sys.stdout.buffer.write((json.load(sys.stdin)["pull_request"]["body"] or "").encode("utf-8"))' < "$GITHUB_EVENT_PATH" |
-          glowfin check-pr "$BASE_SHA" --path "$scratch/pr" --description-file - > "$scratch/report"
+          glowfin check-pr "$base" --path "$scratch/pr" --description-file - > "$scratch/report"
         echo '### PR description check' >> "$GITHUB_STEP_SUMMARY"
         echo >> "$GITHUB_STEP_SUMMARY"
         sed 's/^/    /' "$scratch/report" >> "$GITHUB_STEP_SUMMARY"

@@ -106,7 +106,8 @@ def test_removal_and_rename_must_be_supported_by_the_diff(repo: Path) -> None:
     assert check_pr(repo, "base", text).warnings == (
         PRWarning("missing", "unknown_fn", "Removed `unknown_fn`."),
     )
-    assert check_pr(repo, "base", "Fixes `connect`").warnings[0].kind == "missing"
+    # Removed in this PR -> not reported as missing even without a removal verb.
+    assert check_pr(repo, "base", "Fixes `connect`").warnings == ()
     assert (
         check_pr(repo, "base", "Renamed `load_config` to `new_parser`").warnings[0].kind
         == "missing"
@@ -320,9 +321,10 @@ def test_word_in_other_file_is_not_missing_and_changed_line_is_not_untouched(rep
         "def load_config():\n    return 20\n\ndef save_config():\n    return 2\n"
     )
     _commit(repo)
-    # rare_token exists in unmodified notes.txt -> untouched, not missing.
-    warnings = check_pr(repo, "HEAD^", "Fixes `rare_token`.").warnings
-    assert [(w.kind, w.subject) for w in warnings] == [("untouched", "rare_token")]
+    # rare_token is plain text (not a function, class or file) -> neither missing nor untouched.
+    assert check_pr(repo, "HEAD^", "Fixes `rare_token`.").warnings == ()
+    # Dotted name whose last part exists at HEAD -> not missing.
+    assert check_pr(repo, "HEAD^", "Fixes `missing_mod.load_config`.").warnings == ()
 
 
 def test_python_builtins_do_not_suppress_non_python_or_mixed_repo_symbols(tmp_path: Path) -> None:
@@ -416,8 +418,7 @@ def test_extensionless_filenames_and_ambiguous_basenames(tmp_path: Path) -> None
 
 
 def test_planted_warning_matching_survives_baseline_collision() -> None:
-    from tests.eval.check_pr_independent import new_warnings_delta
-    from tests.eval.check_pr_planted import match_planted_warning
+    from tests.eval.check_pr_eval import match_planted_warning, new_warnings_delta
 
     baseline = (PRWarning("no_tests", "tests", "While writing tests, I found doc bugs."),)
     mutated = (
@@ -439,11 +440,67 @@ def test_planted_warning_matching_survives_baseline_collision() -> None:
 
 def test_direct_claim_and_clause_boundaries(repo: Path) -> None:
     text = (
-        "Fixes the delay reported by `telemetry_agent`. Without changing docs, this PR adds tests."
+        "Fixes the delay reported by `telemetry_agent`. "
+        "Fixes the crash in `missing_crash_fn`. "
+        "Fixes `load_config`, using `missing_helper` instead. "
+        "Without changing docs, this PR adds tests."
     )
     assert [(w.kind, w.subject) for w in check_pr(repo, "base", text).warnings] == [
-        ("no_tests", "tests")
+        ("missing", "missing_crash_fn"),
+        ("no_tests", "tests"),
     ]
+
+
+def test_inline_and_unmatched_html_tags_do_not_hide_description(repo: Path) -> None:
+    inline = "Mentions `<details>` in prose.\n\nFixes `missing_after_inline`."
+    assert [(w.kind, w.subject) for w in check_pr(repo, "base", inline).warnings] == [
+        ("missing", "missing_after_inline")
+    ]
+    unmatched = "Removed bare <details> tag.\n\nFixes `missing_after_unmatched`."
+    assert [(w.kind, w.subject) for w in check_pr(repo, "base", unmatched).warnings] == [
+        ("missing", "missing_after_unmatched")
+    ]
+    fenced = "```html\n<details>\n```\n\nFixes `missing_after_fence`."
+    assert [(w.kind, w.subject) for w in check_pr(repo, "base", fenced).warnings] == [
+        ("missing", "missing_after_fence")
+    ]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "> Adds unit tests.\n> Updates docs.",
+        "- [ ] Add unit tests\n  covering all edge cases and error paths.",
+        "Tests added? No",
+        "Docs updated? N/A",
+        "Tests added: none",
+        "Updates test dependencies.",
+        "Updates test requirements.",
+    ],
+)
+def test_ignores_quotes_wrapped_unticked_answers_and_test_deps(repo: Path, text: str) -> None:
+    assert check_pr(repo, "base", text).warnings == ()
+
+
+@pytest.mark.parametrize(
+    "test_file",
+    ["tests.py", "FooTests.cs", "features/login.feature"],
+)
+def test_recognises_additional_test_paths(repo: Path, test_file: str) -> None:
+    path = repo / test_file
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("test\n")
+    _commit(repo)
+    assert check_pr(repo, "HEAD^", "Adds unit tests.").warnings == ()
+
+
+@pytest.mark.parametrize("doc_file", ["README", "docs/diagram.png", "docs/guide.txt"])
+def test_recognises_plain_readme_and_docs_dir(repo: Path, doc_file: str) -> None:
+    path = repo / doc_file
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("doc\n")
+    _commit(repo)
+    assert check_pr(repo, "HEAD^", "Updates the docs.").warnings == ()
 
 
 def test_nested_path_and_deleted_extensionless_file(repo: Path) -> None:
@@ -454,7 +511,8 @@ def test_nested_path_and_deleted_extensionless_file(repo: Path) -> None:
     _commit(repo)
     report = check_pr(repo, "HEAD^", "Updates `Loader`. Edits src/config.py.")
     assert report.unmentioned_files == ()
-    assert [(w.kind, w.subject) for w in report.warnings] == [("missing", "Loader")]
+    # Loader was deleted in this PR -> not reported as missing under the narrower rule.
+    assert report.warnings == ()
 
 
 def test_non_python_constant_owns_stdlib_name(repo: Path) -> None:
@@ -462,7 +520,8 @@ def test_non_python_constant_owns_stdlib_name(repo: Path) -> None:
     _commit(repo)
     (repo / "client.py").write_text("BUILD = 3")
     _commit(repo)
-    assert check_pr(repo, "HEAD^", "Updates `calendar`.").warnings[0].kind == "untouched"
+    # Constants are not functions, classes or files -> no untouched warning.
+    assert check_pr(repo, "HEAD^", "Updates `calendar`.").warnings == ()
 
 
 def test_standalone_rust_test_body(repo: Path) -> None:

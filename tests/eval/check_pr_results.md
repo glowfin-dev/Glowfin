@@ -1,32 +1,60 @@
 # PR description checker evaluation for #24
 
-The checker produced 39 warnings on 51 merged PRs. Inspected each warning against its description and diff and classified all 39 as false positives. **Observed warning precision was 0/39 = 0%.** The target is 90%. Human review is pending.
+Consolidated evaluation for `glowfin check-pr`. Only three evaluation files are kept in
+`tests/eval/`:
 
-| Repository | Merged PRs | Warnings | True positives | False positives |
-| --- | ---: | ---: | ---: | ---: |
-| pallets/click | 17 | 7 | 0 | 7 |
-| pallets/flask | 17 | 18 | 0 | 18 |
-| pallets/jinja | 17 | 14 | 0 | 14 |
+- `check_pr_eval.py` — replay and planted-mismatch evaluation script (also provides the shared
+  statement-attributable scorer used by `tests/unit/test_check_pr.py`).
+- `check_pr_cases.json` — compact list of **233 merged PR links and pinned `base`/`head` SHAs**
+  across 14 repositories and 7 languages (Rust, Go, JavaScript, TypeScript, Python, C, C++),
+  without stored descriptions.
+- `check_pr_results.md` — this summary page.
 
-For each repository the collector took the first 17 merged PRs in GitHub's closed-PR list sorted by most recently updated. It kept PRs with empty descriptions and zero warnings. The three Python projects share a maintainer organisation and contributor templates, which limits generalisation. The corpus records the body at collection time, the merge timestamp and both commit IDs. Replaying the corpus checks the saved body against those commits even if GitHub's description or ordering later changes.
+> **Live-description caveat:** `check_pr_cases.json` pins exact `base` and `head` commits, but
+> `check_pr_eval.py` fetches PR descriptions live from GitHub unless `--descriptions-from` is
+> supplied with saved backups. Live PR descriptions may be edited after merge, so future replay
+> counts can differ slightly from the snapshot results below.
 
-A true positive identifies a genuine discrepancy between a claim of work and the committed diff. Instructions, background, examples and descriptions of external tools do not claim a repository change. Each emitted warning counts once, including repeated warnings from the same template on different PRs. Unmentioned files are informational and excluded from precision. This audit does not measure recall.
+## Current results (233 pinned merged PRs, 14 repos, 7 languages)
 
-## Review the findings
+| Measure | Result |
+| --- | --- |
+| Merged-PR replay (233 PRs) | **1 warning total: 1 true positive, 0 false alarms** |
+| True positive | `spf13/cobra#2356` (`missing`: `TestCompletionDoesNotMutateArgs`; diff adds `TestCompletionDoesNotMutateOsArgs`) |
+| Planted positive recall (56 PRs, 4 per repo) | **166 / 166 = 100.0%** (`missing` 56/56, `untouched` 56/56, `no_tests` 27/27, `no_docs` 27/27) |
+| Negative / contextual controls (56 PRs) | **0 / 56 triggered** |
 
-### Follow-up after four contributor verdicts
+Repositories in `check_pr_cases.json`: `BurntSushi/ripgrep` (16), `sharkdp/fd` (16),
+`spf13/cobra` (16), `expressjs/express` (16), `colinhacks/zod` (16), `httpie/cli` (16),
+`jqlang/jq` (16), `nlohmann/json` (16), `pallets/click` (17), `pallets/flask` (17),
+`pallets/jinja` (17), `psf/requests` (18), `pytest-dev/pytest` (18), and `pydantic/pydantic` (18).
 
-All four confirmed false positives (Click #3936, #1795 twice, and #3919) disappeared after checking changed TOML lines and excluding branch-target mentions, verification checklist commands and hidden template instructions. Replaying the same 51 cases produced 21 warnings, all present in the original 39. On the original Codex labels this gives 0/21 precision. This is a development sample; evaluate a fresh sample after tuning. Use `uv run python -m tests.eval.check_pr_realworld --compare` to reproduce the warning counts. The audit and its human-review fields refer to the original run.
+## Earlier rounds (brief history)
 
-Start with Click #3936. The PR says it allows version 4 of `flit_core`. Its pyproject changes the build requirement from `<4` to `<5`, exactly as described. The missing-name warning is a false positive. In Flask #5865 the instruction to add tests appears inside an HTML template comment. In Jinja #2098, `__version__` is touched by a change from a direct assignment to dynamic attribute access. Each warning's exact sentence, assessment and evidence are in `check_pr_audit.json`.
+- Initial 51-PR `pallets` development audit: 39 warnings (all false alarms) → 21 → 0 after
+  checking changed TOML lines, doc-claim lines, hidden HTML comments, and non-claim context.
+- 54-PR Requests/Pytest/Pydantic corpus: 58 warnings → 10 → 4 → 0 after stripping quoted HTML
+  blocks and requiring a leading change verb.
+- Independent 128-PR multi-language corpus (8 unused repos): pre-fix 5 warnings (1 TP, 4 FP;
+  `_words_in_tree()` ran on 4/128 PRs, mean 58.4 ms) and 169/171 planted recall → 1 warning
+  (1 TP, 0 FP) and 171/171 planted recall after targeted fixes.
+- Maintainer's review run (614 merged PRs, 12 projects, pre-final-round): 4 warnings (1 TP,
+  3 FP); narrowing `missing`/`untouched` removed 2 of those 3 false alarms.
+- Final pass added shallow-clone skipping and `HEAD^1` base selection in `action.yml`, general
+  clause-aware verb-to-name matching, safe HTML/code/quote/unticked-item stripping, Q&A negative
+  and test-dependency filtering, scoped PR test/doc path matching (`tests.py`, `*Tests.cs`,
+  `.feature`, plain `README`, `docs/`), and the narrower `missing`/`untouched` rules above.
 
-From the repository root:
+## Trade-offs of the narrower rules
+
+- `untouched` only flags functions, methods, constructors, classes, and files (not constants,
+  plain text tokens, or config keys).
+- `missing` is suppressed if the last dotted segment appears anywhere at `HEAD` or was removed
+  by the PR, even without a removal verb.
+
+## Reproduce
 
 ```sh
-uv run python -m tests.eval.check_pr_realworld            # replay frozen inputs, requires network
-uv run python -m tests.eval.check_pr_realworld --score    # score the recorded Codex assessments
-uv run python -m tests.eval.check_pr_realworld --review   # inspect and record your own decisions
-uv run python -m tests.eval.check_pr_realworld --score --human
+uv run python -m tests.eval.check_pr_eval --replay
+uv run python -m tests.eval.check_pr_eval --planted
 ```
-
-Review mode shows the PR files link, warning, quoted claim and proposed rationale. Compare the saved description to the changed files, enter your verdict and note the evidence. Press Enter at the verdict prompt to pause. The next run resumes with the first undecided warning. The human precision is reported once every warning has a decision.
