@@ -544,6 +544,43 @@ def test_perl_pod_is_documentation() -> None:
     assert flags("$x =~ s/^=//;", "__END__", "=head1 not code") == [False, True, True]
 
 
+def test_elixir_doc_attributes_are_documentation() -> None:
+    from glowfin.drift.judge import documentation_lines
+
+    def flags(*lines: str) -> list[bool]:
+        return documentation_lines(lines, "elixir")
+
+    assert flags(
+        '@moduledoc """',
+        "Greets people in the app.",
+        '"""',
+        "defmodule MyApp.Greeter do",
+        "  def greet(name), do: name",
+    ) == [True, True, True, False, False]
+    assert flags('@doc "Formats a greeting."', "def greet(name), do: name") == [True, False]
+    assert flags("@doc false", "def hidden(value), do: value") == [True, False]
+    assert flags(
+        "def render(assigns) do",
+        '  ~H"""',
+        "  <div>hi</div>",
+        '  """',
+        "end",
+    ) == [False, False, False, False, False]
+    assert flags("@spec greet(String.t()) :: String.t()", "def greet(name), do: name") == [
+        False,
+        False,
+    ]
+    assert flags("# A comment", "def run, do: :ok") == [True, False]
+    # Excerpts can start inside a docstring or a code string.
+    assert flags("More docs.", '"""', "def run, do: :ok") == [True, True, False]
+    assert flags('text = """', "body", '"""', "def run, do: :ok") == [
+        False,
+        False,
+        False,
+        False,
+    ]
+
+
 def test_julia_docstrings_and_block_comments_are_documentation() -> None:
     from glowfin.drift.judge import documentation_lines
 

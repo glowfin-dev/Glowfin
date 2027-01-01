@@ -240,6 +240,56 @@ def test_more_languages(
     assert expected <= names
 
 
+def test_csharp_comments_belong_to_the_definition_below(parser: TreeSitterParser) -> None:
+    source = (
+        "/// <summary>\n/// Reads a file.\n/// </summary>\n[Obsolete]\npublic class Reader {\n"
+        "  /// <summary>Stops.</summary>\n  void Stop() { }\n\n"
+        "  /// <summary>Not about Go: a blank line follows.</summary>\n\n  void Go() { }\n}\n"
+    )
+    defs = _defs(parser.parse_file("a.cs", source, "csharp"))
+    assert (defs["Reader"].start_line, defs["Reader"].end_line) == (1, 12)
+    assert "Reads a file." in defs["Reader"].docstring
+    assert (defs["Reader.Stop"].start_line, defs["Reader.Stop"].end_line) == (6, 7)
+    assert "Stops." in defs["Reader.Stop"].docstring
+    assert defs["Reader.Go"].start_line == 11 and defs["Reader.Go"].docstring == ""
+
+
+def test_csharp_calls_after_a_null_check_keep_their_object(parser: TreeSitterParser) -> None:
+    source = (
+        "class A {\n  void F() {\n    a?.B();\n    a?.b.C();\n    a?.B().C();\n    a?.b?.C();\n"
+        "    this.a?.E();\n    a?.B(x.D(), y?.G());\n    H();\n  }\n}\n"
+    )
+    references = parser.parse_file("a.cs", source, "csharp").references
+    assert sorted((r.line, r.qualifier, r.name) for r in references) == [
+        (3, "a", "B"),
+        (4, "a.b", "C"),
+        (5, "a", "B"),
+        (5, "a.B()", "C"),
+        (6, "a.b", "C"),
+        (7, "this.a", "E"),
+        (8, "a", "B"),
+        (8, "x", "D"),
+        (8, "y", "G"),
+        (9, "", "H"),
+    ]
+
+
+def test_csharp_code_in_every_branch_of_an_if_is_read(parser: TreeSitterParser) -> None:
+    source = (
+        "class A {\n#if NET8\n  void F() { a.One(); }\n#elif NET6\n  void G() { b.Two(); }\n"
+        "  #else\n  void H() { c.Three(); }\n#endif\n  #region Rest\n  void I() { }\n"
+        "  #endregion\n}\n"
+    )
+    parsed = parser.parse_file("a.cs", source, "csharp")
+    lines = {name: d.start_line for name, d in _defs(parsed).items()}
+    assert lines == {"A": 1, "A.F": 3, "A.G": 5, "A.H": 7, "A.I": 10}
+    assert [(r.line, r.qualifier, r.name) for r in parsed.references] == [
+        (3, "a", "One"),
+        (5, "b", "Two"),
+        (7, "c", "Three"),
+    ]
+
+
 def test_perl_package_subs_and_method_calls(parser: TreeSitterParser) -> None:
     source = """\
 package Foo;
@@ -276,6 +326,11 @@ Foo::helper("x");
     assert ("new", "Foo") in references
     assert ("greet", "obj") in references
     assert ("helper", "Foo") in references
+
+
+def test_perl_dynamic_method_is_not_a_named_call(parser: TreeSitterParser) -> None:
+    parsed = parser.parse_file("Foo.pm", "$self->$handler(1);", "perl")
+    assert "handler" not in {ref.name for ref in parsed.references}
 
 
 def test_perl_nested_package_parenless_call_and_block_scope(parser: TreeSitterParser) -> None:
@@ -720,6 +775,232 @@ def test_lua_function_values_that_name_nothing_are_left_out(
     parser: TreeSitterParser, source: str
 ) -> None:
     assert parser.parse_file("a.lua", source, "lua").definitions == []
+
+
+def test_lua_require_binds_the_local_name(parser: TreeSitterParser) -> None:
+    source = """\
+local util = require("app.util")
+local short = require "app.short"
+local other = require('app.other')
+local a, b = require("app.util"), 1
+require("bare")
+local name = "app.util"
+local dynamic = require(name)
+function setup()
+  local inner = require("app.inner")
+end
+local helpers = require "spec/upgrade_helpers"
+local rel = require("./lib/local_util")
+"""
+    parsed = parser.parse_file("a.lua", source, "lua")
+    assert [(i.name, i.module) for i in parsed.imports] == [
+        ("util", "app.util"),
+        ("short", "app.short"),
+        ("other", "app.other"),
+        ("inner", "app.inner"),
+        ("helpers", "spec.upgrade_helpers"),  # modules named by path keep their file
+        ("rel", "lib.local_util"),
+    ]
+    # A recorded require is an import, not a call; the other forms stay calls.
+    assert {r.line for r in parsed.references if r.name == "require"} == {4, 5, 7}
+
+
+def test_elixir_definitions_and_calls(parser: TreeSitterParser) -> None:
+    source = """\
+# Greets users.
+defmodule MyApp.Greeter do
+  alias MyApp.Util
+
+  def greet(name) do
+    message = Util.format(name)
+    helper(message)
+    IO.puts(message)
+  end
+
+  defp helper(value) when is_binary(value) do
+    String.trim(value)
+  end
+
+  def short(name), do: greet(name)
+
+  defmodule Nested do
+    defmacro shout(x) do
+      quote do
+        unquote(x)
+      end
+    end
+  end
+end
+
+defprotocol Size do
+  def size(data)
+end
+
+defimpl Size, for: User do
+  def size(user), do: 1
+end
+"""
+    parsed = parser.parse_file("greeter.ex", source, "elixir")
+    spans = {d.qualified_name: (d.kind, d.start_line, d.end_line) for d in parsed.walk()}
+    assert spans == {
+        "MyApp.Greeter": ("module", 1, 24),  # with its comment
+        "MyApp.Greeter.greet": ("function", 5, 9),
+        "MyApp.Greeter.helper": ("function", 11, 13),
+        "MyApp.Greeter.short": ("function", 15, 15),
+        "MyApp.Greeter.Nested": ("module", 17, 23),
+        "MyApp.Greeter.Nested.shout": ("macro", 18, 22),
+        "Size": ("interface", 26, 28),
+        "Size.size": ("function", 27, 27),
+        "Size.User": ("impl", 30, 32),
+        "Size.User.size": ("function", 31, 31),
+    }
+    defs = _defs(parsed)
+    assert defs["MyApp.Greeter.greet"].parent == "MyApp.Greeter"  # type: ignore[attr-defined]
+    assert defs["MyApp.Greeter.short"].signature == "def short(name), do: greet(name)"  # type: ignore[attr-defined]
+    calls = {(r.qualifier, r.name) for r in parsed.references}
+    assert calls == {
+        ("Util", "format"),
+        ("", "helper"),
+        ("IO", "puts"),
+        ("String", "trim"),
+        ("", "greet"),
+    }
+
+
+def test_elixir_predicate_and_bang_calls_are_recorded(parser: TreeSitterParser) -> None:
+    source = """\
+defmodule MyApp.Valid do
+  def valid?(value), do: value
+
+  def run(value) do
+    valid?(value)
+    String.valid?(value)
+    save!(value)
+  end
+
+  def save!(value), do: value
+end
+"""
+    parsed = parser.parse_file("valid.ex", source, "elixir")
+    names = {d.qualified_name for d in parsed.walk()}
+    assert "MyApp.Valid.valid?" in names
+    assert "MyApp.Valid.save!" in names
+    calls = {(r.qualifier, r.name) for r in parsed.references}
+    assert calls == {("", "valid?"), ("String", "valid?"), ("", "save!")}
+
+
+def test_elixir_dot_calls_without_parentheses_need_a_module(
+    parser: TreeSitterParser,
+) -> None:
+    source = """\
+defmodule MyApp.Mail do
+  def run(user) do
+    user.email
+    __MODULE__.helper
+    MyApp.Mail.helper
+    user.email()
+  end
+
+  def helper(value), do: value
+end
+"""
+    parsed = parser.parse_file("mail.ex", source, "elixir")
+    calls = [(r.qualifier, r.name) for r in parsed.references]
+    assert ("__MODULE__", "helper") in calls
+    assert ("MyApp.Mail", "helper") in calls
+    assert calls.count(("user", "email")) == 1
+
+
+def test_elixir_captures_and_multiline_signatures(parser: TreeSitterParser) -> None:
+    source = """\
+defmodule MyApp.Capture do
+  def run(list) do
+    Enum.map(list, &format/1)
+    Enum.map(list, &Util.run/1)
+    &local/0
+  end
+
+  def format(value), do: value
+
+  def greet(
+        name,
+        greeting \\\\ "hi"
+      ) do
+    {name, greeting}
+  end
+end
+"""
+    parsed = parser.parse_file("capture.ex", source, "elixir")
+    calls = [(r.qualifier, r.name) for r in parsed.references]
+    assert ("", "format") in calls
+    assert ("Util", "run") in calls
+    assert ("", "local") in calls
+    signature = _defs(parsed)["MyApp.Capture.greet"].signature  # type: ignore[attr-defined]
+    assert signature == 'def greet(name, greeting \\\\ "hi") do'
+
+
+def test_elixir_module_names_docs_and_imports(parser: TreeSitterParser) -> None:
+    source = """\
+# Greets users.
+defmodule MyApp.Greeter do
+  @moduledoc \"\"\"
+  Greets people in the app.
+  \"\"\"
+
+  alias MyApp.Util
+  alias MyApp.Other, as: O
+  alias MyApp.{Alpha, Beta}
+  alias MyApp.Deep.{One, Two}
+  import MyApp.Helpers
+  import MyApp.Only, only: [format: 1, parse: 2]
+
+  @doc \"\"\"
+  Formats a greeting.
+  \"\"\"
+  @spec greet(String.t()) :: String.t()
+  def greet(name), do: name
+
+  @doc false
+  def hidden(value), do: value
+end
+"""
+    parsed = parser.parse_file("greeter.ex", source, "elixir")
+    defs = _defs(parsed)
+    greeter = defs["MyApp.Greeter"]
+    assert (greeter.name, greeter.parent) == ("Greeter", "MyApp")  # type: ignore[attr-defined]
+    assert "Greets users." in greeter.docstring  # type: ignore[attr-defined]
+    assert "Greets people in the app." in greeter.docstring  # type: ignore[attr-defined]
+    assert defs["MyApp.Greeter.greet"].docstring == "Formats a greeting."  # type: ignore[attr-defined]
+    assert defs["MyApp.Greeter.hidden"].docstring == ""  # type: ignore[attr-defined]
+    assert [(i.name, i.module, i.original) for i in parsed.imports] == [
+        ("Util", "MyApp.Util", ""),
+        ("O", "MyApp.Other", ""),
+        ("Alpha", "MyApp.Alpha", ""),
+        ("Beta", "MyApp.Beta", ""),
+        ("One", "MyApp.Deep.One", ""),
+        ("Two", "MyApp.Deep.Two", ""),
+        ("MyApp.Helpers", "MyApp.Helpers", "*"),
+        ("format", "MyApp.Only", "format"),
+        ("parse", "MyApp.Only", "parse"),
+    ]
+
+
+def test_elixir_sigil_docstrings(parser: TreeSitterParser) -> None:
+    source = """\
+defmodule MyApp.Greeter do
+  @moduledoc ~S\"\"\"
+  Greets people in the app.
+  \"\"\"
+
+  @doc ~S\"\"\"
+  Formats a greeting.
+  \"\"\"
+  def greet(name), do: name
+end
+"""
+    defs = _defs(parser.parse_file("greeter.ex", source, "elixir"))
+    assert "Greets people in the app." in defs["MyApp.Greeter"].docstring  # type: ignore[attr-defined]
+    assert defs["MyApp.Greeter.greet"].docstring == "Formats a greeting."  # type: ignore[attr-defined]
 
 
 def test_solidity_definitions_and_calls(parser: TreeSitterParser) -> None:
@@ -1387,3 +1668,11 @@ def test_zig_deeply_nested_files_are_parsed_in_full(parser: TreeSitterParser) ->
     parsed = parser.parse_file("a.zig", source, "zig")
 
     assert [r.name for r in parsed.references] == ["first", "last"]
+
+
+def test_python_form_feed_does_not_shift_line_numbers(parser: TreeSitterParser) -> None:
+    source = "before = 1\n# comment\x0cstill line two\ndef after():\n    return 2\n"
+    parsed = parser.parse_file("feed.py", source, "python")
+    after = _defs(parsed)["after"]
+    assert after.code_line == 3  # type: ignore[attr-defined]
+    assert parsed.lines[after.code_line - 1] == "def after():"  # type: ignore[attr-defined]

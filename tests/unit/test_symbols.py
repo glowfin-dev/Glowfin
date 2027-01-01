@@ -69,6 +69,134 @@ def test_lua_and_rake_calls_stay_in_their_language() -> None:
     assert table.resolve(rake) == defs[1]
 
 
+def test_elixir_local_and_qualified_calls_resolve_to_module_functions() -> None:
+    parsed = TreeSitterParser().parse_file(
+        "lib/greeter.ex",
+        "defmodule MyApp.Greeter do\n"
+        "  def greet(name) do\n"
+        "    helper(name)\n"
+        "    MyApp.Greeter.helper(name)\n"
+        "  end\n"
+        "\n"
+        "  def helper(value), do: value\n"
+        "end\n",
+        "elixir",
+    )
+    facts = file_symbols(parsed, [])
+    table = SymbolTable(facts.defs, facts.refs, [])
+    helper = next(d for d in facts.defs if d.name == "helper")
+    helper_refs = [r for r in facts.refs if r.name == "helper"]
+    assert len(helper_refs) == 2
+    assert all(table.resolve(ref) == helper for ref in helper_refs)
+
+
+def test_elixir_calls_follow_aliases_imports_and_the_own_module() -> None:
+    files = {
+        "lib/helpers.ex": (
+            "defmodule MyApp.Helpers do\n"
+            "  def format(x), do: x\n"
+            "  def helper(x), do: x\n"
+            "end\n"
+            "defmodule MyApp.Other do\n"
+            "  def reject(list, fun), do: list\n"
+            "  def to_string(x), do: x\n"
+            "end\n"
+        ),
+        "lib/alpha.ex": "defmodule MyApp.Alpha do\n  def value, do: 1\nend\n",
+        "lib/beta.ex": "defmodule MyApp.Beta do\n  def value, do: 2\nend\n",
+        "lib/calls.ex": (
+            "defmodule MyApp.Calls do\n"
+            "  alias MyApp.Helpers\n"
+            "  alias MyApp.Helpers, as: H\n"
+            "  alias MyApp.{Alpha, Beta}\n"
+            "  import MyApp.Helpers\n"
+            "\n"
+            "  def helper(x), do: x\n"
+            "\n"
+            "  def run(list) do\n"
+            "    Enum.reject(list, fn x -> x end)\n"
+            "    Helpers.format(list)\n"
+            "    H.format(list)\n"
+            "    MyApp.Helpers.format(list)\n"
+            "    format(list)\n"
+            "    Alpha.value()\n"
+            "    Beta.value()\n"
+            "    helper(list)\n"
+            "    __MODULE__.helper(list)\n"
+            "    to_string(list)\n"
+            "    missing(list)\n"
+            "  end\n"
+            "end\n"
+        ),
+    }
+    parser = TreeSitterParser()
+    defs: list[DefRow] = []
+    refs: list[RefRow] = []
+    imports: list[tuple[str, str, str, str]] = []
+    for path, source in files.items():
+        facts = file_symbols(parser.parse_file(path, source, "elixir"), [])
+        defs += facts.defs
+        refs += facts.refs
+        imports += [(path, name, module, original) for name, module, original in facts.imports]
+    table = SymbolTable(defs, refs, imports)
+    resolved = {(r.qualifier, r.name): table.resolve(r) for r in refs if r.file == "lib/calls.ex"}
+    assert resolved[("Enum", "reject")] is None
+    assert resolved[("Helpers", "format")].qualified_name == "MyApp.Helpers.format"  # type: ignore[union-attr]
+    assert resolved[("H", "format")].qualified_name == "MyApp.Helpers.format"  # type: ignore[union-attr]
+    assert resolved[("MyApp.Helpers", "format")].qualified_name == "MyApp.Helpers.format"  # type: ignore[union-attr]
+    assert resolved[("", "format")].qualified_name == "MyApp.Helpers.format"  # type: ignore[union-attr]
+    assert resolved[("Alpha", "value")].qualified_name == "MyApp.Alpha.value"  # type: ignore[union-attr]
+    assert resolved[("Beta", "value")].qualified_name == "MyApp.Beta.value"  # type: ignore[union-attr]
+    assert resolved[("", "helper")].qualified_name == "MyApp.Calls.helper"  # type: ignore[union-attr]
+    assert resolved[("__MODULE__", "helper")].qualified_name == "MyApp.Calls.helper"  # type: ignore[union-attr]
+    assert resolved[("", "to_string")] is None
+    assert resolved[("", "missing")] is None
+
+
+def test_elixir_macro_and_function_with_same_name_take_the_first_in_the_module() -> None:
+    files = {
+        "lib/ecto.ex": (
+            "defmodule MyApp.Ecto do\n"
+            "  defmacro from(query) do\n"
+            "    query\n"
+            "  end\n"
+            "\n"
+            "  def from(query) do\n"
+            "    query\n"
+            "  end\n"
+            "\n"
+            "  def run(query) do\n"
+            "    from(query)\n"
+            "  end\n"
+            "end\n"
+        ),
+        "lib/ecto_extra.ex": ("defmodule MyApp.Ecto do\n  def from(query), do: query\nend\n"),
+        "lib/caller.ex": (
+            "defmodule MyApp.Caller do\n"
+            "  def run(query) do\n"
+            "    MyApp.Ecto.from(query)\n"
+            "  end\n"
+            "end\n"
+        ),
+    }
+    parser = TreeSitterParser()
+    defs: list[DefRow] = []
+    refs: list[RefRow] = []
+    for path, source in files.items():
+        facts = file_symbols(parser.parse_file(path, source, "elixir"), [])
+        defs += facts.defs
+        refs += facts.refs
+    table = SymbolTable(defs, refs, [])
+
+    first = min(
+        (d for d in defs if d.file == "lib/ecto.ex" and d.name == "from"), key=lambda d: d.start
+    )
+    local = next(r for r in refs if r.file == "lib/ecto.ex" and r.name == "from")
+    assert table.resolve(local) == first
+    external = next(r for r in refs if r.file == "lib/caller.ex" and r.name == "from")
+    assert table.resolve(external) is None
+
+
 def test_calls_resolve_through_imports_and_the_same_file(tmp_path: Path) -> None:
     table = _table(tmp_path)
     assert table.resolve(_ref(table, "pkg/service.py", "Store")).file == "pkg/store.py"  # type: ignore[arg-type,union-attr]
@@ -90,6 +218,152 @@ def test_calls_never_resolve_into_another_language(tmp_path: Path) -> None:
     table = _table(tmp_path)
     assert table.resolve(_ref(table, "web/view.ts", "serve")) is None  # type: ignore[arg-type]
     assert ("web/view.ts", "pkg/service.py") not in table.file_edges()
+
+
+def test_lua_calls_resolve_through_require(tmp_path: Path) -> None:
+    files = {
+        "app/util.lua": "local M = {}\nfunction M.helper()\n  return 1\nend\nreturn M\n",
+        "app/other.lua": "local M = {}\nfunction M.helper()\n  return 2\nend\nreturn M\n",
+        "lua/app/deep.lua": "local M = {}\nfunction M.helper()\n  return 3\nend\nreturn M\n",
+        "spec/upgrade_helpers.lua": (
+            "local M = {}\nfunction M.helper()\n  return 4\nend\nreturn M\n"
+        ),
+        "main.lua": (
+            'local util = require("app.util")\n'
+            'local other = require("app.other")\n'
+            'local helpers = require "spec/upgrade_helpers"\n'
+            "\n"
+            "function run()\n"
+            "  return util.helper() + other.helper() + helpers.helper()\n"
+            "end\n"
+        ),
+    }
+    parser, chunker = TreeSitterParser(), SemanticChunker(merge_tokens=0, min_tokens=1)
+    store = SymbolStore("repo", tmp_path)
+    facts = []
+    for path, source in files.items():
+        parsed = parser.parse_file(path, source, "lua")
+        facts.append(file_symbols(parsed, chunker.chunk_file(parsed)))
+    store.replace_files(facts)
+    table = store.load()
+
+    # `helper` is defined in four files; the require is what says which one a call means.
+    calls = {r.qualifier: r for r in table.refs if r.file == "main.lua" and r.name == "helper"}
+    assert table.resolve(calls["util"]).file == "app/util.lua"  # type: ignore[union-attr]
+    assert table.resolve(calls["other"]).file == "app/other.lua"  # type: ignore[union-attr]
+    # A module named by path (`require "spec/upgrade_helpers"`) resolves to its file too.
+    assert table.resolve(calls["helpers"]).file == "spec/upgrade_helpers.lua"  # type: ignore[union-attr]
+    # Neovim-style layout: the module also lives under `lua/`.
+    assert table.imported_files("app.deep", "", "main.lua") == {"lua/app/deep.lua"}
+    assert table.imported_files("socket", "", "main.lua") is None
+
+
+def test_lua_require_picks_the_definition_matching_the_object() -> None:
+    # One required file defines the name twice (`ltn12.sink.table` beside
+    # `ltn12.source.table`); the object called on picks between them.
+    table = SymbolTable(
+        [
+            _d("ltn12.lua", "table", "function", "ltn12.sink"),
+            _d("ltn12.lua", "table", "function", "ltn12.source"),
+        ],
+        [
+            _r("main.lua", "table", "ltn12.sink"),
+            _r("main.lua", "table", "ltn12.source"),
+        ],
+        [("main.lua", "ltn12", "ltn12", "")],
+    )
+    assert _resolved(table, table.refs[0]) == "ltn12.lua:ltn12.sink.table"
+    assert _resolved(table, table.refs[1]) == "ltn12.lua:ltn12.source.table"
+
+
+def test_lua_folder_module_includes_the_other_files_in_its_folder() -> None:
+    # `wibox.layout.fixed` is a folder module: `horizontal` lives in the
+    # sibling file, not in `init.lua`, and is found when `init.lua` has no match.
+    table = SymbolTable(
+        [
+            _d("wibox/layout/fixed/init.lua", "new", "function", "fixed"),
+            _d("wibox/layout/fixed/horizontal.lua", "horizontal", "function", "fixed"),
+            _d("wibox/layout/fixed/vertical.lua", "vertical", "function", "fixed"),
+            _d("elsewhere/horizontal.lua", "horizontal", "function", "fixed"),
+        ],
+        [_r("main.lua", "horizontal", "fixed")],
+        [("main.lua", "fixed", "wibox.layout.fixed", "")],
+    )
+    assert table.module_files("wibox.layout.fixed", "main.lua") == ["wibox/layout/fixed/init.lua"]
+    assert _resolved(table, table.refs[0]) == "wibox/layout/fixed/horizontal.lua:fixed.horizontal"
+
+
+def test_lua_call_below_a_folder_module_is_linked() -> None:
+    # `local wibox = require("wibox")`, then `wibox.layout.fixed.horizontal()`:
+    # the require links only `wibox/init.lua`; the call looks below its
+    # folder only because that file has no match.
+    table = SymbolTable(
+        [
+            _d("wibox/init.lua", "new", "function", "wibox"),
+            _d("wibox/layout/fixed/horizontal.lua", "horizontal", "function", "fixed"),
+            _d("elsewhere/horizontal.lua", "horizontal", "function", "fixed"),
+        ],
+        [_r("main.lua", "horizontal", "wibox.layout.fixed")],
+        [("main.lua", "wibox", "wibox", "")],
+    )
+    assert table.imported_files("wibox", "", "main.lua") == {"wibox/init.lua"}
+    assert _resolved(table, table.refs[0]) == "wibox/layout/fixed/horizontal.lua:fixed.horizontal"
+
+
+def test_lua_call_to_a_definition_in_the_calling_file_wins_over_the_required_one() -> None:
+    # `local M = require("base.widget")` and `function M.draw()` in this file:
+    # the one-letter object name still means the definition here.
+    table = SymbolTable(
+        [
+            _d("screen.lua", "draw", "function", "M"),
+            _d("base/widget.lua", "draw", "function", "M"),
+        ],
+        [_r("screen.lua", "draw", "M")],
+        [("screen.lua", "M", "base.widget", "")],
+    )
+    assert _resolved(table, table.refs[0]) == "screen.lua:M.draw"
+
+
+def test_lua_and_python_imports_of_one_module_do_not_share_a_cache_entry() -> None:
+    # With both `config.lua` and `config.py` in the repo, each language's
+    # import of `config` must find its own file.
+    table = SymbolTable(
+        [_d("config.lua", "run"), _d("config.py", "run")],
+        [],
+        [("main.lua", "config", "config", ""), ("main.py", "config", "config", "")],
+    )
+    assert table.module_files("config", "main.lua") == ["config.lua"]
+    assert table.module_files("config", "main.py") == ["config.py"]
+    assert table.imported_files("config", "", "main.lua") == {"config.lua"}
+    assert table.imported_files("config", "", "main.py") == {"config.py"}
+
+
+def test_lua_call_uses_the_definition_in_the_calling_file_first() -> None:
+    # `local socket = require("socket.core")` beside `function socket.connect_any()`
+    # in this file: a call here means the definition here.
+    table = SymbolTable(
+        [
+            _d("driver.lua", "connect_any", "function", "socket"),
+            _d("socket/core.lua", "connect_any", "function", "socket"),
+        ],
+        [_r("driver.lua", "connect_any", "socket")],
+        [("driver.lua", "socket", "socket.core", "")],
+    )
+    assert _resolved(table, table.refs[0]) == "driver.lua:socket.connect_any"
+
+
+def test_the_object_pick_for_imported_files_is_lua_only() -> None:
+    # In Go, `config.Validate(nil)` must not take the object-matching pick
+    # inside the imported package's files.
+    table = SymbolTable(
+        [
+            _d("config/config.go", "Validate", "method", "Config"),
+            _d("config/config.go", "Validate", "method", "Other"),
+        ],
+        [_r("main.go", "Validate", "config")],
+        [("main.go", "config", "example.com/app/config", "")],
+    )
+    assert _resolved(table, table.refs[0]) is None
 
 
 def test_objective_c_calls_only_resolve_to_objective_c_definitions() -> None:
@@ -1511,3 +1785,36 @@ fn run() void {
     table = _zig_table(tmp_path, {"main.zig": main, "u.zig": "pub fn init() void {}\n"})
 
     assert ("init", "u.zig:init") not in _zig_calls(table, "main.zig")
+
+
+def test_a_bare_import_of_a_stdlib_module_is_pythons_own() -> None:
+    defs = [
+        DefRow("pkg/logging.py", "setup", "", "function", 1, 2, "p"),
+        DefRow("pkg/app.py", "run", "", "function", 1, 2, "p"),
+    ]
+    imports = [("pkg/app.py", "logging", "logging", "")]
+    table = SymbolTable(defs, [], imports)
+
+    assert table._outside("logging", "pkg/app.py") is True
+
+
+def test_a_stdlib_name_shipped_at_the_repository_root_stays_inside() -> None:
+    defs = [
+        DefRow("logging.py", "setup", "", "function", 1, 2, "p"),
+        DefRow("app.py", "run", "", "function", 1, 2, "p"),
+    ]
+    imports = [("app.py", "logging", "logging", "")]
+    table = SymbolTable(defs, [], imports)
+
+    assert table._outside("logging", "app.py") is False
+
+
+def test_a_package_of_the_stdlib_name_at_the_root_stays_inside() -> None:
+    defs = [
+        DefRow("csv/reader.py", "read", "", "function", 1, 2, "p"),
+        DefRow("app.py", "run", "", "function", 1, 2, "p"),
+    ]
+    imports = [("app.py", "csv", "csv", "")]
+    table = SymbolTable(defs, [], imports)
+
+    assert table._outside("csv", "app.py") is False

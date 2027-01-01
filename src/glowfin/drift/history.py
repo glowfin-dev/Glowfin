@@ -40,6 +40,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from glowfin.drift.docset import is_doc_path
+from glowfin.utils.lines import split_lines
 from glowfin.utils.logger import get_logger
 from glowfin.utils.shell import shell_quote
 
@@ -687,7 +688,7 @@ class History:
                     elif verdict:
                         found.add(name)
             for sha, data in self._cat_blobs(list(asks)):
-                lines = data.decode("utf-8", "replace").splitlines()
+                lines = split_lines(data.decode("utf-8", "replace"))
                 for name, path in asks[sha]:
                     verdicts[(name, path, sha)] = verdict = defines(name, path, lines)
                     if verdict:
@@ -762,7 +763,7 @@ class History:
                 self._report_cache[rel] = is_report
                 if is_report:
                     continue
-                if defines(name, rel, data.decode("utf-8", "replace").splitlines()):
+                if defines(name, rel, split_lines(data.decode("utf-8", "replace"))):
                     out.add(name)
                     break
         return out

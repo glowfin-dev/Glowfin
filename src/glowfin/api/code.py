@@ -25,6 +25,7 @@ from glowfin.retrieval.repomap import MapSymbol, RepoMap
 from glowfin.retrieval.router import is_test_path
 from glowfin.storage.paths import repomap_path
 from glowfin.storage.symbols import BUILTIN_MEMBERS
+from glowfin.utils.lines import split_lines
 from glowfin.utils.links import editor_url, forge_for, permalink
 
 if TYPE_CHECKING:
@@ -92,7 +93,7 @@ async def file_excerpt(
     raw = await asyncio.to_thread(file.read_bytes)
     if b"\0" in raw[:8192]:
         raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, "Binary file.")
-    lines = raw.decode("utf-8", errors="replace").splitlines()
+    lines = split_lines(raw.decode("utf-8", errors="replace"))
     total = len(lines)
     end = max(end or start, start)
     if start > max(total, 1):

@@ -37,6 +37,7 @@ from glowfin.drift.judge import documentation_lines
 from glowfin.drift.statements import code_spans, span_target
 from glowfin.languages import CODE_SUFFIXES
 from glowfin.retrieval.router import is_test_path
+from glowfin.utils.lines import split_lines
 
 if TYPE_CHECKING:
     from glowfin.drift.statements import Statement
@@ -244,7 +245,7 @@ def rank_anchor_hits(
     rare = rare_anchors(anchors, counts)
 
     def key(chunk: IndexChunk) -> tuple[int, int, int, int]:
-        code = "\n".join(code_lines(chunk.body.splitlines(), chunk.language))
+        code = "\n".join(code_lines(split_lines(chunk.body), chunk.language))
         used = _without_strings(code, chunk.language)
         return (
             -sum((a in used) if _IDENTIFIER_RE.fullmatch(a) else (a in code) for a in rare),
@@ -270,7 +271,7 @@ def code_lines(lines: Sequence[str], language: str = "") -> list[str]:
 
 def lines_around(chunk: IndexChunk, line: int, count: int) -> IndexChunk:
     """``chunk`` cut to ``count`` lines with ``line`` (a file line number) near the middle."""
-    lines = chunk.body.splitlines()
+    lines = split_lines(chunk.body)
     if len(lines) <= count:
         return chunk
     at = min(max(line - chunk.start_line - count // 2, 0), len(lines) - count)
@@ -286,7 +287,7 @@ def focus(chunk: IndexChunk, anchors: Sequence[str], words: set[str], max_lines:
     """``chunk`` cut to at most ``max_lines`` lines around what the statement names: its
     (rare) anchors count three times as much as its words. Unchanged when it is short enough
     or holds none of them."""
-    lines = chunk.body.splitlines()
+    lines = split_lines(chunk.body)
     if len(lines) <= max_lines:
         return chunk
     scores = [

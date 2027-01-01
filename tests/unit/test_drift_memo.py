@@ -235,3 +235,9 @@ def test_a_change_to_the_code_shown_asks_again(root: Path, monkeypatch: pytest.M
     again = CountingLLM()
     _run(root, again, monkeypatch, cap=5)
     assert again.asked == TEXTS
+
+
+def test_memo_lines_ignore_form_feeds(tmp_path: Path) -> None:
+    (tmp_path / "config.py").write_text("first\x0cstill first\nsecond\n")
+    memo = StatementMemo(DiskCache(tmp_path / ".cache"), "m", tmp_path)
+    assert memo._lines("config.py", 1, 2) == ["first\x0cstill first", "second"]

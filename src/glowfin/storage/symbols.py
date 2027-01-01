@@ -6,9 +6,10 @@ its in-memory form, used to:
 
 * find definitions by name (the exact-symbol retrieval channel);
 * resolve a call site to the definition it calls: in the same file first, then through the
-  file's imports (Python modules, relative JS/TS paths, Go packages, Java classes), then a name
-  defined exactly once in the repository. Ambiguous names (``get``, ``run``, ``parse``) are left
-  unresolved rather than linked to every function that happens to share the name, and so are
+  file's imports (Python modules, relative JS/TS paths, Go packages, Java classes, Lua
+  ``require`` paths), then a name defined exactly once in the repository. Ambiguous names
+  (``get``, ``run``, ``parse``) are left unresolved rather than linked to every function that
+  happens to share the name, and so are
   calls on literals and standard-type methods (``value.length()``, ``entry.getKey()``) unless the
   object is named after the class that defines them;
 * list a chunk's callees and callers (graph expansion at query time);
@@ -20,6 +21,7 @@ from __future__ import annotations
 import posixpath
 import re
 import sqlite3
+import sys
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
@@ -395,6 +397,14 @@ class SymbolTable:
             *folders, name = f.split("/")
             self._package_names.update(folders)
             self._package_names.add(posixpath.splitext(name)[0])
+        # What an import can name on its own: a module or package at the repository root.
+        self._top_level_modules: set[str] = set()
+        for f in self.files:
+            root, _, rest = f.partition("/")
+            if rest:
+                self._top_level_modules.add(root)
+            else:
+                self._top_level_modules.add(posixpath.splitext(root)[0])
         self._module_cache: dict[tuple[str, str], list[str]] = {}
         self._imported_cache: dict[tuple[str, str, str], set[str] | None] = {}
         self._go_module_roots: list[str] | None = None
@@ -566,6 +576,8 @@ class SymbolTable:
         if _language_family(ref.file) == "solidity":
             return self._solidity_resolve(ref)
         family = _language_family(ref.file)
+        if family == "elixir":
+            return self._elixir_resolve(ref)
         candidates = _same_language(self.by_name.get(ref.name, []), ref.file)
         if family == "dart" and len(candidates) > 1:
             candidates = prefer_dart_classes(candidates)
@@ -661,12 +673,38 @@ class SymbolTable:
                     return here[0]
         if ref.qualifier:
             if root in imported:
+                if family == "lua":
+                    # `function socket.connect_any()` in this file, beside its require:
+                    # a call here means the definition here.
+                    own_lua = [
+                        d for d in candidates if d.file == ref.file and d.parent == ref.qualifier
+                    ]
+                    if len(own_lua) == 1:
+                        return own_lua[0]
                 files = self.imported_files(*imported[root], ref.file)
                 if files is None:
                     return None  # `time.Duration`, `Arrays.asList`: another project's code
                 found = [d for d in candidates if d.file in files]
+                if not found and family == "lua":
+                    # `require("wibox")` links only `wibox/init.lua`; a call to a module
+                    # below that folder (`wibox.layout.fixed.horizontal()`) looks there
+                    # when the required files hold no such name.
+                    folders = {posixpath.dirname(f) + "/" for f in files if f.endswith("/init.lua")}
+                    if folders:
+                        found = [
+                            d
+                            for d in candidates
+                            if any(d.file.startswith(folder) for folder in folders)
+                        ]
                 if len(found) == 1:
                     return found[0]
+                if len(found) > 1 and family == "lua":
+                    # The imported file defines the name under more than one object
+                    # (`ltn12.sink.table` beside `ltn12.source.table`): the object
+                    # called on picks the one named after it.
+                    typed = [d for d in found if d.parent and _object_of_type(ref.qualifier, d)]
+                    if len(typed) == 1:
+                        return typed[0]
                 if family == "dart":
                     return None
             if root in _GLOBAL_OBJECTS.get(family or "", ()) and root not in self._type_names:
@@ -807,6 +845,70 @@ class SymbolTable:
         found = [d for d in found if d.file == file] or found
         return found[0] if len({d.file for d in found}) == 1 else None
 
+    def _elixir_enclosing_module(self, file: str, line: int) -> str:
+        modules = [
+            d
+            for d in self.by_file.get(file, ())
+            if d.kind in {"module", "interface", "impl"} and d.start <= line <= d.end
+        ]
+        if not modules:
+            return ""
+        return min(modules, key=lambda d: (d.end - d.start, -d.start)).qualified_name
+
+    def _elixir_qualified_module(
+        self, qualifier: str, file: str, line: int, imported: dict[str, tuple[str, str]]
+    ) -> str:
+        root, _, rest = qualifier.partition(".")
+        for name, (module, original) in imported.items():
+            if not original and name == root:
+                return f"{module}.{rest}" if rest else module
+        if root == "__MODULE__":
+            own = self._elixir_enclosing_module(file, line)
+            if not own:
+                return ""
+            return f"{own}.{rest}" if rest else own
+        return qualifier
+
+    def _elixir_pick(self, found: list[DefRow]) -> DefRow | None:
+        """One match, or the first when every match is in one module of one file.
+
+        Elixir can define a macro and a function with the same name in a module
+        (`defmacro from` and `def from`); a call cannot tell them apart, so the
+        first definition in that module owns it.
+        """
+        if len(found) == 1:
+            return found[0]
+        if found and len({(d.file, d.parent) for d in found}) == 1:
+            return min(found, key=lambda d: d.start)
+        return None
+
+    def _elixir_resolve(self, ref: RefRow) -> DefRow | None:
+        candidates = first_overloads(_same_language(self.by_name.get(ref.name, []), ref.file))
+        if not candidates:
+            return None
+        imported = self.imports.get(ref.file, {})
+        if ref.qualifier:
+            module = self._elixir_qualified_module(ref.qualifier, ref.file, ref.line, imported)
+            if not module:
+                return None
+            matched = [d for d in candidates if d.parent == module]
+            return self._elixir_pick(matched)
+        own = self._elixir_enclosing_module(ref.file, ref.line)
+        if own:
+            local = [d for d in candidates if d.parent == own]
+            if local:
+                same_file = [d for d in local if d.file == ref.file]
+                return self._elixir_pick(same_file or local)
+        top = [d for d in candidates if not d.parent and d.file == ref.file]
+        if top:
+            return self._elixir_pick(top)
+        modules: list[str] = []
+        for _name, (module, original) in imported.items():
+            if (original == "*" or (original and original == ref.name)) and module not in modules:
+                modules.append(module)
+        found = first_overloads([d for d in candidates if d.parent in modules])
+        return self._elixir_pick(found)
+
     def _zig_target(
         self, names: list[str], from_file: str, depth: int = 0
     ) -> tuple[set[str] | None, DefRow | None]:
@@ -929,7 +1031,9 @@ class SymbolTable:
         key = (
             module,
             original,
-            from_file if module.startswith(".") or family in {"dart", "zig"} or scala else "",
+            from_file
+            if module.startswith(".") or family in {"dart", "zig", "lua"} or scala
+            else "",
         )
         if key in self._imported_cache:
             return self._imported_cache[key]
@@ -1005,6 +1109,11 @@ class SymbolTable:
             if module.startswith("package:"):
                 return not self.module_files(module, from_file)
             return False
+        if family == "lua":
+            # Lua has no package registry: a require is this repository's only when its file
+            # is here, so a call through an outside require never falls back to a lone
+            # definition elsewhere.
+            return not self.module_files(module, from_file)
         if module.startswith(".") or family not in {"go", "python", "jvm", "js"}:
             return False
         if family == "go":
@@ -1023,6 +1132,10 @@ class SymbolTable:
             name = parts[1] if module.startswith("@") and len(parts) > 1 else parts[0]
         else:
             name = module.split(".", 1)[0]
+            # `import logging` is Python's own module unless a module or package of that
+            # name sits at the repository root and can be imported by name alone.
+            if name in sys.stdlib_module_names:
+                return name not in self._top_level_modules
         return name not in self._package_names
 
     def _go_roots(self) -> list[str]:
@@ -1051,7 +1164,7 @@ class SymbolTable:
         key = (
             module,
             from_file
-            if module.startswith(".") or _language_family(from_file) in {"dart", "zig"}
+            if module.startswith(".") or _language_family(from_file) in {"dart", "zig", "lua"}
             else "",
         )
         if key in self._module_cache:
@@ -1116,6 +1229,13 @@ class SymbolTable:
                 if len(dirs) == 1:
                     return list(self._dirs[dirs[0]])
             return []
+        if _language_family(from_file) == "lua":
+            dotted = module.replace(".", "/")
+            # A Lua module often lives under a `lua/` folder; the segment match finds it
+            # there too. A folder module (`wibox.layout.fixed`) resolves to its `init.lua`
+            # only; resolve() looks below its folder when that file holds no match.
+            lua_endings = (f"{dotted}.lua", f"{dotted}/init.lua")
+            return [f for f in self.files if f.endswith(lua_endings) and _segment_match(f, dotted)]
         dotted = module.replace(".", "/")
         endings = (
             f"{dotted}.py",

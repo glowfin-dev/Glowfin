@@ -80,6 +80,20 @@ def sse(event: str, data: dict[str, Any]) -> dict[str, str]:
 
 
 @dataclass
+class IndexFeed:
+    """The events of one indexing run. Clients read the list from the start, at their own pace,
+    and wait on ``changed`` for more."""
+
+    events: list[dict[str, Any]] = field(default_factory=list)
+    changed: asyncio.Event = field(default_factory=asyncio.Event)
+
+    def publish(self, event: dict[str, Any]) -> None:
+        self.events.append(event)
+        self.changed.set()
+        self.changed = asyncio.Event()
+
+
+@dataclass
 class AppState:
     """Process-wide shared state: config, stores, and (heavy) models loaded once."""
 
@@ -91,7 +105,8 @@ class AppState:
     scorer: GroundingScorer
     llm_factory: LLMFactory
     precise_reranker: CrossEncoderReranker | None = None
-    index_queues: dict[str, asyncio.Queue[dict[str, Any]]] = field(default_factory=dict)
+    # repo id -> the events of its running indexing job.
+    index_feeds: dict[str, IndexFeed] = field(default_factory=dict)
     # repo id -> latest progress event while it is being indexed (for the repo list).
     index_progress: dict[str, dict[str, Any]] = field(default_factory=dict)
     # repo id -> (running indexing task, its stop signal); a repo stays ready while embedding.
@@ -386,6 +401,7 @@ async def retrieve_context(
     llm: BaseLLMClient | None = None,
     focus: Focus | None = None,
     deep: bool = False,
+    results: int = 0,
 ) -> RetrievedContext:
     """Find the code that answers ``query``: hybrid search, rerank, graph expansion, budget.
 
@@ -393,10 +409,14 @@ async def retrieve_context(
     what users get. ``llm`` enables query expansion (HyDE); without it no tokens are spent.
     With ``focus``, the definition at that line (and the code it calls and is called by) comes
     first, whatever the search ranks. ``deep`` searches wider and reads twice as much code
-    (about twice the tokens).
+    (about twice the tokens). ``results`` keeps at least that many chunks after reranking, for a
+    caller that lists more than ``top_k_rerank``.
     """
     retrieval = deepened(state.config.retrieval) if deep else state.config.retrieval
     config = state.config.model_copy(update={"retrieval": retrieval}) if deep else state.config
+    usual = retrieval.top_k_rerank
+    if results > usual:
+        retrieval = retrieval.model_copy(update={"top_k_rerank": results})
     # The project's own terms ("KCP", "CQ") are searched as the names they stand for.
     glossary = await asyncio.to_thread(state.glossary, repo_id)
     terms = await asyncio.to_thread(glossary.find, query) if glossary is not None else []
@@ -413,7 +433,7 @@ async def retrieve_context(
     chunks: list[IndexChunk] = []
     if pool:
         chunks = await asyncio.to_thread(_rerank, state, query, pool, plan, retrieval)
-        chunks = _keep_exact_match(chunks, pool, plan, retrieval.top_k_rerank)
+        chunks = _keep_exact_match(chunks, pool, plan, retrieval.top_k_rerank, within=usual)
     if focus is not None:
         _, pinned = await asyncio.to_thread(focus_chunks, state, repo_id, focus)
         chunks = _merge_unique(pinned, chunks)[: max(retrieval.top_k_rerank, len(pinned))]
@@ -540,20 +560,28 @@ def _apply_prior(
 
 
 def _keep_exact_match(
-    chunks: list[IndexChunk], pool: list[IndexChunk], plan: QueryPlan, top_k: int
+    chunks: list[IndexChunk],
+    pool: list[IndexChunk],
+    plan: QueryPlan,
+    top_k: int,
+    within: int | None = None,
 ) -> list[IndexChunk]:
     """Make sure the code holding the question's exact text (``/federate``, a quoted message) is
     read, second after the best match.
 
     The rerankers read the start of each chunk, so a route registered halfway down a long
-    function scores low although it is the one line that answers the question.
+    function scores low although it is the one line that answers the question. ``within`` is how
+    many of the first ``chunks`` count as already showing the text (all of them when not given): a
+    longer list must not leave the match near its end.
     """
-    if not plan.literals or any(text in chunk.body for chunk in chunks for text in plan.literals):
+    top = chunks[:within]
+    if not plan.literals or any(text in chunk.body for chunk in top for text in plan.literals):
         return chunks
     hits = rank_literal_hits([c for c in pool if any(t in c.body for t in plan.literals)], plan)
     if not hits:
         return chunks
-    return [*chunks[:1], hits[0], *chunks[1:]][: max(top_k, 2)]
+    rest = [c for c in chunks[1:] if c.chunk_id != hits[0].chunk_id]
+    return [*chunks[:1], hits[0], *rest][: max(top_k, 2)]
 
 
 def _merge_unique(first: list[IndexChunk], rest: list[IndexChunk]) -> list[IndexChunk]:

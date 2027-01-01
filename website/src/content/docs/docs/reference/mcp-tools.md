@@ -103,7 +103,7 @@ No arguments.
 
 ### `index_repository`
 
-**Index a repository.** Index a folder or clone URL so it can be searched and asked about, or update an index after the code changed (only changed files are read again). Default: the workspace. Takes seconds to update, minutes for a large repository the first time.
+**Index a repository.** Index a folder or clone URL so it can be searched and asked about, or update an index after the code changed (only changed files are read again). Default: the `--repo` the server was started with, else the workspace. Takes seconds to update, minutes for a large repository the first time.
 
 This tool can reach outside your machine, as its description says and changes Glowfin's own data (an index).
 

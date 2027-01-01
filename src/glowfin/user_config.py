@@ -64,6 +64,42 @@ def _toml_value(value: Any) -> str:
     raise SettingsError(f"Can't write {value!r} to the config file")
 
 
+def _valid_toml(text: str) -> bool:
+    try:
+        tomllib.loads(text)
+    except tomllib.TOMLDecodeError:
+        return False
+    return True
+
+
+def _toml_value_end(lines: list[str], key_line: int) -> tuple[int, str]:
+    """The last line of the value starting on ``key_line`` and its trailing comment.
+
+    The value grows one line at a time until ``tomllib`` can read it. If it never
+    parses, only the first line is replaced. The comment starts at the first ``#``
+    whose preceding text is valid TOML, so a ``#`` inside a string is not one.
+    """
+    end_line = key_line
+    text = lines[key_line]
+    while not _valid_toml(text) and end_line + 1 < len(lines):
+        end_line += 1
+        text += f"\n{lines[end_line]}"
+    if not _valid_toml(text):
+        return key_line, ""
+    comment_at = next(
+        (match.start() for match in re.finditer("#", text) if _valid_toml(text[: match.start()])),
+        None,
+    )
+    if comment_at is None:
+        return end_line, ""
+    line_start = text.rfind("\n", 0, comment_at) + 1
+    line = lines[end_line]
+    col = comment_at - line_start
+    if col < 0 or col > len(line):
+        return end_line, ""
+    return end_line, line[len(line[:col].rstrip()) :]
+
+
 def set_toml_values(path: Path, section: str, values: Mapping[str, Any]) -> None:
     """Set (or, with ``None``, remove) ``values`` under ``[section]`` of the TOML file."""
     lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
@@ -86,18 +122,20 @@ def set_toml_values(path: Path, section: str, values: Mapping[str, Any]) -> None
         found = next((i for i in range(start + 1, end) if key_re.match(lines[i])), None)
         if value is None:
             if found is not None:
-                del lines[found]
-                end -= 1
+                value_end, _ = _toml_value_end(lines, found)
+                del lines[found : value_end + 1]
+                end -= value_end + 1 - found
             continue
-        line = f"{key} = {_toml_value(value)}"
         if found is not None:
-            lines[found] = line
+            value_end, suffix = _toml_value_end(lines, found)
+            lines[found : value_end + 1] = [f"{key} = {_toml_value(value)}{suffix}"]
+            end -= value_end - found
         else:
             # After the section's last key, before the blank lines that separate sections.
             at = end
             while at - 1 > start and not lines[at - 1].strip():
                 at -= 1
-            lines.insert(at, line)
+            lines.insert(at, f"{key} = {_toml_value(value)}")
             end += 1
     text = "\n".join(lines).rstrip() + "\n"
     try:
@@ -183,6 +221,8 @@ def locked_settings() -> dict[str, str]:
     for (section, key), var in _ENV_OVERRIDES.items():
         if os.environ.get(var):
             locked[f"{section}.{key}"] = f"the {var} environment variable"
+        elif _in_dotenv(var):
+            locked[f"{section}.{key}"] = f"the {var} variable in .env"
     project = next((p for p in _TOML_CANDIDATES if p.is_file()), None)
     if project is not None:
         try:

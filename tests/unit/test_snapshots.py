@@ -7,7 +7,13 @@ from pathlib import Path
 
 import pytest
 
-from glowfin.storage.snapshots import SnapshotError, checkout_ref, is_snapshot
+from glowfin.storage.snapshots import (
+    SnapshotError,
+    checkout_ref,
+    is_snapshot,
+    repo_origin,
+    snapshot_origin,
+)
 
 
 def _git(root: Path, *args: str) -> None:
@@ -52,3 +58,44 @@ def test_unknown_refs_and_non_repositories_are_explained(repo: Path, tmp_path: P
     plain.mkdir()
     with pytest.raises(SnapshotError, match="not a git repository"):
         checkout_ref(plain, "main", tmp_path / "data")
+
+
+def test_snapshot_records_origin_remote_or_resolved_folder(repo: Path, tmp_path: Path) -> None:
+    data = tmp_path / "data"
+    assert repo_origin(repo) == str(repo.resolve())
+    snapshot, _ = checkout_ref(repo, "v1", data)
+    assert snapshot_origin(snapshot) == str(repo.resolve())
+
+    remote = "https://github.com/ann/api"
+    _git(repo, "remote", "add", "origin", remote)
+    assert repo_origin(repo) == remote
+    snapshot_with_remote, _ = checkout_ref(repo, "v1", data)
+    assert snapshot_with_remote == snapshot
+    assert snapshot_origin(snapshot_with_remote) == remote
+
+
+def test_repo_origin_strips_credentials_and_checkout_omits_token(
+    repo: Path, tmp_path: Path
+) -> None:
+    data = tmp_path / "data"
+    _git(repo, "remote", "add", "origin", "https://user:secret-token@github.com/ann/api")
+    assert repo_origin(repo) == "https://github.com/ann/api"
+    snapshot, _ = checkout_ref(repo, "v1", data)
+    assert snapshot_origin(snapshot) == "https://github.com/ann/api"
+    assert "secret-token" not in (snapshot / ".git" / "config").read_text(encoding="utf-8")
+
+    _git(repo, "remote", "set-url", "origin", "https://user:secret-token@github.com:8443/ann/api")
+    assert repo_origin(repo) == "https://github.com:8443/ann/api"
+
+
+def test_checkout_ref_continues_when_snapshot_config_is_locked(repo: Path, tmp_path: Path) -> None:
+    data = tmp_path / "data"
+    snapshot, _ = checkout_ref(repo, "v1", data)
+    _git(repo, "remote", "add", "origin", "https://github.com/ann/api")
+    lock = snapshot / ".git" / "config.lock"
+    lock.write_text("", encoding="utf-8")
+    try:
+        again, _ = checkout_ref(repo, "v1", data)
+        assert again == snapshot
+    finally:
+        lock.unlink(missing_ok=True)
