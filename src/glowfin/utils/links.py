@@ -57,9 +57,9 @@ def web_url_from_remote(remote: str) -> str | None:
         return None
     if web_host is None and "." not in host:
         return None
-    if host in {"ssh.dev.azure.com", "vs-ssh.visualstudio.com"} and path.count("/") == 3:
-        _, org, project, repo = path.split("/")  # v3/org/project/repo
-        return f"https://dev.azure.com/{org}/{project}/_git/{repo}"
+    if host in {"ssh.dev.azure.com", "vs-ssh.visualstudio.com"}:  # SSH only, not web hosts
+        match = re.fullmatch(r"v3/([^/]+)/([^/]+)/([^/]+)", path)
+        return "https://dev.azure.com/{}/{}/_git/{}".format(*match.groups()) if match else None
     return f"{scheme}://{host}/{path}"
 
 

@@ -44,6 +44,11 @@ from glowfin.utils.links import (
             "https://org@dev.azure.com/org/proj/_git/repo",
             "https://dev.azure.com/org/proj/_git/repo",
         ),
+        (
+            "ssh://org@vs-ssh.visualstudio.com:22/v3/org/proj/repo",
+            "https://dev.azure.com/org/proj/_git/repo",
+        ),
+        ("ssh://org@vs-ssh.visualstudio.com:22/DefaultCollection/proj/_ssh/repo", None),
         ("/srv/git/repo.git", None),
         ("", None),
     ],
@@ -99,6 +104,14 @@ def test_azure_devops_permalinks(web: str) -> None:
         f"{web}?path=/docs/a%20b.md&version=GCabc&{lines}"
     )
     assert "line=3&lineEnd=4&" in permalink(forge, "abc", "a.md", 3)
+
+
+def test_azure_can_be_set_for_a_company_server(tmp_path: Path) -> None:
+    web = "https://tfs.example.com/tfs/DefaultCollection/proj/_git/repo"
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "remote", "add", "origin", web], check=True)
+    (tmp_path / ".glowfin.toml").write_text('[links]\nforge = "azure"\n')
+    assert forge_for(str(tmp_path)) == Forge(web, "azure")
 
 
 def test_editor_urls(tmp_path: Path) -> None:
