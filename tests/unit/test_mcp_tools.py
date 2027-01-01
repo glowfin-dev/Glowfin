@@ -15,9 +15,11 @@ from typing import Any
 import pytest
 
 from glowfin.config import IndexConfig
+from glowfin.ingestion.chunker import IndexChunk
 from glowfin.mcp import tools as mcp_tools
 from glowfin.mcp.protocol import Progress, ToolError, invalid_arguments
 from glowfin.mcp.tools import Engine, Tools, build, changed_since_indexed
+from glowfin.storage.chunks import ChunkStore
 from glowfin.storage.metadata import FileRecord, RepoRecord
 from glowfin.storage.symbols import DefRow, RefRow, SymbolTable
 
@@ -326,6 +328,21 @@ def test_changed_since_indexed_compares_with_the_indexed_text(tmp_path: Path) ->
 # --- symbols ----------------------------------------------------------------------------------
 
 
+def as_indexed(record: RepoRecord) -> list[FileRecord]:
+    """File records saying every file under the repository is unchanged since indexing."""
+    root = Path(record.source)
+    return [
+        FileRecord(
+            record.id,
+            path.relative_to(root).as_posix(),
+            "python",
+            1,
+            hashlib.sha256(path.read_bytes().decode("utf-8").encode()).hexdigest(),
+        )
+        for path in root.rglob("*.py")
+    ]
+
+
 def symbols_fixture(root: Path) -> SymbolTable:
     (root / "src").mkdir()
     (root / "tests").mkdir()
@@ -355,7 +372,8 @@ def symbols_fixture(root: Path) -> SymbolTable:
 
 async def test_find_symbol_ranks_exact_code_definitions_first(tmp_path: Path) -> None:
     record = repo(tmp_path, "flask")
-    state = FakeState(FakeMetadata([record]), symbols_fixture(Path(record.source)))
+    symbols = symbols_fixture(Path(record.source))
+    state = FakeState(FakeMetadata([record], as_indexed(record)), symbols)
     result = await Tools(engine_for(state, Path(record.source))).find_symbol(
         {"name": "Flask.make_response()", "limit": 2}, no_progress()
     )
@@ -432,6 +450,80 @@ async def test_find_symbol_suggests_similar_names(tmp_path: Path) -> None:
         "Flask.make_response."
     )
     assert not result.is_error
+
+
+def section(start: int, body: str) -> IndexChunk:
+    return IndexChunk(
+        file_path="cart.py",
+        symbol_name="",
+        symbol_type="function",
+        signature="",
+        docstring="",
+        body=body,
+        start_line=start,
+        end_line=start + body.count("\n"),
+        language="python",
+        token_count=8,
+    )
+
+
+def indexed_cart(
+    tmp_path: Path, sections: list[IndexChunk], definition: DefRow
+) -> tuple[Tools, Path]:
+    """A repository whose index holds ``sections`` of ``cart.py``, which has changed since."""
+    record = repo(tmp_path, "shop")
+    (tmp_path / "data").mkdir()
+    state = FakeState(
+        FakeMetadata([record], [FileRecord(record.id, "cart.py", "python", 1, "old")]),
+        SymbolTable([definition], [], []),
+    )
+    state.data_dir = tmp_path / "data"
+    ChunkStore(record.id, state.data_dir).add(sections)
+    return Tools(engine_for(state, Path(record.source))), Path(record.source) / "cart.py"
+
+
+PRICE = "def price_of(item):\n    return item.price"
+TAX = "def apply_tax(total):\n    return total * 1.2"
+
+
+@pytest.mark.parametrize("now", [f"def new():\n    pass\n\n\n{PRICE}\n\n\n{TAX}\n", None])
+async def test_find_symbol_shows_the_indexed_code_of_a_changed_file(
+    tmp_path: Path, now: str | None
+) -> None:
+    definition = DefRow("cart.py", "apply_tax", "", "function", 5, 6, "c")
+    tools, file = indexed_cart(tmp_path, [section(1, f"{PRICE}\n\n\n{TAX}")], definition)
+    if now is not None:  # None: the file was deleted
+        file.write_text(now)
+    result = await tools.find_symbol({"name": "apply_tax"}, no_progress())
+    assert "```python\n5  def apply_tax(total):\n6      return total * 1.2\n```" in result.text
+    assert "price_of" not in result.text
+    assert "Changed since it was indexed: cart.py" in result.text
+    assert result.data is not None
+    assert result.data["definitions"][0]["code"] == TAX
+
+
+async def test_find_symbol_shows_no_code_when_the_index_has_none_for_those_lines(
+    tmp_path: Path,
+) -> None:
+    definition = DefRow("cart.py", "apply_tax", "", "function", 5, 6, "c")
+    tools, file = indexed_cart(tmp_path, [section(1, PRICE)], definition)
+    file.write_text(f"{PRICE}\n\n\ndef other():\n    pass\n")
+    result = await tools.find_symbol({"name": "apply_tax"}, no_progress())
+    assert "The index has no text for these lines, so no code is shown." in result.text
+    assert "def other" not in result.text and "```" not in result.text
+    assert "lines)" not in result.text
+    assert result.data is not None
+    assert result.data["definitions"][0]["code"] == ""
+
+
+async def test_find_symbol_keeps_line_numbers_when_the_index_skips_lines(tmp_path: Path) -> None:
+    definition = DefRow("cart.py", "Cart", "", "class", 1, 5, "c")
+    sections = [section(1, "class Cart:\n    size = 0"), section(4, "    def clear(self):")]
+    tools, file = indexed_cart(tmp_path, sections, definition)
+    file.write_text("changed\n")
+    result = await tools.find_symbol({"name": "Cart"}, no_progress())
+    assert "cart.py:1-5 (3 of 5 lines)" in result.text
+    assert "1  class Cart:\n2      size = 0\n4      def clear(self):\n" in result.text
 
 
 # --- answers ----------------------------------------------------------------------------------
@@ -681,7 +773,7 @@ async def test_find_symbol_reads_lines_with_form_feeds_at_their_number(tmp_path:
         "x = 1\x0cstill line one\ndef run():\n    return 2\n", encoding="utf-8"
     )
     defs = [DefRow("src/feed.py", "run", "", "function", 2, 3, "c-run")]
-    state = FakeState(FakeMetadata([record]), SymbolTable(defs, [], []))
+    state = FakeState(FakeMetadata([record], as_indexed(record)), SymbolTable(defs, [], []))
     result = await Tools(engine_for(state, root)).find_symbol(
         {"name": "run", "limit": 1}, no_progress()
     )

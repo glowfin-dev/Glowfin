@@ -199,8 +199,22 @@ def _permalinks(record: RepoRecord) -> Callable[[str, int, int], str | None]:
 
 
 def _numbered(lines: list[str] | tuple[str, ...], start: int) -> str:
-    width = len(str(start + len(lines)))
-    return "\n".join(f"{n:>{width}}  {line}" for n, line in enumerate(lines, start))
+    return _with_numbers(list(enumerate(lines, start)))
+
+
+def _with_numbers(lines: list[tuple[int, str]]) -> str:
+    """``lines`` (number, text) as the tools show code."""
+    width = len(str(lines[-1][0] + 1)) if lines else 1
+    return "\n".join(f"{n:>{width}}  {line}" for n, line in lines)
+
+
+def _indexed_lines(state: AppState, repo_id: str, file: str) -> dict[int, str]:
+    """The text of ``file`` as it was indexed, by line number. Lines the index doesn't hold
+    (blank lines between sections, very small pieces) are missing."""
+    from glowfin.storage.chunks import ChunkStore
+
+    chunks = ChunkStore(repo_id, state.data_dir).file_chunks(file, limit=100_000)
+    return {n: line for c in chunks for n, line in enumerate(c.body.split("\n"), c.start_line)}
 
 
 def _fence(language: str, body: str) -> str:
@@ -448,13 +462,24 @@ class Tools:
         changed = await asyncio.to_thread(
             changed_since_indexed, state, record, {d.file for d in defs[:limit]}
         )
+        # A changed file's lines have moved: its code comes from the index, like its numbers.
+        indexed = {
+            file: await asyncio.to_thread(_indexed_lines, state, record.id, file)
+            for file in changed
+        }
         link = _permalinks(record)
         entries = []
         blocks = []
         for d in defs[:limit]:
             callers = _call_sites(symbols, d)
             callees = _calls_in(symbols, d)
-            lines = _read_lines(root / d.file, d.start, min(d.end, d.start + _SYMBOL_LINES - 1))
+            last = min(d.end, d.start + _SYMBOL_LINES - 1)
+            if d.file in changed:
+                stored = indexed[d.file]
+                numbered = [(n, stored[n]) for n in range(d.start, last + 1) if n in stored]
+            else:
+                numbered = list(enumerate(_read_lines(root / d.file, d.start, last), d.start))
+            lines = [line for _, line in numbered]
             entries.append(
                 {
                     "name": d.qualified_name,
@@ -470,14 +495,16 @@ class Tools:
                     "permalink": link(d.file, d.start, d.end),
                 }
             )
-            shown = (
-                f" (first {len(lines)} of {d.end - d.start + 1} lines)"
-                if (d.end - d.start + 1 > len(lines))
-                else ""
-            )
+            total = d.end - d.start + 1
+            shown = ""
+            if numbered and total > len(lines):
+                unbroken = numbered[-1][0] == d.start + len(lines) - 1
+                shown = f" ({'first ' if unbroken else ''}{len(lines)} of {total} lines)"
             block = [f"### {d.kind} {d.qualified_name}: {_location(d.file, d.start, d.end)}{shown}"]
-            if lines:
-                block.append(_fence(_language(d.file), _numbered(lines, d.start)))
+            if numbered:
+                block.append(_fence(_language(d.file), _with_numbers(numbered)))
+            elif d.file in changed:
+                block.append("The index has no text for these lines, so no code is shown.")
             if callers:
                 block.append(
                     "Called at: "
