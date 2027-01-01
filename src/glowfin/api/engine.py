@@ -1129,12 +1129,21 @@ def _drift_reporter(state: AppState, repo: RepoRecord, run: DriftRun) -> DriftRe
     return _apply_dismissals(state, repo, reporter)
 
 
-def _apply_dismissals(state: AppState, repo: RepoRecord, reporter: DriftReporter) -> DriftReporter:
-    """Mark the findings dismissed in the app, and in the repository's ``.glowfin.toml``."""
+def _apply_dismissals(
+    state: AppState,
+    repo: RepoRecord,
+    reporter: DriftReporter,
+    in_repo: dict[str, str] | None = None,
+) -> DriftReporter:
+    """Mark the findings dismissed in the app, and in the repository's ``.glowfin.toml``.
+
+    A caller that has already read the repository's dismissals passes them as ``in_repo``.
+    """
     from glowfin.drift.docset import repo_dismissals
 
     return reporter.suppress(
-        set(state.metadata.drift_suppressions(repo.id)), repo_dismissals(repo.source)
+        set(state.metadata.drift_suppressions(repo.id)),
+        repo_dismissals(repo.source) if in_repo is None else in_repo,
     )
 
 
@@ -1142,12 +1151,21 @@ def suppress_drift_finding(
     state: AppState, repo: RepoRecord, fingerprint: str, suppressed: bool = True
 ) -> dict[str, Any] | None:
     """Dismiss (or restore) a drift finding for this and later runs; returns the updated latest
-    report, or ``None`` if there is no report yet."""
+    report, or ``None`` if there is no report yet.
+
+    Raises:
+        DriftConfigError: the repository's ``.glowfin.toml`` has a ``[drift]`` value that cannot
+            be used. It is read before anything is saved, so a dismissal that cannot be shown to
+            work is not kept (the message names the key and the file).
+    """
+    from glowfin.drift.docset import repo_dismissals
+
+    in_repo = repo_dismissals(repo.source)
     state.metadata.set_drift_suppressed(repo.id, fingerprint, suppressed)
     latest = state.metadata.latest_drift_report(repo.id)
     if latest is None:
         return None
-    reporter = _apply_dismissals(state, repo, DriftReporter.from_json(latest))
+    reporter = _apply_dismissals(state, repo, DriftReporter.from_json(latest), in_repo)
     report = reporter.to_json()
     state.metadata.replace_latest_drift_report(repo.id, report)
     return report

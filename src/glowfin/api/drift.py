@@ -84,7 +84,10 @@ async def suppress_finding(
 ) -> dict[str, Any]:
     """Dismiss a finding (or restore it with ``suppressed: false``); it stays dismissed in later
     runs. Returns the updated latest report."""
-    report = suppress_drift_finding(state, repo, body.fingerprint, body.suppressed)
+    try:
+        report = suppress_drift_finding(state, repo, body.fingerprint, body.suppressed)
+    except DriftConfigError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
     if report is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No drift report yet; run a check first")
     return report
