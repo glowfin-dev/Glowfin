@@ -220,13 +220,15 @@ runs:
           since="$PR_BASE_SHA"
           # base.sha can be older than the branch GitHub merged the pull request into, and what that
           # branch removed since isn't the pull request's doing. In GitHub's merge commit, HEAD^2 is
-          # the pull request and HEAD^1 the branch.
+          # the pull request and HEAD^1 the branch. In a clone of a fork, origin/main can be the pull
+          # request's own branch: comparing it with itself would find nothing.
           merged=$(git -C "$INPUT_PATH" rev-parse --verify --quiet "HEAD^2" || true)
           if [ -n "$merged" ] && [ "$merged" = "$PR_HEAD_SHA" ]; then
             since="HEAD^1"
           elif git -C "$INPUT_PATH" merge-base --is-ancestor "$PR_BASE_SHA" "origin/$GITHUB_BASE_REF" 2>/dev/null &&
                [ -n "${GITHUB_BASE_REF:-}" ] &&
-               git -C "$INPUT_PATH" rev-parse --verify --quiet "origin/$GITHUB_BASE_REF" >/dev/null 2>&1; then
+               git -C "$INPUT_PATH" rev-parse --verify --quiet "origin/$GITHUB_BASE_REF" >/dev/null 2>&1 &&
+               ! git -C "$INPUT_PATH" merge-base --is-ancestor "$PR_HEAD_SHA" "origin/$GITHUB_BASE_REF" 2>/dev/null; then
             since="origin/$GITHUB_BASE_REF"
           fi
         fi

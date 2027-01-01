@@ -136,6 +136,20 @@ def test_other_checkouts_are_compared_with_the_events_base_commit(
 
 
 @needs_bash
+def test_a_forks_own_main_is_not_taken_for_the_branch_to_compare_with(
+    pull_request: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, base, head = pull_request
+    monkeypatch.setenv("GITHUB_BASE_REF", "main")
+    _git(root, "checkout", "-q", "pr")
+    _git(root, "update-ref", "refs/remotes/origin/main", "main")
+    assert _since(root, base, head) == "origin/main"
+    # A clone of a fork whose own main is the pull request.
+    _git(root, "update-ref", "refs/remotes/origin/main", head)
+    assert _since(root, base, head) == base
+
+
+@needs_bash
 def test_only_auto_on_a_pull_request_picks_the_ref(pull_request: tuple[Path, str, str]) -> None:
     root, base, head = pull_request
     _git(root, "merge", "-q", "--no-ff", "--no-edit", "pr")
