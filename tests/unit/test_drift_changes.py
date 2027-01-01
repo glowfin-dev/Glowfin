@@ -456,11 +456,10 @@ def test_case4_pr_removes_definition_main_removes_use_then_merge_reported(tmp_pa
     assert change.caused(_finding(kind="reference", subject="load_settings"))
 
 
-def test_point1_is_drift_report_shared_from_all_modules() -> None:
-    from glowfin.drift import changes, docset, history
+def test_point1_is_drift_report_shared_from_history() -> None:
+    from glowfin.drift import changes, history
 
     assert changes._is_drift_report is history._is_drift_report
-    assert docset._is_drift_report is history._is_drift_report
 
     import json
 

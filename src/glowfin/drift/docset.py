@@ -24,7 +24,6 @@ and dismiss findings it has looked at, by their ID (fingerprint), with the reaso
 from __future__ import annotations
 
 import fnmatch
-import json
 import re
 import tomllib
 from dataclasses import dataclass
@@ -465,11 +464,3 @@ def is_doc_path(path: str) -> bool:
     if suffix in DOC_EXTENSIONS:
         return True
     return suffix == ".txt" and pure.stem.upper().startswith(("README", "INSTALL", "USAGE"))
-
-
-def __getattr__(name: str) -> object:
-    if name == "_is_drift_report":
-        from glowfin.drift.history import _is_drift_report as _fn
-
-        return _fn
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

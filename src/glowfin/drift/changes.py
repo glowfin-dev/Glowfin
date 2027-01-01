@@ -259,7 +259,7 @@ def _words_and_paths_at_ref(root: Path, ref: str) -> tuple[frozenset[bytes], fro
         blob = blobs.get(sha)
         if blob is None:
             continue
-        if _is_drift_report(rel, blob):
+        if _is_drift_report(blob):
             drift_files.add(rel)
             continue
         if b"\0" in blob[:8000]:
