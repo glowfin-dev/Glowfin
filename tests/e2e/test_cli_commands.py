@@ -8,18 +8,21 @@ import json
 import stat
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
 import pytest
 from typer.testing import CliRunner
 
-from glowfin import __version__, cli
+from glowfin import __version__, cli, models
 from glowfin import config as config_module
-from glowfin.cli import _common, warm
+from glowfin.cli import _common, doctor, warm
 from glowfin.cli._common import configured_models, display_path
-from glowfin.config import credentials_path, get_config
+from glowfin.config import credentials_path, get_config, user_config_path
+from glowfin.models import store as model_store
 from glowfin.server import create_app
+from glowfin.storage import metadata
 from glowfin.storage.paths import data_fingerprint, repo_dir
 from glowfin.utils.shell import shell_quote
 from tests.e2e.conftest import index_demo, make_state
@@ -395,7 +398,9 @@ def test_doctor_reports_a_missing_key_and_the_index(indexed: tuple[Any, str]) ->
     checks = json.loads(result.stdout)
     by_area = {c["area"]: c for c in checks}
     llm = next(c for c in checks if c["area"].startswith("Language model"))
-    assert llm["status"] == "fail" and "glowfin config set-key groq" in llm["hint"]
+    assert llm["status"] == "fail"
+    assert llm["message"] == "No API key for groq."
+    assert "glowfin config set-key groq" in llm["hint"]
     assert by_area["Settings"]["status"] == "ok"
     assert any(c["area"].startswith("Repositor") for c in checks)
 
@@ -443,6 +448,175 @@ def test_doctor_checks_the_key_against_the_providers_model_list(
         "https://api.groq.com/openai/v1/models",
         {"Authorization": "Bearer gsk_test_123"},
     )
+
+
+def test_doctor_reports_invalid_settings(indexed: tuple[Any, str]) -> None:
+    path = user_config_path()
+    path.write_text("[generation", encoding="utf-8")
+
+    result = run("doctor", "--offline", "--json")
+
+    assert result.exit_code == 1, result.output
+    version, settings = json.loads(result.stdout)
+    assert version["area"] == "Glowfin"
+    assert settings["area"] == "Settings"
+    assert settings["status"] == "fail"
+    assert settings["message"].startswith("The settings can't be read:")
+    assert f"Fix or remove {display_path(path)}" in settings["hint"]
+    assert settings["fixable"] is False
+
+
+def test_doctor_warns_when_the_provider_does_not_list_the_model(
+    indexed: tuple[Any, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = "https://llm.example/v1"
+    monkeypatch.setenv("GLOWFIN_LLM_BACKEND", "openai-compatible")
+    monkeypatch.setenv("GLOWFIN_LLM_BASE_URL", f"{url}/")
+    monkeypatch.setenv("GLOWFIN_LLM_MODEL", "demo")
+    monkeypatch.delenv("GLOWFIN_LLM_API_KEY", raising=False)
+    monkeypatch.setattr(warm, "find_server", lambda _: None)
+
+    def fake_get(request_url: str, **_: object) -> httpx.Response:
+        assert request_url == f"{url}/models"
+        return httpx.Response(200, json={"data": [{"id": "other"}]})
+
+    monkeypatch.setattr(httpx, "get", fake_get)
+    result = run("doctor", "--json")
+
+    assert result.exit_code == 0, result.output
+    llm = next(c for c in json.loads(result.stdout) if c["area"].startswith("Language model"))
+    assert llm["status"] == "warn" and llm["fixable"] is False
+    assert llm["message"] == "The key works, but openai-compatible doesn't list demo."
+    assert llm["hint"] == "Pick a listed model with: glowfin config set model <name>"
+
+
+@pytest.mark.parametrize(
+    ("name", "status", "exit_code"),
+    [("other:latest", "fail", 1), ("demo:latest", "ok", 0)],
+    ids=["missing", "pulled"],
+)
+def test_doctor_checks_whether_ollama_has_the_model(
+    indexed: tuple[Any, str],
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    status: str,
+    exit_code: int,
+) -> None:
+    url = "http://127.0.0.1:11434"
+    monkeypatch.setenv("GLOWFIN_LLM_BACKEND", "ollama")
+    monkeypatch.setenv("GLOWFIN_LLM_MODEL", "demo")
+    monkeypatch.setenv("OLLAMA_BASE_URL", url)
+    monkeypatch.setattr(warm, "find_server", lambda _: None)
+
+    def fake_get(request_url: str, **_: object) -> httpx.Response:
+        assert request_url == f"{url}/api/tags"
+        return httpx.Response(
+            200, request=httpx.Request("GET", request_url), json={"models": [{"name": name}]}
+        )
+
+    monkeypatch.setattr(httpx, "get", fake_get)
+    result = run("doctor", "--json")
+
+    assert result.exit_code == exit_code, result.output
+    llm = next(
+        c for c in json.loads(result.stdout) if c["area"] == "Language model (ollama · demo)"
+    )
+    assert llm["status"] == status
+    if status == "fail":
+        assert llm["message"] == "Ollama is running but demo isn't pulled."
+        assert llm["hint"] == "ollama pull demo"
+        assert llm["fixable"] is False
+    else:
+        assert "Ollama is running and has the model" in llm["message"]
+
+
+def test_doctor_downloads_only_the_missing_local_model_with_fix(
+    indexed: tuple[Any, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GLOWFIN_LLM_BACKEND", "ollama")
+    missing = configured_models()[0]
+    downloaded: list[models.ModelSpec] = []
+    cached_file = tmp_path / "cached-model"
+    cached_file.write_bytes(b"fake weights")
+
+    def cached_files(spec: models.ModelSpec) -> dict[str, Path]:
+        if spec == missing and spec not in downloaded:
+            return {}
+        return dict.fromkeys(spec.required_files, cached_file)
+
+    monkeypatch.setattr(model_store, "cached_files", cached_files)
+    monkeypatch.setattr(models, "download", downloaded.append)
+
+    report = run("doctor", "--offline", "--json")
+
+    assert report.exit_code == 0, report.output
+    local = next(c for c in json.loads(report.stdout) if c["area"] == "Local models")
+    assert local["status"] == "warn" and local["fixable"] is True
+    assert missing.name.split("/")[-1] in local["message"]
+    assert "glowfin doctor --fix" in local["hint"]
+    assert downloaded == []
+
+    repaired = run("doctor", "--offline", "--fix", "--json")
+
+    assert repaired.exit_code == 0, repaired.output
+    assert downloaded == [missing]
+    assert "Downloaded 1 model(s)." in repaired.stderr
+    local = next(c for c in json.loads(repaired.stdout) if c["area"] == "Local models")
+    assert local["status"] == "ok" and local["fixable"] is False
+
+
+def test_doctor_warns_when_the_data_disk_is_full(
+    indexed: tuple[Any, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state, _ = indexed
+    monkeypatch.setenv("GLOWFIN_LLM_BACKEND", "ollama")
+
+    def disk_usage(path: Path) -> SimpleNamespace:
+        assert path == state.data_dir
+        return SimpleNamespace(free=0)
+
+    monkeypatch.setattr(doctor, "shutil", SimpleNamespace(disk_usage=disk_usage))
+    result = run("doctor", "--offline", "--json")
+
+    assert result.exit_code == 0, result.output
+    data = next(c for c in json.loads(result.stdout) if c["area"] == "Data")
+    assert data["status"] == "warn" and data["fixable"] is False
+    assert "0 MB free" in data["message"]
+    assert data["hint"] == "Free some disk space: indexing needs room."
+
+
+def test_doctor_rebuilds_an_old_index_with_fix(
+    indexed: tuple[Any, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state, repo_id = indexed
+    monkeypatch.setenv("GLOWFIN_LLM_BACKEND", "ollama")
+    # Keep this repair focused on the index even if the model cache is empty.
+    monkeypatch.setattr(model_store, "cached_files", lambda _: {})
+    monkeypatch.setattr(models, "is_cached", lambda _: True)
+    repo = state.metadata.get_repo(repo_id)
+    assert repo is not None
+    old_version = metadata.OLDEST_SERVED_FORMAT - 1
+    with monkeypatch.context() as patch:
+        patch.setattr(metadata, "INDEX_FORMAT_VERSION", old_version)
+        state.metadata.mark_indexed(repo_id, repo.embedder, repo.index_settings)
+
+    report = run("doctor", "--offline", "--json")
+
+    assert report.exit_code == 0, report.output
+    old = next(c for c in json.loads(report.stdout) if c["area"] == "Repository demo")
+    assert old["status"] == "warn" and old["fixable"] is True
+    assert "indexed by an older Glowfin release" in old["message"]
+    assert old["hint"] == "glowfin doctor --fix"
+    assert state.metadata.get_repo(repo_id).index_version == old_version
+
+    repaired = run("doctor", "--offline", "--fix", "--json")
+
+    assert repaired.exit_code == 0, repaired.output
+    assert "built from scratch" in repaired.stderr
+    assert "Indexed demo again." in repaired.stderr
+    assert state.metadata.get_repo(repo_id).index_version == metadata.INDEX_FORMAT_VERSION
+    repos = next(c for c in json.loads(repaired.stdout) if c["area"] == "Repositories")
+    assert repos["status"] == "ok" and repos["fixable"] is False
 
 
 async def test_parse_sse_handles_comments_multiline_data_and_a_missing_last_blank() -> None:
