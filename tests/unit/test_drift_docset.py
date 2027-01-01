@@ -256,3 +256,31 @@ def test_folders_above_the_instructions_still_count(path: str, role: DocRole) ->
 )
 def test_each_double_star_is_zero_or_more_folders(pattern: str, path: str, matches: bool) -> None:
     assert glob_matches(path, pattern) is matches
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["CHANGES.txt", "ChangeLog", "NEWS", "NEWS-2.0", "docs/history.html", "doc/changes.html", "release-notes.txt"],
+)
+def test_plain_release_notes_are_docs(path: str) -> None:
+    # Otherwise the rename line in them counts as code still defining the old name,
+    # and the README that still uses it is never reported.
+    assert is_doc_path(path)
+    assert classify(path).role is DocRole.HISTORY
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "newsletter.html",
+        "migrate",
+        "upgrade.txt",
+        "changes.py",
+        "templates/history.html",
+        "scripts/changelog",
+        "bin/history",
+        "tools/news",
+    ],
+)
+def test_lookalike_names_are_not_release_notes(path: str) -> None:
+    assert not is_doc_path(path)

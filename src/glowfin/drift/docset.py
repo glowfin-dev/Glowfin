@@ -463,4 +463,30 @@ def is_doc_path(path: str) -> bool:
     suffix = pure.suffix.lower()
     if suffix in DOC_EXTENSIONS:
         return True
-    return suffix == ".txt" and pure.stem.upper().startswith(("README", "INSTALL", "USAGE"))
+    if suffix == ".txt" and pure.stem.upper().startswith(("README", "INSTALL", "USAGE")):
+        return True
+    return _is_release_notes(pure)
+
+
+# Release notes kept as plain text, HTML or with no extension at all. The whole name has to
+# match (a version may follow, as in NEWS-2.0), so newsletter.html stays a template and a
+# script called migrate or upgrade stays code: only these names are history on their own.
+_RELEASE_NOTES_RE = re.compile(
+    r"(?:changes|changelog|news|history|release[-_]notes)(?:[-_.]v?\d+(?:\.\d+)*)?"
+)
+
+
+def _is_release_notes(path: PurePosixPath) -> bool:
+    lowered = path.name.lower()
+    folders = {part.lower() for part in path.parts[:-1]}
+    if lowered.endswith(".html"):
+        # A template called history.html is a web page, not release notes.
+        if not folders & {"doc", "docs"}:
+            return False
+        lowered = lowered[: -len(".html")]
+    elif lowered.endswith(".txt"):
+        lowered = lowered[: -len(".txt")]
+    elif folders & {"bin", "scripts", "tools"}:
+        # An extensionless changelog/history there is a script, not notes.
+        return False
+    return bool(_RELEASE_NOTES_RE.fullmatch(lowered))
