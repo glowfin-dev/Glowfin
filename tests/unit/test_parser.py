@@ -1564,6 +1564,22 @@ def test_scala_imports(
 
 
 @pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("import com.acme.util.Helper", [("Helper", "com.acme.util", "Helper")]),
+        ("import com.acme.util.Helper as Tool", [("Tool", "com.acme.util", "Helper")]),
+        ("import com.acme.util.helper", [("helper", "com.acme.util", "helper")]),
+        ("import com.acme.util.*", []),
+    ],
+)
+def test_kotlin_imports(
+    parser: TreeSitterParser, line: str, expected: list[tuple[str, str, str]]
+) -> None:
+    parsed = parser.parse_file("a.kt", f"package app\n\n{line}\n", "kotlin")
+    assert [(i.name, i.module, i.original) for i in parsed.imports] == expected
+
+
+@pytest.mark.parametrize(
     ("source", "expected"),
     [
         ("package a.b\nclass X\n", ["a.b"]),

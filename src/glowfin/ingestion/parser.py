@@ -2069,6 +2069,8 @@ class _Extractor:
             )
         if self.grammar == "dart":
             return node.type in {"import_or_export", "part_directive"}
+        if self.grammar == "kotlin":
+            return node.type == "import"
         return node.type in {
             "import_statement",
             "import_from_statement",
@@ -2119,6 +2121,12 @@ class _Extractor:
             module, _, name = text.rpartition(".")
             if name and name != "*":
                 self.imports.append(Import(name, module, name))
+        elif self.grammar == "kotlin":  # `import a.b.C`, `import a.b.C as D`; not `import a.b.*`
+            path = next((c for c in node.named_children if c.type == "qualified_identifier"), None)
+            alias = next((c for c in node.named_children if c.type == "identifier"), None)
+            module, _, name = self._text(path).rpartition(".")
+            if name and not any(c.type == "*" for c in node.children):
+                self.imports.append(Import(self._text(alias) or name, module, name))
         elif self.grammar == "scala":
             self._scala_import(node)
         elif self.grammar == "dart" and node.type == "part_directive":

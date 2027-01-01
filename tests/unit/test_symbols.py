@@ -1513,6 +1513,26 @@ def test_java_imports_scala_code_by_package(tmp_path: Path) -> None:
     assert found is not None and found.file == FEN
 
 
+def test_kotlin_imports_pick_the_class_among_two_of_the_same_name(tmp_path: Path) -> None:
+    helper = "package com.acme.{}\n\nobject Helper {{\n    fun go() {{}}\n}}\n"
+    files = {
+        "src/com/acme/app/Main.kt": (
+            "package com.acme.app\n\nimport com.acme.util.Helper\n\n"
+            "class Main {\n    fun run() {\n        Helper.go()\n    }\n}\n"
+        ),
+        "src/com/acme/util/Helper.kt": helper.format("util"),
+        "src/com/acme/legacy/Helper.kt": helper.format("legacy"),
+    }
+    parser, chunker = TreeSitterParser(), SemanticChunker(merge_tokens=0, min_tokens=1)
+    store = SymbolStore("repo", tmp_path)
+    parsed = [parser.parse_file(path, source, "kotlin") for path, source in files.items()]
+    store.replace_files([file_symbols(p, chunker.chunk_file(p)) for p in parsed])
+    table = store.load()
+    found = table.resolve(_ref(table, "src/com/acme/app/Main.kt", "go"))  # type: ignore[arg-type]
+    assert found is not None and found.file == "src/com/acme/util/Helper.kt"
+    assert ("src/com/acme/app/Main.kt", "src/com/acme/util/Helper.kt") in table.file_edges()
+
+
 def test_scala_packages_are_replaced_and_deleted_with_their_file(tmp_path: Path) -> None:
     _scala_table(tmp_path, {"a.scala": "package old\nclass A\n", "b.scala": "package b\nclass B\n"})
     table = _scala_table(tmp_path, {"a.scala": "package a\nclass A\n"})
