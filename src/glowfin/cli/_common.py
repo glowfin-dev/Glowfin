@@ -230,6 +230,13 @@ def display_path(path: str | Path) -> str:
     return "~" + text[len(home) :] if text == home or text.startswith(home + os.sep) else text
 
 
+def repo_path(record: RepoRecord, path: str) -> str:
+    """``./src/a.py`` or ``/home/me/app/src/a.py`` -> ``src/a.py``, as the index stores it."""
+    root = Path(record.source).resolve()
+    full = (root / path).resolve()
+    return full.relative_to(root).as_posix() if full.is_relative_to(root) else path
+
+
 def ago(timestamp: str | None) -> str:
     """``2026-10-05T14:00:00+00:00`` -> ``3 hours ago``."""
     if not timestamp:
