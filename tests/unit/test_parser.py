@@ -1579,6 +1579,25 @@ def test_kotlin_imports(
     assert [(i.name, i.module, i.original) for i in parsed.imports] == expected
 
 
+def test_kotlin_package_and_extension_signature(parser: TreeSitterParser) -> None:
+    source = (
+        "package com.acme.util\n\n"
+        "object Helper {\n"
+        "    @JvmStatic\n"
+        "    fun File.asBody(type: String? = null): Body {\n"
+        "        return make()\n"
+        "    }\n"
+        "}\n"
+    )
+    parsed = parser.parse_file("src/Helper.kt", source, "kotlin")
+    assert parsed.packages == ["com.acme.util"]
+    # The annotation isn't the signature: the `fun` line is.
+    assert _defs(parsed)["Helper.asBody"].signature == (  # type: ignore[attr-defined]
+        "fun File.asBody(type: String? = null): Body"
+    )
+    assert parser.parse_file("a.kt", "class X\n", "kotlin").packages == []
+
+
 @pytest.mark.parametrize(
     ("source", "expected"),
     [

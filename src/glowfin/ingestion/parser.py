@@ -419,7 +419,7 @@ class ParsedFile:
     # Names declared at the top level outside any definition (constants, variables, macros), as
     # (line, name): they name the module code that holds them.
     module_names: list[tuple[int, str]] = field(default_factory=list)
-    # The packages the file declares (Scala, whose folders needn't match them).
+    # The packages the file declares (Scala and Kotlin, whose folders needn't match them).
     packages: list[str] = field(default_factory=list)
     # Index the lines between definitions too (module code, text before the first heading).
     # Off for notebooks, where those lines are cell outputs and JSON metadata.
@@ -516,7 +516,7 @@ class _Extractor:
             self.references,
             self.imports,
             module_names=self._module_names(root),
-            packages=self._scala_packages(root) if self.grammar == "scala" else [],
+            packages=self._packages(root),
         )
 
     def _module_names(self, root: Node) -> list[tuple[int, str]]:
@@ -1470,7 +1470,13 @@ class _Extractor:
             body = next(
                 (child for child in node.named_children if child.type == "compound_statement"), None
             )
-        if self.grammar == "objc" and node.type == "method_declaration":
+        if self.grammar == "kotlin" and node.type == "function_declaration":
+            # Annotations are part of the node: `@JvmStatic` would be the whole first line.
+            start = next((c for c in node.children if c.type != "modifiers"), node)
+            end = next((c for c in node.children if c.type == "function_body"), None)
+            raw = self.source[start.start_byte : end.start_byte if end else node.end_byte]
+            raw = raw.split(b"\n", 1)[0] if end is None else raw
+        elif self.grammar == "objc" and node.type == "method_declaration":
             raw = self.source[node.start_byte : node.end_byte]
         elif body is not None and body.start_byte > node.start_byte:
             raw = self.source[node.start_byte : body.start_byte]
@@ -2190,6 +2196,21 @@ class _Extractor:
             else:
                 original = self._text(item)
                 self.imports.append(Import(original.split(".")[-1], module, original))
+
+    def _packages(self, root: Node) -> list[str]:
+        """The packages the file declares: Scala's (see :meth:`_scala_packages`), or Kotlin's one
+        `package a.b` line."""
+        if self.grammar == "scala":
+            return self._scala_packages(root)
+        if self.grammar == "kotlin":
+            header = next((c for c in root.named_children if c.type == "package_header"), None)
+            if header is None:
+                return []
+            name = next(
+                (c for c in header.named_children if c.type == "qualified_identifier"), None
+            )
+            return [_WS_RE.sub("", self._text(name))] if name is not None else []
+        return []
 
     def _scala_packages(self, node: Node, outer: str = "") -> list[str]:
         """The full name of each package declared in ``node``. `package a` followed by `package b`,
