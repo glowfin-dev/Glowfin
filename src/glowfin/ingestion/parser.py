@@ -1269,7 +1269,9 @@ class _Extractor:
         name_node = node.child_by_field_name("property") or node.child_by_field_name("name")
         if name_node is None:
             return None
-        return self._make(node, value, self._text(name_node), "method", parent), value
+        # Walk the whole field, not only its value: calls in its decorators (`@debounce(100)`)
+        # and a computed name (`[key()]`) count too, as they do for a method.
+        return self._make(node, value, self._text(name_node), "method", parent), node
 
     def _zig_type(self, node: Node, parent: Definition | None) -> tuple[Definition, Node] | None:
         """``const Point = struct {...};`` is the struct ``Point``."""

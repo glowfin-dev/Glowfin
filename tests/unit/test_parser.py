@@ -170,6 +170,30 @@ def test_functions_written_as_class_fields_are_methods(
     assert "Saves the form" in _defs(parsed)["Button.handleClick"].docstring  # type: ignore[attr-defined]
 
 
+@pytest.mark.parametrize(("language", "path"), [("javascript", "a.js"), ("typescript", "a.ts")])
+def test_class_field_functions_keep_the_calls_around_them(
+    parser: TreeSitterParser, language: str, path: str
+) -> None:
+    source = (
+        "class A {\n"
+        "  @debounce(100) onA = () => { go(); };\n"
+        "  [key()] = () => 1;\n"
+        "  onB = () => {\n"
+        "    const inner = () => run();\n"
+        "  };\n"
+        "}\n"
+    )
+    parsed = parser.parse_file(path, source, language)
+    # The decorator and the computed name are calls, as well as the function's own.
+    assert {(r.name, r.line) for r in parsed.references} == {
+        ("debounce", 2),
+        ("go", 2),
+        ("key", 3),
+        ("run", 5),
+    }
+    assert "A.onB.inner" in {d.qualified_name for d in parsed.walk()}
+
+
 def test_call_sites_keep_their_qualifier(parser: TreeSitterParser) -> None:
     source = "def run(self):\n    self.store.get(1)\n    helper()\n    os.path.join('a')\n"
     refs = {
