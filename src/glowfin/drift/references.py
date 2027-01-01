@@ -160,6 +160,7 @@ def check_references(
     # A flag whose spelling is gone while a variable of the same words remains
     # (``--resource-name`` renamed, ``resourceName`` kept): stale if the flag was a literal.
     respelled: set[Mention] = set()
+    env_sources: tuple[set[str], set[str]] | None = None
     for m in found:
         if m.kind == "path":
             continue
@@ -168,6 +169,11 @@ def check_references(
         elif m.kind == "script" and m.lookup in project.scripts:
             continue
         elif not any(v in present for v in _variants(m)):
+            if m.kind == "env":
+                if env_sources is None:
+                    env_sources = _env_prefixes(history)
+                if _derived_env(m, history, *env_sources, declared=True):
+                    continue
             absent.append(m)
         elif m.kind == "flag" and "-" in m.lookup and m.lookup not in present:
             absent.append(m)
@@ -790,7 +796,14 @@ def _env_prefixes(history: History) -> tuple[set[str], set[str]]:
     return prefixes, history.present_now(["BaseSettings", "AutomaticEnv", "envconfig"])
 
 
-def _derived_env(m: Mention, history: History, prefixes: set[str], mechanisms: set[str]) -> bool:
+def _derived_env(
+    m: Mention,
+    history: History,
+    prefixes: set[str],
+    mechanisms: set[str],
+    *,
+    declared: bool = False,
+) -> bool:
     """Whether the variable may be derived from a declared prefix and the name of a field or
     key that still exists (``GLOWFIN_`` + ``data_dir``), so it is read without being spelled."""
     if len(prefixes) == 1 and not mechanisms:
@@ -800,25 +813,26 @@ def _derived_env(m: Mention, history: History, prefixes: set[str], mechanisms: s
             continue
         if prefix == "" and not mechanisms:
             continue
-        if _field_exists(m.lookup[len(prefix) :].lower(), m.lookup, history):
+        if _field_exists(m.lookup[len(prefix) :].lower(), m.lookup, history, declared=declared):
             return True
     return False
 
 
-def _field_exists(field_name: str, env: str, history: History) -> bool:
-    """Whether the code has a field or key spelled ``data_dir`` (or ``data-dir``,
-    ``data.dir``, ``dataDir``) in lower case, apart from the variable's own name."""
+def _field_exists(field_name: str, env: str, history: History, *, declared: bool = False) -> bool:
+    """Look for a name such as ``data_dir``, ``data-dir``, ``data.dir`` or ``dataDir``
+    apart from the variable's own name. With ``declared=True``, require a field annotation
+    or quoted key and skip lines containing ``alias=``."""
     parts = [p for p in field_name.split("_") if p]
     camel = parts[0] + "".join(p.title() for p in parts[1:])
-    spelled = re.compile(
-        r"(?<![\w.-])(?:"
-        + "[_.-]".join(map(re.escape, parts))
-        + "|"
-        + re.escape(camel)
-        + r")(?![\w-])"
-    )
+    name = f"(?:{'[_.-]'.join(map(re.escape, parts))}|{re.escape(camel)})"
+    if declared:
+        spelled = re.compile(rf"^\s*{name}\s*:(?!=)|[\"'`]{name}[\"'`,]")
+    else:
+        spelled = re.compile(rf"(?<![\w.-]){name}(?![\w-])")
     for path, _, text, _ in history.lines_now(["_".join(parts), camel], context=0):
         if is_doc_path(path) or _is_test_path(path) or env in text:
+            continue
+        if declared and "alias=" in text:
             continue
         if spelled.search(text):
             return True

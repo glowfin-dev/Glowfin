@@ -116,6 +116,9 @@ def diagram(
     table = SymbolStore(record.id, config.data_dir).load()
     try:
         if target:
+            file, _, line = target.rpartition(":")
+            if file and line.isdigit():
+                target = f"{_common.repo_path(record, file)}:{line}"
             drawing = call_flow(table, find_definition(table, target), depth=depth)
         else:
             repo_map = RepoMap.load(repomap_path(config.data_dir, record.id))

@@ -16,10 +16,22 @@ statements cost nothing), and the report keeps the findings the change is respon
 
 from __future__ import annotations
 
+import posixpath
+import re
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
+
+from glowfin.drift.docset import is_doc_path
+from glowfin.drift.history import (
+    _MANIFEST_RE,
+    _MAX_BLOB,
+    History,
+    _is_drift_report,
+    key,
+    words_of,
+)
 
 if TYPE_CHECKING:
     from glowfin.drift.findings import DriftFinding
@@ -38,6 +50,51 @@ class Change:
     # Full shas on the first-parent history from the base (not included) to HEAD, which is where
     # drift.history looks for the commit that removed a name. Merges of the base are left out.
     commits: frozenset[str]
+    # Words present in the code at the ref we compare with (non-doc files, vendor included).
+    base_words: frozenset[bytes] = field(default_factory=frozenset)
+    # File paths (and their parent folders) present at that ref.
+    base_paths: frozenset[str] = field(default_factory=frozenset)
+    # Words present at the merge base, so a name main removed and brought back isn't blamed.
+    merge_base_words: frozenset[bytes] = field(default_factory=frozenset)
+    # File paths (and their parent folders) present at the merge base, so a file main deleted
+    # and brought back isn't blamed.
+    merge_base_paths: frozenset[str] = field(default_factory=frozenset)
+    # Words present in the working tree's code now (same rule), for telling lingering names.
+    now_words: frozenset[bytes] = field(default_factory=frozenset)
+    # Lazy-loading state: the tree is read only when a finding actually needs it.
+    _root: Path | None = field(default=None, repr=False, compare=False)
+    _ref_commit: str | None = field(default=None, repr=False, compare=False)
+    _base_commit: str | None = field(default=None, repr=False, compare=False)
+    _loaded: bool = field(default=False, repr=False, compare=False)
+
+    def _load(self) -> None:
+        if self._loaded:
+            return
+        object.__setattr__(self, "_loaded", True)
+        if self._root is None or self._ref_commit is None:
+            return
+        if self._ref_commit == self._base_commit or self._base_commit is None:
+            bw, bp = _words_and_paths_at_ref(self._root, self._ref_commit)
+            object.__setattr__(self, "base_words", bw)
+            object.__setattr__(self, "base_paths", bp)
+            object.__setattr__(self, "merge_base_words", bw)
+            object.__setattr__(self, "merge_base_paths", bp)
+        else:
+            bw, bp = _words_and_paths_at_ref(self._root, self._ref_commit)
+            mbw, mbp = _words_and_paths_at_ref(self._root, self._base_commit)
+            object.__setattr__(self, "base_words", bw)
+            object.__setattr__(self, "base_paths", bp)
+            object.__setattr__(self, "merge_base_words", mbw)
+            object.__setattr__(self, "merge_base_paths", mbp)
+        try:
+            now = (
+                frozenset(History(self._root).words_now())
+                if History(self._root).is_git
+                else frozenset()
+            )
+        except Exception:  # noqa: BLE001
+            now = frozenset()
+        object.__setattr__(self, "now_words", now)
 
     def caused(self, finding: DriftFinding) -> bool:
         if finding.doc_file in self.files:
@@ -47,7 +104,98 @@ class Change:
         target = (finding.evidence or {}).get("target")
         if target and target in self.files:
             return True
-        return finding.kind == "reference" and self._removed(finding)
+        if finding.kind != "reference" or not finding.subject:
+            return False
+        evidence = finding.evidence or {}
+        # Commit-based check (links, headings, lingering names).
+        commit_check = self._removed(finding)
+        mention = evidence.get("mention")
+        # Bare name (strip docs-style decoration and qualification) for presence checks.
+        subject = finding.subject
+        bare = subject.strip()
+        if bare.startswith("--"):
+            bare = bare[2:]
+        while bare.endswith("()"):
+            bare = bare[:-2]
+        for _sep in ("::", "#", "."):
+            if _sep in bare:
+                bare = bare.rsplit(_sep, 1)[-1]
+        if bare.startswith("--"):
+            bare = bare[2:]
+        while bare.endswith("()"):
+            bare = bare[:-2]
+        try:
+            subject_key = key(subject)
+        except Exception:  # noqa: BLE001
+            subject_key = None
+        try:
+            bare_key = key(bare) if bare else None
+        except Exception:  # noqa: BLE001
+            bare_key = None
+        # Links and anchors: commit check only.
+        if mention in ("link", "anchor"):
+            return commit_check
+        # Globs: target in changed files (handled above) or commit check.
+        target = (finding.evidence or {}).get("target")
+        if mention == "glob":
+            if target and target in self.files:
+                return True
+            return commit_check
+        self._load()
+        # Anything with a space (e.g. "make fmt", headings) keeps the commit check.
+        keep_commit = " " in subject or (finding.evidence or {}).get("heading") is not None
+        # File paths: presence only (no commit check).
+        if mention == "path":
+            s = subject.strip()
+            # Drop a trailing line number or range (tools/x.py:12, tools/x.py:12-20).
+            head, sep, tail = s.rpartition(":")
+            if sep and re.match(r"^\d+(?:-\d+)?$", tail):
+                s = head
+            # Build candidate paths: as written, and (if relative) from the page's own folder.
+            candidates: list[str] = []
+            norm0 = posixpath.normpath(s).removeprefix("./").strip("/")
+            if norm0 == ".":
+                norm0 = ""
+            candidates.append(norm0)
+            if not s.startswith("/"):
+                doc_dir = posixpath.dirname(finding.doc_file)
+                if doc_dir not in ("", "."):
+                    norm1 = posixpath.normpath(doc_dir + "/" + s).removeprefix("./").strip("/")
+                    if norm1 == ".":
+                        norm1 = ""
+                    if norm1 not in candidates:
+                        candidates.append(norm1)
+            presence = False
+            for normalised in candidates:
+                base_has = False
+                merge_has = True
+                if self.base_paths:
+                    base_has = normalised in self.base_paths or any(
+                        p == normalised or p.endswith("/" + normalised) for p in self.base_paths
+                    )
+                    if self.merge_base_paths:
+                        merge_has = normalised in self.merge_base_paths or any(
+                            p == normalised or p.endswith("/" + normalised)
+                            for p in self.merge_base_paths
+                        )
+                if base_has and merge_has:
+                    presence = True
+                    break
+            return presence
+        # Names: present at the base ref and absent now means this change removed them.
+        presence = False
+        gone_now = False
+        if self.base_paths and (subject_key is not None or bare_key is not None):
+            keys = {k for k in (subject_key, bare_key) if k is not None}
+            if not (keys & self.now_words):
+                gone_now = True
+                if (keys & self.base_words) and (keys & self.merge_base_words):
+                    presence = True
+            else:
+                presence = False
+        if gone_now and not keep_commit:
+            return presence
+        return commit_check or presence
 
     def _removed(self, finding: DriftFinding) -> bool:
         """Whether the change removed the name, file or heading that a finding is about."""
@@ -58,8 +206,81 @@ class Change:
         return commit is None or commit in self.commits
 
 
+def _words_and_paths_at_ref(root: Path, ref: str) -> tuple[frozenset[bytes], frozenset[str]]:
+    """Words and paths of the code at ``ref`` (non-doc files, vendor included)."""
+    try:
+        listing = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(root),
+                "ls-tree",
+                "-r",
+                "-z",
+                "--format=%(objectsize) %(objectname) %(path)",
+                ref,
+            ],
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        ).stdout
+    except OSError:
+        return frozenset(), frozenset()
+    entries: list[tuple[int, str, str]] = []  # (size, sha, path)
+    for record in listing.split("\0"):
+        if not record.strip():
+            continue
+        parts = record.split(" ", 2)
+        if len(parts) != 3:
+            continue
+        try:
+            size = int(parts[0])
+        except ValueError:
+            continue
+        entries.append((size, parts[1], parts[2]))
+    paths: list[str] = [e[2] for e in entries]
+    path_set: set[str] = set(paths)
+    for p in paths:
+        parts = p.split("/")
+        for i in range(1, len(parts)):
+            path_set.add("/".join(parts[:i]))
+    words: set[bytes] = set()
+    todo: dict[str, str] = {}
+    for size, sha, rel in entries:
+        if is_doc_path(rel):
+            continue
+        if size > _MAX_BLOB:
+            continue
+        todo.setdefault(sha, rel)
+    blobs: dict[str, bytes] = {}
+    if todo:
+        try:
+            blobs = dict(History(root)._cat_blobs(list(todo)))
+        except (OSError, BrokenPipeError):
+            blobs = {}
+    drift_files: set[str] = set()
+    for size, sha, rel in entries:
+        if is_doc_path(rel):
+            continue
+        if size > _MAX_BLOB:
+            continue
+        blob = blobs.get(sha)
+        if blob is None:
+            continue
+        if _is_drift_report(blob):
+            drift_files.add(rel)
+            continue
+        if b"\0" in blob[:8000]:
+            continue
+        manifest = bool(_MANIFEST_RE.search(rel))
+        words |= words_of(blob, manifest=manifest)
+    return frozenset(words), frozenset(path_set)
+
+
 def changes_since(root: str | Path, ref: str) -> Change:
     """What changed between ``ref`` and the working tree (committed, staged, unstaged, new)."""
+    root = Path(root)
 
     def git(*args: str) -> str:
         result = subprocess.run(
@@ -93,4 +314,13 @@ def changes_since(root: str | Path, ref: str) -> Change:
         merged = parents[1:]
         if not merged or new.intersection(merged):  # else it only merges what the base has
             commits.add(commit)
-    return Change(frozenset(files - {""}), frozenset(commits))
+    # Resolve names to commit ids so base == ref is detected by id, not by string.
+    ref_commit = git("rev-parse", ref).strip() or ref
+    base_commit = git("rev-parse", base).strip() or base
+    return Change(
+        frozenset(files - {""}),
+        frozenset(commits),
+        _root=root,
+        _ref_commit=ref_commit,
+        _base_commit=base_commit,
+    )

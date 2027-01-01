@@ -377,3 +377,170 @@ def test_a_name_whose_file_was_moved_and_then_deleted_is_reported(branches: Path
 )
 def test_which_statements_go_to_the_llm(statement: Statement, expected: bool) -> None:
     assert needs_llm(statement) is expected
+
+
+def test_case3_earlier_empty_message_removal_not_blamed(project: Path) -> None:
+    _commit(project, "one", {"README.md": "Call `load_settings()` first.\n", **SETTINGS})
+    (project / "settings.py").write_text("")
+    _git(project, "add", "-A")
+    _git(project, "commit", "-q", "--allow-empty-message", "-m", "")
+    _git(project, "tag", "pr_base")
+    _commit(project, "unrelated", {"other.py": "X = 1\n"})
+    assert _reported(project, "pr_base") == []
+
+
+def test_case6_squashed_pr_then_dependent_branch_not_blamed(project: Path) -> None:
+    _commit(project, "one", {"README.md": "Call `load_settings()` first.\n", **SETTINGS})
+    _git(project, "checkout", "-q", "-b", "pr1")
+    _commit(project, "remove in pr1", {"settings.py": ""})
+    _git(project, "checkout", "-q", "main")
+    _git(project, "merge", "--squash", "pr1")
+    _git(project, "commit", "-qm", "squash remove")
+    _git(project, "checkout", "-q", "-b", "pr2", "pr1")
+    _commit(project, "pr2 work", {"other.py": "X = 1\n"})
+    assert _reported(project, "main") == []
+
+
+def _commit_all(root: Path, message: str = "commit") -> None:
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", message)
+
+
+def test_case1_removed_once_reverted_then_removed_again_reported(tmp_path: Path) -> None:
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "x.py").write_text("def load_settings():\n    pass\n")
+    _git(tmp_path, "init", "-q", ".")
+    _git(tmp_path, "branch", "-M", "main")
+    _commit_all(tmp_path, "base")
+    (tmp_path / "src" / "x.py").write_text("")
+    _commit_all(tmp_path, "remove once")
+    (tmp_path / "src" / "x.py").write_text("def load_settings():\n    pass\n")
+    _commit_all(tmp_path, "revert removal")
+    _git(tmp_path, "tag", "pr_base")
+    (tmp_path / "src" / "x.py").write_text("")
+    _commit_all(tmp_path, "pr removes again")
+    change = changes_since(tmp_path, "pr_base")
+    assert change.caused(_finding(kind="reference", subject="load_settings"))
+
+
+def test_case2_pr_deletes_last_copy_in_vendor_reported(tmp_path: Path) -> None:
+    (tmp_path / "vendor").mkdir()
+    (tmp_path / "vendor" / "lib.py").write_text("def load_settings():\n    pass\n")
+    _git(tmp_path, "init", "-q", ".")
+    _git(tmp_path, "branch", "-M", "main")
+    _commit_all(tmp_path, "base")
+    _git(tmp_path, "tag", "pr_base")
+    (tmp_path / "vendor" / "lib.py").write_text("")
+    _commit_all(tmp_path, "remove vendor copy")
+    change = changes_since(tmp_path, "pr_base")
+    assert change.caused(_finding(kind="reference", subject="load_settings"))
+
+
+def test_case4_pr_removes_definition_main_removes_use_then_merge_reported(tmp_path: Path) -> None:
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "x.py").write_text("def load_settings():\n    pass\n")
+    (tmp_path / "src" / "use.py").write_text("load_settings()\n")
+    _git(tmp_path, "init", "-q", ".")
+    _git(tmp_path, "branch", "-M", "main")
+    _commit_all(tmp_path, "base")
+    _git(tmp_path, "checkout", "-q", "-b", "feature")
+    (tmp_path / "src" / "x.py").write_text("")
+    _commit_all(tmp_path, "remove def")
+    _git(tmp_path, "checkout", "-q", "main")
+    (tmp_path / "src" / "use.py").write_text("")
+    _commit_all(tmp_path, "remove use")
+    _git(tmp_path, "tag", "pr_base")
+    _git(tmp_path, "checkout", "-q", "feature")
+    _git(tmp_path, "merge", "--no-edit", "main")
+    change = changes_since(tmp_path, "pr_base")
+    assert change.caused(_finding(kind="reference", subject="load_settings"))
+
+
+def test_point1_is_drift_report_shared_from_history() -> None:
+    from glowfin.drift import changes, history
+
+    assert changes._is_drift_report is history._is_drift_report
+
+    import json
+
+    payload = json.dumps(
+        {"findings": [], "counts": {}, "has_contradictions": False, "min_confidence": "low"}
+    ).encode()
+    assert history._is_drift_report(payload) is True
+    assert history._is_drift_report(b"not a report") is False
+
+
+def test_point2_path_tried_as_written_and_from_page_folder() -> None:
+    # As written: base contains the top-level path.
+    change = Change(
+        files=frozenset(),
+        commits=frozenset(),
+        base_paths=frozenset({"tools/x.py"}),
+        merge_base_paths=frozenset({"tools/x.py"}),
+    )
+    finding = _finding(
+        kind="reference",
+        subject="tools/x.py",
+        doc_file="docs/guide.md",
+        evidence={"mention": "path"},
+    )
+    assert change.caused(finding) is True
+
+    # From the page's own folder: base contains docs/tools/x.py only.
+    change2 = Change(
+        files=frozenset(),
+        commits=frozenset(),
+        base_paths=frozenset({"docs/tools/x.py"}),
+        merge_base_paths=frozenset({"docs/tools/x.py"}),
+    )
+    finding2 = _finding(
+        kind="reference",
+        subject="tools/x.py",
+        doc_file="docs/guide.md",
+        evidence={"mention": "path"},
+    )
+    assert change2.caused(finding2) is True
+
+    # Neither form present: not reported.
+    change3 = Change(
+        files=frozenset(),
+        commits=frozenset(),
+        base_paths=frozenset({"other/y.py"}),
+        merge_base_paths=frozenset({"other/y.py"}),
+    )
+    assert change3.caused(finding) is False
+
+
+def test_path_with_line_range_is_handled() -> None:
+    # A deleted-file reference written with a line range (tools/x.py:12-20) must be
+    # treated as the file path, not as a missing file.
+    change = Change(
+        files=frozenset(),
+        commits=frozenset(),
+        base_paths=frozenset({"tools/x.py"}),
+        merge_base_paths=frozenset({"tools/x.py"}),
+    )
+    finding = _finding(
+        kind="reference",
+        subject="tools/x.py:12-20",
+        doc_file="docs/guide.md",
+        evidence={"mention": "path"},
+    )
+    assert change.caused(finding) is True
+
+
+def test_saved_drift_report_path_is_kept(tmp_path: Path) -> None:
+    from glowfin.drift.changes import _words_and_paths_at_ref
+
+    root = tmp_path / "repo"
+    root.mkdir()
+    (root / "report.json").write_text(
+        '{"findings": [], "counts": {}, "has_contradictions": false, "min_confidence": "low"}',
+        encoding="utf-8",
+    )
+    _git(root, "init", "-q", ".")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "base")
+
+    _words, paths = _words_and_paths_at_ref(root, "HEAD")
+    assert "report.json" in paths

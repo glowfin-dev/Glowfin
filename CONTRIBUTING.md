@@ -22,8 +22,8 @@ is run, and how contributors become reviewers and maintainers, is in [GOVERNANCE
   good entry points. Claim one before you start (see below).
 - **Using AI tools?** They're welcome. Read the [AI policy](AI_POLICY.md): say in your pull
   request which tools you used and what they did, and read and understand every line you submit.
-  Pull requests made with AI tools are labelled `ai-assisted` automatically. Agents are never
-  allowed to comment, answer a review or write a description for you: do that yourself.
+  Pull requests made with AI tools are labelled `ai-assisted` automatically. AI tools may
+  draft your description and replies, but you post everything on GitHub yourself.
 - **Security problems** must not be reported in public issues; see [SECURITY.md](SECURITY.md).
 
 ## Working on an issue

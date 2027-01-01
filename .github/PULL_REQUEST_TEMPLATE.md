@@ -1,5 +1,5 @@
-<!-- Write this description yourself. AI agents are not allowed to fill in this template, open
-the pull request, or answer review comments: see AI_POLICY.md. -->
+<!-- AI tools may draft this description, but you read it, open the pull request and tick the
+boxes yourself. AI agents are not allowed to do anything on GitHub for you: see AI_POLICY.md. -->
 
 ## What does this change?
 
