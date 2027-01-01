@@ -136,7 +136,14 @@ def test_changed_call_site_counts_as_touching_a_name(repo: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "text", ["Adds unit tests and updates the docs.", "Updated the README. Added regression tests."]
+    "text",
+    [
+        "Adds unit tests and updates the docs.",
+        "Updated the README. Added regression tests.",
+        "Tests added. Docs updated.",
+        "Added two unit tests. Documentation updated.",
+        "Unit tests were added. Docs have been updated.",
+    ],
 )
 def test_explicit_claims_need_matching_files(repo: Path, text: str) -> None:
     assert {w.kind for w in check_pr(repo, "base", text).warnings} == {"no_tests", "no_docs"}
@@ -151,11 +158,15 @@ def test_explicit_claims_need_matching_files(repo: Path, text: str) -> None:
     [
         "Tests passed. No docs changed.",
         "I did not add tests. We will update the docs later.",
+        "Tests were not added. Docs were not updated.",
         "Run tests locally. See the documentation.",
         "Adds a test runner.",
         "- [ ] Add tests\n- [ ] Update documentation",
+        "- [ ] Fix `missing_config`.\n- [ ] Update `save_config`.",
         "<!-- Add tests -->\n\n```sh\nupdate docs\n```",
         "See `foo` and [`external_api`](https://example.org).",
+        "Fixes `load_config` without changing `missing_config`.",
+        "`missing_config` was removed earlier.",
     ],
 )
 def test_ignores_non_claims(repo: Path, text: str) -> None:
@@ -250,3 +261,218 @@ def test_merge_wording_recognises_removed_symbol(repo: Path) -> None:
         (w.kind, w.subject)
         for w in check_pr(repo, "HEAD^", "Merges the `missing_fn` function into config.").warnings
     ] == [("missing", "missing_fn")]
+
+
+def test_subdirectory_path_resolves_to_repo_root(repo: Path) -> None:
+    assert check_pr(repo / "src", "base", "Fixes `load_config`.").warnings == ()
+
+
+def test_file_becoming_symlink_does_not_fail(repo: Path) -> None:
+    sha = subprocess.check_output(
+        ["git", "-C", str(repo), "hash-object", "-w", "--stdin"],
+        input="src/config.py",
+        text=True,
+    ).strip()
+    _git(repo, "update-index", "--cacheinfo", f"120000,{sha},client.py")
+    _git(repo, "commit", "-qm", "change file type")
+    assert (
+        subprocess.check_output(
+            ["git", "-C", str(repo), "diff", "--name-status", "HEAD^", "HEAD"], text=True
+        ).strip()
+        == "T\tclient.py"
+    )
+    report = check_pr(repo, "HEAD^", "Removed `connect`.")
+    assert report.warnings == ()
+
+
+def test_rust_inline_tests_count_as_tests(repo: Path) -> None:
+    rs = repo / "src/lib.rs"
+    base_src = (
+        "pub fn add(a: i32, b: i32) -> i32 { a + b }\n\n"
+        "#[cfg(test)]\nmod tests {\n    use super::*;\n"
+        "    #[test]\n    fn it_adds() { assert_eq!(add(1, 2), 3); }\n}\n"
+    )
+    rs.write_text(base_src)
+    _commit(repo)
+    # Editing production code above #[cfg(test)] should still flag "Adds tests."
+    rs.write_text(base_src.replace("a + b", "a + b + 0"))
+    _commit(repo)
+    assert [(w.kind, w.subject) for w in check_pr(repo, "HEAD^", "Adds tests.").warnings] == [
+        ("no_tests", "tests")
+    ]
+    # Editing inside #[cfg(test)] mod tests should satisfy "Adds tests."
+    rs.write_text(
+        base_src.replace("a + b", "a + b + 0").replace(
+            "assert_eq!(add(1, 2), 3);",
+            "assert_eq!(add(1, 2), 3);\n        assert_eq!(add(0, 0), 0);",
+        )
+    )
+    _commit(repo)
+    assert check_pr(repo, "HEAD^", "Adds tests.").warnings == ()
+
+
+def test_word_in_other_file_is_not_missing_and_changed_line_is_not_untouched(repo: Path) -> None:
+    (repo / "notes.txt").write_text("Mentions rare_token in plain text.\n")
+    _commit(repo)
+    warnings = check_pr(repo, "HEAD^", "Fixes `rare_token` and `truly_absent_xyz`.").warnings
+    assert [(w.kind, w.subject) for w in warnings] == [("missing", "truly_absent_xyz")]
+    (repo / "src/config.py").write_text(
+        "def load_config():\n    return 20\n\ndef save_config():\n    return 2\n"
+    )
+    _commit(repo)
+    # rare_token exists in unmodified notes.txt -> untouched, not missing.
+    warnings = check_pr(repo, "HEAD^", "Fixes `rare_token`.").warnings
+    assert [(w.kind, w.subject) for w in warnings] == [("untouched", "rare_token")]
+
+
+def test_python_builtins_do_not_suppress_non_python_or_mixed_repo_symbols(tmp_path: Path) -> None:
+    _git(tmp_path, "init", "-q")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "src/format.js").write_text(
+        "function format(value) {\n  return String(value);\n}\n"
+    )
+    (tmp_path / "src/app.js").write_text("function main() {\n  return 1;\n}\n")
+    (tmp_path / "scripts/helper.py").write_text("def helper():\n    return 1\n")
+    _commit(tmp_path)
+    _git(tmp_path, "tag", "base")
+
+    # PR touches only JS (even though repo contains scripts/helper.py).
+    (tmp_path / "src/app.js").write_text("function main() {\n  return 2;\n}\n")
+    _commit(tmp_path)
+    assert [
+        (w.kind, w.subject) for w in check_pr(tmp_path, "base", "Updates `format`.").warnings
+    ] == [("untouched", "format")]
+
+    # PR touches both Python and JS, leaving JS `format` untouched -> still warns.
+    (tmp_path / "scripts/helper.py").write_text("def helper():\n    return 2\n")
+    _commit(tmp_path)
+    assert [
+        (w.kind, w.subject) for w in check_pr(tmp_path, "base", "Updates `format`.").warnings
+    ] == [("untouched", "format")]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "While writing tests from the documentation, I found pages that miss exceptions.",
+        "When updating the docs, I noticed a typo.",
+        "After adding tests, CI still timed out.",
+        "Before changing the docs, check the API.",
+    ],
+)
+def test_subordinate_gerund_clauses_do_not_trigger_claim_warnings(repo: Path, text: str) -> None:
+    assert check_pr(repo, "base", text).warnings == ()
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Fixes the bug and adds unit tests.", {"no_tests"}),
+        ("We are updating the docs.", {"no_docs"}),
+        ("Adds unit tests and updates the docs.", {"no_tests", "no_docs"}),
+        ("Tests added. Docs updated.", {"no_tests", "no_docs"}),
+        ("Unit tests were added. Docs have been updated.", {"no_tests", "no_docs"}),
+    ],
+)
+def test_direct_coordinated_and_passive_claims_still_warn(
+    repo: Path, text: str, expected: set[str]
+) -> None:
+    assert {w.kind for w in check_pr(repo, "base", text).warnings} == expected
+
+
+def test_extensionless_filenames_and_ambiguous_basenames(tmp_path: Path) -> None:
+    _git(tmp_path, "init", "-q")
+    (tmp_path / "Makefile").write_text("all:\n\techo 1\n")
+    (tmp_path / "app.py").write_text("def run():\n    return 1\n")
+    _commit(tmp_path)
+    _git(tmp_path, "tag", "base")
+
+    # Unmodified single Makefile -> untouched, not missing.
+    (tmp_path / "app.py").write_text("def run():\n    return 2\n")
+    _commit(tmp_path)
+    assert [
+        (w.kind, w.subject) for w in check_pr(tmp_path, "base", "Updated the `Makefile`.").warnings
+    ] == [("untouched", "Makefile")]
+
+    # Modified single Makefile -> no warning.
+    (tmp_path / "Makefile").write_text("all:\n\techo 2\n")
+    _commit(tmp_path)
+    assert check_pr(tmp_path, "base", "Updated the `Makefile`.").warnings == ()
+
+    # Ambiguous basenames: only one of two Makefiles changed can support the claim.
+    (tmp_path / "examples").mkdir()
+    (tmp_path / "examples/Makefile").write_text("all:\n\techo a\n")
+    _commit(tmp_path)
+    _git(tmp_path, "tag", "ambig")
+    (tmp_path / "examples/Makefile").write_text("all:\n\techo b\n")
+    _commit(tmp_path)
+    assert check_pr(tmp_path, "ambig", "Updated the `Makefile`.").warnings == ()
+
+    # Ambiguous basenames: both Makefiles changed -> no warning.
+    (tmp_path / "Makefile").write_text("all:\n\techo 3\n")
+    _commit(tmp_path)
+    assert check_pr(tmp_path, "ambig", "Updated the `Makefile`.").warnings == ()
+
+
+def test_planted_warning_matching_survives_baseline_collision() -> None:
+    from tests.eval.check_pr_independent import new_warnings_delta
+    from tests.eval.check_pr_planted import match_planted_warning
+
+    baseline = (PRWarning("no_tests", "tests", "While writing tests, I found doc bugs."),)
+    mutated = (
+        *baseline,
+        PRWarning("no_tests", "tests", "Added two unit tests."),
+    )
+    assert (
+        match_planted_warning(baseline, mutated, "no_tests", "tests", "Added two unit tests.")
+        is True
+    )
+    assert (
+        match_planted_warning(baseline, baseline, "no_tests", "tests", "Added two unit tests.")
+        is False
+    )
+    assert new_warnings_delta(baseline, mutated) == [("no_tests", "tests", "Added two unit tests.")]
+
+    assert not match_planted_warning(baseline, mutated, "no_tests", "tests", "Updates tests.")
+
+
+def test_direct_claim_and_clause_boundaries(repo: Path) -> None:
+    text = (
+        "Fixes the delay reported by `telemetry_agent`. Without changing docs, this PR adds tests."
+    )
+    assert [(w.kind, w.subject) for w in check_pr(repo, "base", text).warnings] == [
+        ("no_tests", "tests")
+    ]
+
+
+def test_nested_path_and_deleted_extensionless_file(repo: Path) -> None:
+    (repo / "Loader").write_text("load")
+    _commit(repo)
+    (repo / "Loader").unlink()
+    (repo / "src/config.py").write_text("LIMIT = 1")
+    _commit(repo)
+    report = check_pr(repo, "HEAD^", "Updates `Loader`. Edits src/config.py.")
+    assert report.unmentioned_files == ()
+    assert [(w.kind, w.subject) for w in report.warnings] == [("missing", "Loader")]
+
+
+def test_non_python_constant_owns_stdlib_name(repo: Path) -> None:
+    (repo / "client.js").write_text("export const calendar = 12;")
+    _commit(repo)
+    (repo / "client.py").write_text("BUILD = 3")
+    _commit(repo)
+    assert check_pr(repo, "HEAD^", "Updates `calendar`.").warnings[0].kind == "untouched"
+
+
+def test_standalone_rust_test_body(repo: Path) -> None:
+    source = repo / "src/payment.rs"
+    code = '#[test]\nfn rounds() {\n    assert_eq!(3, 3);\n}\nfn payment() { println!("}"); }'
+    source.write_text(code)
+    _commit(repo)
+    source.write_text(code.replace("3, 3", "4, 4"))
+    _commit(repo)
+    assert not check_pr(repo, "HEAD^", "Updates tests.").warnings
+    source.write_text(source.read_text().replace("payment()", "amount()"))
+    _commit(repo)
+    assert check_pr(repo, "HEAD^", "Updates tests.").warnings[0].kind == "no_tests"

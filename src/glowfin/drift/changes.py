@@ -86,6 +86,11 @@ def _git(root: str | Path, *args: str) -> str:
     return result.stdout
 
 
+def repo_root(root: str | Path) -> Path:
+    """The top-level directory of the Git repository containing ``root``."""
+    return Path(_git(root, "rev-parse", "--show-toplevel").strip())
+
+
 def merge_base(root: str | Path, ref: str) -> str:
     """The commit on the old side of a three-dot diff."""
     return _git(root, "merge-base", "--", ref, "HEAD").strip()
@@ -118,11 +123,12 @@ def pr_changes(root: str | Path, base: str) -> list[ChangedFile]:
     if not diff:
         return []
 
-    # Git emits the NUL-separated raw records first, then one patch per record
-    # in the same order. Use the raw paths so spaces and quotes need no parsing.
+    # Git emits the NUL-separated raw records first, then patches in the same order.
+    # A typechange (e.g. file -> symlink) emits one raw "T" record and two patch sections
+    # (a delete of the old mode followed by an add of the new mode).
     raw, _, patches = diff.partition("\0\0")
     fields = iter(raw.split("\0"))
-    paths: list[tuple[str | None, str | None]] = []
+    records: list[tuple[str, str | None, str | None]] = []
     for header in fields:
         status = header.split()[-1][0]
         path = next(fields)
@@ -130,20 +136,25 @@ def pr_changes(root: str | Path, base: str) -> list[ChangedFile]:
         new_path = None if status == "D" else path
         if status == "R":
             new_path = next(fields)
-        paths.append((old_path, new_path))
+        records.append((status, old_path, new_path))
 
-    sections = patches.split("\ndiff --git ")
-    if len(sections) != len(paths):
+    sections = patches.split("\ndiff --git ") if patches else []
+    expected = sum(2 if status == "T" else 1 for status, _, _ in records)
+    if len(sections) != expected:
         raise ChangeError("Could not match changed files to their diffs.")
+    section_iter = iter(sections)
     changes = []
-    for (old_path, new_path), patch in zip(paths, sections, strict=True):
+    for status, old_path, new_path in records:
+        count = 2 if status == "T" else 1
         hunks = []
-        for line in patch.split("\n"):
-            match = HUNK_RE.match(line)
-            if match:
-                old = _line_range(match[1], match[2])
-                new = _line_range(match[3], match[4])
-                hunks.append((old, new))
+        for _ in range(count):
+            patch = next(section_iter)
+            for line in patch.split("\n"):
+                match = HUNK_RE.match(line)
+                if match:
+                    old = _line_range(match[1], match[2])
+                    new = _line_range(match[3], match[4])
+                    hunks.append((old, new))
         changes.append(ChangedFile(old_path, new_path, tuple(hunks)))
     return changes
 
