@@ -21,6 +21,9 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+      # Our C# parsing expects the syntax tree of 0.24 (see the test_csharp_* tests).
+      - dependency-name: "tree-sitter-c-sharp"
+        versions: [">=0.25"]
 
   - package-ecosystem: npm
     directory: /frontend
