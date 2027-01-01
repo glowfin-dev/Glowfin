@@ -69,7 +69,9 @@ _TARGET_FIRST_CLAIM = re.compile(
     re.I,
 )
 _NEGATED = re.compile(
-    r"\b(?:no|not|never|without|\w+n't|will|should|could|plan to|need to)\b", re.I
+    r"\b(?:no|not|never|without|\w+n['\u2019]t|will|should|could|"
+    r"plan to|need to|happy to|can)\b|\btodo\s*:",
+    re.I,
 )
 _NEGATIVE_ANSWER = re.compile(
     r"^\s*(?:\?|:\s*(?:no|n/a|none|nope|not\s+(?:yet|needed|applicable))\b)", re.I
@@ -139,7 +141,9 @@ _CLAUSE_BREAK = re.compile(
     r"by|via)\b",
     re.I,
 )
-_NON_LIST_COMMA = re.compile(r",\s*(?![\s,]|and\b|$)", re.I)
+_BACKTICKED_SPAN = re.compile(r"`[^`]+`")
+_LIST_LINK = re.compile(r"\s*(?:,\s*(?:(?:and|or)\s+)?|(?:and|or|to|with)\s+)", re.I)
+_FOLLOWED_BY_TEST = re.compile(r"\s+tests?\b", re.I)
 _HIDDEN_MARKUP_RE = re.compile(
     r"(?P<fence>^[ \t]*(?P<tick>`{3,}|~{3,}).*?(?:^[ \t]*(?P=tick)[ \t]*$|\Z))"
     r"|(?P<code>(`+)(?:(?!\4).)+?\4)"
@@ -258,7 +262,11 @@ def _unmentioned(changes: list[ChangedFile], text: str, files: set[str]) -> tupl
 
 
 def _names_at(
-    history: History, rev: str, ranges: dict[str, tuple[range, ...]], wanted: set[str]
+    history: History,
+    rev: str,
+    ranges: dict[str, tuple[range, ...]],
+    wanted: set[str],
+    renamed_paths: frozenset[str] = frozenset(),
 ) -> tuple[set[str], set[str], set[str], set[str]]:
     """Find names in the tree, touched names, callable/class definitions and non-Python names."""
     present: set[str] = set()
@@ -306,10 +314,13 @@ def _names_at(
                 defined_symbols.update(matches)
                 if matches and language != "python":
                     non_python_defs.update(matches)
-                if matches and any(
-                    lines.start <= definition.end_line and definition.start_line < lines.stop
-                    for lines in spans
-                    if lines
+                if matches and (
+                    path in renamed_paths
+                    or any(
+                        lines.start <= definition.end_line and definition.start_line < lines.stop
+                        for lines in spans
+                        if lines
+                    )
                 ):
                     touched.update(matches)
             sites = [(ref.line, ref.name) for ref in parsed.references]
@@ -318,10 +329,15 @@ def _names_at(
                 for ref in parsed.references
                 if ref.qualifier
             )
-            for lineno, name in sites + parsed.module_names:
+            for lineno, name in sites:
                 if name in wanted:
                     present.add(name)
                     if any(lineno in lines for lines in spans):
+                        touched.add(name)
+            for lineno, name in parsed.module_names:
+                if name in wanted:
+                    present.add(name)
+                    if path in renamed_paths or any(lineno in lines for lines in spans):
                         touched.add(name)
             if language != "python":
                 non_python_defs.update(
@@ -489,8 +505,17 @@ def _is_non_claim_mention(mention: Mention) -> bool:
     idx = text.find(f"`{shown}`", verb.end())
     if idx < 0:
         return True
-    between = re.sub(r"`[^`]*`", " ", text[verb.end() : idx])
-    return bool(_CLAUSE_BREAK.search(between) or _NON_LIST_COMMA.search(between))
+    if _FOLLOWED_BY_TEST.match(text[idx + len(f"`{shown}`") :]):
+        return True
+    spans = list(_BACKTICKED_SPAN.finditer(text, verb.end()))
+    pos = next((i for i, span in enumerate(spans) if span.start() == idx), -1)
+    if pos < 0:
+        return True
+    if pos == 0:
+        between = text[verb.end() : idx]
+        return bool(_CLAUSE_BREAK.search(between))
+    prev_end = spans[pos - 1].end()
+    return _LIST_LINK.fullmatch(text[prev_end:idx]) is None
 
 
 def check_pr(root: str | Path, base: str, description: str) -> PRReport:
@@ -524,15 +549,21 @@ def check_pr(root: str | Path, base: str, description: str) -> PRReport:
         if m.kind == "identifier" and not _is_non_claim_mention(m)
     ]
     wanted = {m.lookup for m in names}
-    present, touched, defined_symbols, non_python_defs = _names_at(history, "HEAD", new, wanted)
+    renamed_paths = frozenset(
+        c.new_path for c in changes if c.old_path and c.new_path and c.old_path != c.new_path
+    )
+    present, touched, defined_symbols, non_python_defs = _names_at(
+        history, "HEAD", new, wanted, renamed_paths
+    )
     removed: set[str] = set()
     if old and wanted:
         _, removed, _, old_non_python_defs = _names_at(history, base_sha, old, wanted)
         non_python_defs.update(old_non_python_defs)
 
-    # Recognise extensionless filenames from Git's own path sets (no hardcoded filename list).
+    # Recognise extensionless filenames and file stems from Git's own path sets (no hardcoded list).
     for path in files:
-        basename = PurePosixPath(path).name
+        pure = PurePosixPath(path)
+        basename = pure.name
         if "." not in basename and basename in wanted:
             if path in head:
                 present.add(basename)
@@ -541,6 +572,14 @@ def check_pr(root: str | Path, base: str, description: str) -> PRReport:
                 touched.add(basename)
             if path in old:
                 removed.add(basename)
+        stem = pure.stem
+        if stem != basename and stem in wanted:
+            if path in head:
+                present.add(stem)
+            if path in new:
+                touched.add(stem)
+            if path in old:
+                removed.add(stem)
 
     # Only filter Python builtins/stdlib when the PR touches Python and the name is not defined
     # in a non-Python file.

@@ -180,11 +180,15 @@ runs:
         scratch=$(mktemp -d)
         git -C "$repo" worktree add --detach --no-checkout "$scratch/pr" "$HEAD_SHA"
         trap 'git -C "$repo" worktree remove --force "$scratch/pr"; rm -f "$scratch/report"; rmdir "$scratch"' EXIT
-        "$GLOWFIN_PYTHON" -P -c 'import json, sys; sys.stdout.buffer.write((json.load(sys.stdin)["pull_request"]["body"] or "").encode("utf-8"))' < "$GITHUB_EVENT_PATH" |
-          glowfin check-pr "$base" --path "$scratch/pr" --description-file - > "$scratch/report"
-        echo '### PR description check' >> "$GITHUB_STEP_SUMMARY"
-        echo >> "$GITHUB_STEP_SUMMARY"
-        sed 's/^/    /' "$scratch/report" >> "$GITHUB_STEP_SUMMARY"
+        if "$GLOWFIN_PYTHON" -P -c 'import json, sys; sys.stdout.buffer.write((json.load(sys.stdin)["pull_request"]["body"] or "").encode("utf-8"))' < "$GITHUB_EVENT_PATH" |
+          glowfin check-pr "$base" --path "$scratch/pr" --description-file - > "$scratch/report"; then
+          echo '### PR description check' >> "$GITHUB_STEP_SUMMARY"
+          echo >> "$GITHUB_STEP_SUMMARY"
+          sed 's/^/    /' "$scratch/report" >> "$GITHUB_STEP_SUMMARY"
+        else
+          status=$?
+          echo "::notice::PR description check failed (exit $status); continuing."
+        fi
 
     - name: Restore the index, models and verdict cache
       if: inputs.llm == 'true'

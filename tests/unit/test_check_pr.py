@@ -535,3 +535,50 @@ def test_standalone_rust_test_body(repo: Path) -> None:
     source.write_text(source.read_text().replace("payment()", "amount()"))
     _commit(repo)
     assert check_pr(repo, "HEAD^", "Updates tests.").warnings[0].kind == "no_tests"
+
+
+def test_follow_on_names_and_test_suffix(repo: Path) -> None:
+    # Only check subsequent names in a list or directly after "to"/"with".
+    assert (
+        check_pr(repo, "base", "Update `load_config` to use the `missing_b` method.").warnings == ()
+    )
+    assert [
+        (w.kind, w.subject)
+        for w in check_pr(repo, "base", "Updates `load_config` to `missing_b`.").warnings
+    ] == [("missing", "missing_b")]
+    assert [
+        (w.kind, w.subject)
+        for w in check_pr(repo, "base", "Updates `load_config` with `missing_b`.").warnings
+    ] == [("missing", "missing_b")]
+    assert [
+        (w.kind, w.subject)
+        for w in check_pr(
+            repo, "base", "Updates `load_config`, `missing_b` and `missing_c`."
+        ).warnings
+    ] == [("missing", "missing_b"), ("missing", "missing_c")]
+    # Skip names directly followed by "test" or "tests".
+    assert check_pr(repo, "base", "Fixes `missing_foo` test.").warnings == ()
+    assert check_pr(repo, "base", "Fixes `missing_foo` tests.").warnings == ()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Happy to add tests.",
+        "I can add tests.",
+        "TODO: add tests.",
+        "I didn\u2019t add tests.",
+        "We didn\u2019t update the docs.",
+    ],
+)
+def test_ignores_willingness_todo_and_curly_apostrophe_negation(repo: Path, text: str) -> None:
+    assert check_pr(repo, "base", text).warnings == ()
+
+
+def test_moved_file_without_edits_and_added_script_stem(repo: Path) -> None:
+    _git(repo, "mv", "client.py", "network.py")
+    (repo / "tools").mkdir()
+    (repo / "tools/bench.py").write_text("print('bench')\n")
+    _commit(repo)
+    assert check_pr(repo, "HEAD^", "Moves `connect`.").warnings == ()
+    assert check_pr(repo, "HEAD^", "Adds the `bench` script.").warnings == ()

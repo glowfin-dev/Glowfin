@@ -183,6 +183,54 @@ def test_pr_description_skips_shallow_checkout_with_notice(
     assert report == ""
 
 
+def test_pr_description_failure_emits_notice_and_continues(
+    pull_request: tuple[Path, str, str], tmp_path: Path
+) -> None:
+    root, base, head = pull_request
+    bash = "bash"
+    if sys.platform == "win32":
+        bash = str(Path(os.environ["ProgramFiles"]) / "Git/bin/bash.exe")
+        if not Path(bash).exists():
+            pytest.skip("the action's script needs Git Bash")
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    stub = fake_bin / "glowfin"
+    stub.write_text("#!/usr/bin/env bash\nexit 2\n", encoding="utf-8")
+    stub.chmod(0o755)
+    action = (ROOT / "action.yml").read_text(encoding="utf-8")
+    step = action.split("    - name: Check pull request description\n")[1].split("    - name:")[0]
+    script = textwrap.dedent(step.split("      run: |\n")[1])
+    event = root / "event.json"
+    summary = root / "summary.md"
+    if summary.exists():
+        summary.unlink()
+    event.write_text(json.dumps({"pull_request": {"body": "Adds tests."}}))
+    env = {
+        **os.environ,
+        "PATH": str(fake_bin)
+        + os.pathsep
+        + str(Path(sys.executable).parent)
+        + os.pathsep
+        + os.environ["PATH"],
+        "GLOWFIN_PYTHON": sys.executable,
+        "REPO": str(root),
+        "BASE_SHA": base,
+        "HEAD_SHA": head,
+        "GITHUB_EVENT_PATH": str(event),
+        "GITHUB_STEP_SUMMARY": str(summary),
+    }
+    proc = subprocess.run(
+        [bash, "-eo", "pipefail", "-c", script],
+        cwd=root,
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert "::notice::PR description check failed (exit 2); continuing." in proc.stdout
+    assert not summary.exists()
+
+
 @needs_bash
 def test_githubs_merge_commit_is_compared_with_the_main_it_merged_into(
     pull_request: tuple[Path, str, str],
