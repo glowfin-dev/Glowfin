@@ -654,11 +654,8 @@ async def test_locate_issue_still_reads_text_with_links_and_pull_requests(
 # --- searching code ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(("limit", "expected"), [(None, 8), (3, 3), (20, 20)])
-async def test_search_code_returns_as_many_results_as_the_limit(
-    tmp_path: Path, limit: int | None, expected: int
-) -> None:
-    chunks = [
+def numbered_chunks() -> list[IndexChunk]:
+    return [
         IndexChunk(
             file_path=f"f{n}.py",
             symbol_name=f"f{n}",
@@ -674,6 +671,10 @@ async def test_search_code_returns_as_many_results_as_the_limit(
         for n in range(30)
     ]
 
+
+def searching_tools(tmp_path: Path, chunks: list[IndexChunk]) -> Tools:
+    """Tools whose search finds ``chunks``, ranked in the order given."""
+
     class Retriever:
         symbols = None
 
@@ -688,13 +689,37 @@ async def test_search_code_returns_as_many_results_as_the_limit(
         rerank_with_scores=lambda query, pool, top: [(c, 0.0) for c in pool[:top]]
     )
     state.precise_reranker = None  # type: ignore[attr-defined]
-    tools = Tools(engine_for(state, tmp_path / "alpha"))
+    return Tools(engine_for(state, tmp_path / "alpha"))
+
+
+@pytest.mark.parametrize(("limit", "expected"), [(None, 8), (3, 3), (20, 20)])
+async def test_search_code_returns_as_many_results_as_the_limit(
+    tmp_path: Path, limit: int | None, expected: int
+) -> None:
+    tools = searching_tools(tmp_path, numbered_chunks())
     args: dict[str, Any] = {"query": "what f does"}
     if limit is not None:
         args["limit"] = limit
     result = await tools.search_code(args, no_progress())
     assert result.data is not None
     assert len(result.data["results"]) == expected
+
+
+@pytest.mark.parametrize("limit", [8, 20])
+async def test_search_code_keeps_the_quoted_text_near_the_top(tmp_path: Path, limit: int) -> None:
+    chunks = numbered_chunks()
+    chunks[18].body = 'def f18(): raise ValueError("no such blueprint")'
+    tools = searching_tools(tmp_path, chunks)
+
+    result = await tools.search_code(
+        {"query": 'where is "no such blueprint" raised', "limit": limit}, no_progress()
+    )
+
+    assert result.data is not None
+    files = [r["file"] for r in result.data["results"]]
+    assert files[:3] == ["f0.py", "f18.py", "f1.py"]
+    assert files.count("f18.py") == 1
+    assert len(files) == limit
 
 
 # --- drift ------------------------------------------------------------------------------------

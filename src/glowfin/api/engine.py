@@ -399,7 +399,8 @@ async def retrieve_context(
     """
     retrieval = deepened(state.config.retrieval) if deep else state.config.retrieval
     config = state.config.model_copy(update={"retrieval": retrieval}) if deep else state.config
-    if results > retrieval.top_k_rerank:
+    usual = retrieval.top_k_rerank
+    if results > usual:
         retrieval = retrieval.model_copy(update={"top_k_rerank": results})
     # The project's own terms ("KCP", "CQ") are searched as the names they stand for.
     glossary = await asyncio.to_thread(state.glossary, repo_id)
@@ -417,7 +418,7 @@ async def retrieve_context(
     chunks: list[IndexChunk] = []
     if pool:
         chunks = await asyncio.to_thread(_rerank, state, query, pool, plan, retrieval)
-        chunks = _keep_exact_match(chunks, pool, plan, retrieval.top_k_rerank)
+        chunks = _keep_exact_match(chunks, pool, plan, retrieval.top_k_rerank, within=usual)
     if focus is not None:
         _, pinned = await asyncio.to_thread(focus_chunks, state, repo_id, focus)
         chunks = _merge_unique(pinned, chunks)[: max(retrieval.top_k_rerank, len(pinned))]
@@ -544,20 +545,28 @@ def _apply_prior(
 
 
 def _keep_exact_match(
-    chunks: list[IndexChunk], pool: list[IndexChunk], plan: QueryPlan, top_k: int
+    chunks: list[IndexChunk],
+    pool: list[IndexChunk],
+    plan: QueryPlan,
+    top_k: int,
+    within: int | None = None,
 ) -> list[IndexChunk]:
     """Make sure the code holding the question's exact text (``/federate``, a quoted message) is
     read, second after the best match.
 
     The rerankers read the start of each chunk, so a route registered halfway down a long
-    function scores low although it is the one line that answers the question.
+    function scores low although it is the one line that answers the question. ``within`` is how
+    many of the first ``chunks`` count as already showing the text (all of them when not given): a
+    longer list must not leave the match near its end.
     """
-    if not plan.literals or any(text in chunk.body for chunk in chunks for text in plan.literals):
+    top = chunks[:within]
+    if not plan.literals or any(text in chunk.body for chunk in top for text in plan.literals):
         return chunks
     hits = rank_literal_hits([c for c in pool if any(t in c.body for t in plan.literals)], plan)
     if not hits:
         return chunks
-    return [*chunks[:1], hits[0], *chunks[1:]][: max(top_k, 2)]
+    rest = [c for c in chunks[1:] if c.chunk_id != hits[0].chunk_id]
+    return [*chunks[:1], hits[0], *rest][: max(top_k, 2)]
 
 
 def _merge_unique(first: list[IndexChunk], rest: list[IndexChunk]) -> list[IndexChunk]:
