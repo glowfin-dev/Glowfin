@@ -76,6 +76,7 @@ from glowfin.generation.redact import redact_excerpts
 from glowfin.languages import CODE_SUFFIXES, any_suffix
 from glowfin.retrieval.router import is_test_path
 from glowfin.utils.files import OutsideRepoError, repo_file
+from glowfin.utils.lines import split_lines
 from glowfin.utils.logger import get_logger
 
 if TYPE_CHECKING:
@@ -291,6 +292,8 @@ def _value_reason(verdict: ValueVerdict, shown: str) -> str:
         )
     if verdict.supported:
         return f"`{shown}` defaults to `{code}` in the code."
+    if code == "<missing>":
+        return f"The docs say `{shown}` defaults to `{claim.value}`; not in values.yaml."
     return f"The docs say `{shown}` defaults to `{claim.value}`; the code sets `{code}`."
 
 
@@ -408,7 +411,9 @@ async def check_statements(
                 code_excerpt=evidence.text,
                 reason=_value_reason(verdict, shown),
                 kind="value",
-                suggestion=None if verdict.supported else evidence.value,
+                suggestion=(
+                    None if verdict.supported or evidence.value == "<missing>" else evidence.value
+                ),
                 subject=verdict.claim.key,
                 confidence=verdict.confidence,  # type: ignore[arg-type]
                 evidence={
@@ -733,7 +738,7 @@ def _uses_after(root: Path, file: str, start: int, end: int) -> list[ContextExce
     name holding it is specific (in a few lines of the file): what the code does with a flag
     it computes may be what the statement is about."""
     try:
-        lines = repo_file(root, file).read_text(encoding="utf-8", errors="replace").splitlines()
+        lines = split_lines(repo_file(root, file).read_text(encoding="utf-8", errors="replace"))
     except OSError:
         return []
     names = {m.group(1) for line in lines[start - 1 : end] if (m := _ASSIGNED_RE.match(line))}
@@ -767,8 +772,7 @@ async def _anchor_hits(store: Any, anchors: list[str]) -> tuple[list[IndexChunk]
 
 _SECTION_CHUNKS = 2
 _FILE_NAME_RE = re.compile(
-    r"(?<![\w/.-])((?:[\w.-]+/)*[\w-]+\."
-    rf"{any_suffix(CODE_SUFFIXES | {'scala'})})(?![\w/-])"
+    r"(?<![\w/.-])((?:[\w.-]+/)*[\w-]+\." rf"{any_suffix(CODE_SUFFIXES)})(?![\w/-])"
 )
 
 

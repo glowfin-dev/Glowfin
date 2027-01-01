@@ -72,6 +72,9 @@ def workspace(tmp_path_factory: pytest.TempPathFactory) -> Workspace:
     (root / "pkg").mkdir()
     (root / "scripts").mkdir()
     (root / "pyproject.toml").write_text(PYPROJECT)
+    (root / "t").mkdir()
+    (root / "t" / "basic.t").write_text("sub check_ball { return 1; }\n")
+    (root / "lib.pm").write_text("sub fetch_ball { return $ENV{ACK_PAGER}; }\n")
     (root / "pkg" / "cli.py").write_text(OLD_CLI)
     (root / "pkg" / "net.py").write_text(OTHER)
     (root / "scripts" / "run.sh").write_text("echo one\necho two\necho three\n")
@@ -79,6 +82,8 @@ def workspace(tmp_path_factory: pytest.TempPathFactory) -> Workspace:
     _git(root, "init", "-q", ".")
     _git(root, "add", "-A")
     _git(root, "commit", "-qm", "First version")
+    (root / "t" / "basic.t").write_text("1;\n")
+    (root / "lib.pm").write_text("1;\n")
     (root / "pkg" / "cli.py").write_text(NEW_CLI)
     (root / "pkg" / "net.py").write_text(OTHER.replace(", legacy_timeout=3", ""))
     _git(root, "mv", "scripts/run.sh", "scripts/start.sh")
@@ -110,6 +115,27 @@ def test_removed_function_with_its_rename(workspace: Workspace) -> None:
     assert _stale(workspace, "Call `old_helper()`.") == [
         ("identifier", "old_helper()", "new_helper()", "high")
     ]
+
+
+def test_removed_perl_test_helper(workspace: Workspace) -> None:
+    assert _stale(workspace, "Call `check_ball()`.") == [
+        ("identifier", "check_ball()", None, "low")
+    ]
+
+
+def test_perl_sub_defined_in_readme(workspace: Workspace) -> None:
+    text = "Call `check_ball()`.\n\n```perl\nsub check_ball { return 1; }\n```"
+    assert _stale(workspace, text) == []
+
+
+def test_removed_perl_sub(workspace: Workspace) -> None:
+    assert _stale(workspace, "Call `fetch_ball()`.") == [
+        ("identifier", "fetch_ball()", None, "high")
+    ]
+
+
+def test_removed_perl_env_read(workspace: Workspace) -> None:
+    assert _stale(workspace, "Set `ACK_PAGER`.") == [("env", "ACK_PAGER", None, "medium")]
 
 
 def test_removed_flag_and_env_var(workspace: Workspace) -> None:
@@ -289,6 +315,7 @@ def lingering(tmp_path_factory: pytest.TempPathFactory) -> Workspace:
             '    """Serve the dashboard."""\n\n\n@app.command()\ndef worker() -> None:\n'
             '    """Start a worker."""\n'
         ),
+        "jobs/pager.pl": "print $ENV{JOBS_PAGER};\n",
         "jobs/web.py": 'def serve_static(path):\n    """Serve a static file."""\n',
         "jobs/config.py": (
             "import os\n\nfrom pydantic import AliasChoices, Field\n"
@@ -299,7 +326,7 @@ def lingering(tmp_path_factory: pytest.TempPathFactory) -> Workspace:
             'MAX_JOBS = int(os.environ.get("JOBS_LIMIT_MAX_JOBS", "4"))\n'
         ),
         "Dockerfile": (
-            "FROM python:3.12\nENV JOBS_DATA_DIR=/data \\\n    JOBS_LIMIT_MAX_JOBS=8\n"
+            "FROM python:3.12\nENV JOBS_PAGER=less\nENV JOBS_DATA_DIR=/data \\\n    JOBS_LIMIT_MAX_JOBS=8\n"
             'CMD ["jobs", "serve"]\n'
         ),
         "compose.yaml": "services:\n  jobs:\n    environment:\n      - JOBS_DATA_DIR=/data\n",
@@ -310,6 +337,7 @@ def lingering(tmp_path_factory: pytest.TempPathFactory) -> Workspace:
     _git(root, "init", "-q", ".")
     _git(root, "add", "-A")
     _git(root, "commit", "-qm", "First version")
+    (root / "jobs/pager.pl").write_text("print $ENV{JOBS_PAGER_NEW};\n")
     cli = root / "jobs/cli.py"
     cli.write_text(cli.read_text().replace("def serve(", "def server("))
     config = root / "jobs/config.py"
@@ -348,6 +376,11 @@ def test_a_variable_no_longer_read_is_stale_though_the_dockerfile_sets_it(
     assert found.evidence.read_from_env
     assert found.evidence.before[0][0] == "jobs/config.py"  # the old read, not the Dockerfile
     assert "no longer reads" in found.reason
+
+
+def test_removed_perl_env_read_still_set_in_dockerfile(lingering: Workspace) -> None:
+    ((kind, name, _, confidence),) = _stale(lingering, "Set `JOBS_PAGER`.")
+    assert (kind, name, confidence) == ("env", "JOBS_PAGER", "medium")
 
 
 def test_variables_still_read_or_derived_from_a_prefix_are_fine(lingering: Workspace) -> None:
@@ -448,3 +481,125 @@ def test_relative_parent_path_skips_subproject_root_option() -> None:
     stmt = Statement("web/docs/a.md", 1, "See `../shared/config.py`.")
     mention = Mention(stmt, "path", "../shared/config.py", "../shared/config.py")
     assert _path_options(mention, tree) == ["web/shared/config.py"]
+
+
+def _derived_env_workspace(root: Path, filename: str, before: str, after: str) -> Workspace:
+    source = root / filename
+    source.write_text(before)
+    _git(root, "init", "-q", ".")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "Read the environment variable directly")
+    source.write_text(after)
+    _git(root, "commit", "-qam", "Switch to a settings library")
+    return Workspace.open(root)
+
+
+def test_click_derives_a_variable_still_set_in_the_dockerfile(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "jobs"\n\n[project.scripts]\njobs = "cli:main"\n'
+    )
+    (tmp_path / "Dockerfile").write_text("FROM python:3.12\nENV JOBS_DATA_DIR=/data\n")
+    workspace = _derived_env_workspace(
+        tmp_path,
+        "cli.py",
+        'import os\n\ndef main():\n    print(os.getenv("JOBS_DATA_DIR"))\n',
+        "import click\n\n"
+        '@click.command(context_settings=dict(auto_envvar_prefix="JOBS"))\n'
+        '@click.option("--data-dir")\n'
+        "def main(data_dir):\n    print(data_dir)\n",
+    )
+    assert _stale(workspace, "Set `JOBS_DATA_DIR`.") == []
+
+
+def test_derived_env_with_prefix(tmp_path: Path) -> None:
+    workspace = _derived_env_workspace(
+        tmp_path,
+        "settings.py",
+        'import os\n\ndata_dir = os.getenv("JOBS_DATA_DIR")\n',
+        "from pydantic_settings import BaseSettings, SettingsConfigDict\n\n"
+        "class Jobs(BaseSettings):\n"
+        '    model_config = SettingsConfigDict(env_prefix="JOBS_")\n'
+        "    data_dir: str\n",
+    )
+    assert _stale(workspace, "Set `JOBS_DATA_DIR`.") == []
+
+
+def test_derived_env_without_prefix(tmp_path: Path) -> None:
+    workspace = _derived_env_workspace(
+        tmp_path,
+        "settings.py",
+        'import os\n\ndatabase_url = os.getenv("DATABASE_URL")\n',
+        "from pydantic_settings import BaseSettings\n\n"
+        "class Settings(BaseSettings):\n"
+        "    database_url: str\n",
+    )
+    assert _stale(workspace, "Set `DATABASE_URL`.") == []
+
+
+def test_derived_env_with_viper(tmp_path: Path) -> None:
+    workspace = _derived_env_workspace(
+        tmp_path,
+        "server.go",
+        'package main\n\nimport "os"\n\nvar addr = os.Getenv("JOBS_LISTEN_ADDR")\n',
+        'package main\n\nimport "github.com/spf13/viper"\n\n'
+        "func address() string {\n"
+        '    viper.SetEnvPrefix("JOBS")\n'
+        "    viper.AutomaticEnv()\n"
+        '    return viper.GetString("listen_addr")\n}\n',
+    )
+    assert _stale(workspace, "Set `JOBS_LISTEN_ADDR`.") == []
+
+
+def test_derived_env_with_removed_field_is_stale(tmp_path: Path) -> None:
+    workspace = _derived_env_workspace(
+        tmp_path,
+        "settings.py",
+        'import os\n\ndata_dir = os.getenv("JOBS_DATA_DIR")\n',
+        "from pydantic_settings import BaseSettings, SettingsConfigDict\n\n"
+        "class Jobs(BaseSettings):\n"
+        '    model_config = SettingsConfigDict(env_prefix="JOBS_")\n'
+        "    port: int\n",
+    )
+    (found,) = _stale(workspace, "Set `JOBS_DATA_DIR`.")
+    assert found[:2] == ("env", "JOBS_DATA_DIR")
+
+
+@pytest.mark.parametrize(
+    ("name", "before", "after"),
+    [
+        pytest.param(
+            "DATABASE_URL",
+            'database_url = os.getenv("DATABASE_URL")',
+            'database_url = os.getenv("DB_URL")',
+            id="renamed-environment-variable",
+        ),
+        pytest.param(
+            "MAX_RETRIES",
+            "MAX_RETRIES = 3",
+            "def fetch(max_retries: int):\n    pass",
+            id="function-parameter",
+        ),
+        pytest.param(
+            "DATA_PATH",
+            '    data_path: str = os.getenv("DATA_PATH", ".")',
+            "    # data_path was removed",
+            id="comment",
+        ),
+        pytest.param(
+            "DATA_PATH",
+            '    data_path: str = os.getenv("DATA_PATH", ".")',
+            '    data_path: str = Field(validation_alias="STORAGE")',
+            id="changed-validation-alias",
+        ),
+    ],
+)
+def test_stale_despite_matching_name(tmp_path: Path, name: str, before: str, after: str) -> None:
+    settings = (
+        "import os\nfrom pydantic import Field\nfrom pydantic_settings import BaseSettings\n\n"
+        "class Settings(BaseSettings):\n    port: int\n"
+    )
+    workspace = _derived_env_workspace(
+        tmp_path, "settings.py", settings + before + "\n", settings + after + "\n"
+    )
+    (found,) = _stale(workspace, f"Set `{name}`.")
+    assert found[:2] == ("env", name)

@@ -130,8 +130,12 @@ class IndexConfig(BaseModel):
             "sql",
             "dart",
             "perl",
+            "julia",
             "lua",
             "solidity",
+            "scala",
+            "zig",
+            "elixir",
         ]
     )
     # Also index docs, configuration and build files (README, docs/, pyproject.toml, Dockerfile,
@@ -223,7 +227,7 @@ Editor = Literal["vscode", "cursor", "windsurf", "zed", "idea", "pycharm", "subl
 class LinksConfig(BaseModel):
     """Link format for repositories whose host name does not identify the forge."""
 
-    forge: Literal["github", "gitlab", "bitbucket", "gitea"] | None = None
+    forge: Literal["github", "gitlab", "bitbucket", "gitea", "azure"] | None = None
 
     @field_validator("forge", mode="before")
     @classmethod

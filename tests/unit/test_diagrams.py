@@ -76,6 +76,8 @@ def test_explains_names_it_cannot_draw(table: SymbolTable) -> None:
         find_definition(table, "missing")
     with pytest.raises(DiagramError, match="isn't in the index"):
         find_definition(table, "nowhere.py:3")
+    with pytest.raises(DiagramError, match="isn't in the index"):
+        find_definition(table, r"C:\shop\cart.py:20")
     with pytest.raises(DiagramError, match="No function, class or method is defined"):
         find_definition(table, "app/util.py:4")  # the blank line between two functions
 
@@ -189,6 +191,26 @@ def test_overloads_are_drawn_as_one_definition(tmp_path: Path) -> None:
     assert "TypeAdapter.toJson" not in names
     assert any("2 overloads" in note for note in drawing.notes)
     assert not any("Nothing in the index calls it" in note for note in drawing.notes)
+
+
+def test_a_scala_type_and_its_companion_are_drawn_as_one_definition(tmp_path: Path) -> None:
+    parser, chunker = TreeSitterParser(), SemanticChunker(merge_tokens=0, min_tokens=1)
+    store = SymbolStore("repo", tmp_path)
+    source = (
+        "trait Shape\n"
+        "object Shape {\n  def apply(n: Int): Shape = build(n)\n}\n"
+        "object Maker {\n  def build(n: Int) = n\n}\n"
+        "object App {\n  def run() = Shape(1)\n}\n"
+    )
+    parsed = parser.parse_file("Shape.scala", source, "scala")
+    store.replace_files([file_symbols(parsed, chunker.chunk_file(parsed))])
+    table = store.load()
+
+    focus = find_definition(table, "Shape")
+    assert (focus.kind, focus.start) == ("trait", 1)
+    names = {n.name: n.role for n in call_flow(table, focus).nodes}
+    assert names["App.run"] == "caller"
+    assert "Maker.build" in names  # called from the object
 
 
 def test_dart_diagram_distinguishes_class_and_unnamed_constructor() -> None:

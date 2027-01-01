@@ -9,6 +9,7 @@ import pytest
 from glowfin.drift.docset import (
     DocRole,
     DocRules,
+    DriftConfigError,
     Tree,
     classify,
     glob_matches,
@@ -106,6 +107,41 @@ def test_findings_dismissed_in_the_repository(tmp_path: Path) -> None:
     assert repo_dismissals(tmp_path) == {"0123456789abcdef": ""}  # a list: no reasons
     (tmp_path / ".glowfin.toml").unlink()
     assert repo_dismissals(tmp_path) == {}
+
+
+@pytest.mark.parametrize("key", ["exclude", "include"])
+def test_one_pattern_written_as_a_string_works_like_a_list(tmp_path: Path, key: str) -> None:
+    (tmp_path / ".glowfin.toml").write_text(
+        f'[drift]\n{key} = "docs/legacy/**"\n', encoding="utf-8"
+    )
+
+    rules = DocRules.load(tmp_path)
+
+    pattern = ("docs/legacy/**",)
+    assert getattr(rules, key) == pattern
+    expected = DocRole.EXCLUDED if key == "exclude" else DocRole.CURRENT
+    assert classify("docs/legacy/old.md", rules=rules).role is expected
+
+
+@pytest.mark.parametrize(
+    "body,key",
+    [
+        ('roles = ["guide"]', "roles"),
+        ('dismissed = "abc"', "dismissed"),
+        ("exclude = 5", "exclude"),
+        ("include = 5", "include"),
+    ],
+)
+def test_a_wrong_drift_value_names_the_key_and_the_file(
+    tmp_path: Path, body: str, key: str
+) -> None:
+    (tmp_path / ".glowfin.toml").write_text(f"[drift]\n{body}\n", encoding="utf-8")
+
+    with pytest.raises(DriftConfigError) as raised:
+        DocRules.load(tmp_path)
+
+    assert key in str(raised.value)
+    assert ".glowfin.toml" in str(raised.value)
 
 
 def test_a_broken_config_changes_nothing(tmp_path: Path) -> None:
@@ -256,3 +292,14 @@ def test_folders_above_the_instructions_still_count(path: str, role: DocRole) ->
 )
 def test_each_double_star_is_zero_or_more_folders(pattern: str, path: str, matches: bool) -> None:
     assert glob_matches(path, pattern) is matches
+
+
+def test_a_dismissed_list_of_tables_names_dismissed(tmp_path: Path) -> None:
+    (tmp_path / ".glowfin.toml").write_text(
+        '[[drift.dismissed]]\nid = "0123456789abcdef"\n', encoding="utf-8"
+    )
+
+    with pytest.raises(DriftConfigError) as raised:
+        DocRules.load(tmp_path)
+
+    assert "dismissed" in str(raised.value)

@@ -475,6 +475,7 @@ def explain(
     state = _Engine().get()
     record = _common.resolve_repo(repo, state.metadata, index=index_offer(state))
     _check_ready(record)
+    path = _common.repo_path(record, path)
     focus = Focus(path, int(line))
     name, _ = focus_chunks(state, record.id, focus)
     if name is None:

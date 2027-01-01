@@ -27,8 +27,9 @@ def is_url(text: str) -> bool:
 
 
 def _key_from_web(web_url: str) -> str:
-    """``https://github.com:443/psf/requests`` -> ``github.com/psf/requests``."""
-    rest = web_url.split("://", 1)[1].lower()
+    """``https://github.com:443/psf/requests`` -> ``github.com/psf/requests``. Azure DevOps'
+    ``project/_git/repo`` becomes ``project/repo``."""
+    rest = web_url.split("://", 1)[1].lower().replace("/_git/", "/")
     host, sep, path = rest.partition("/")
     if host.startswith("["):  # IPv6 address: [::1]:3000
         end = host.find("]")

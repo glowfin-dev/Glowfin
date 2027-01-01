@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from glowfin.ingestion.chunker import SemanticChunker
 from glowfin.ingestion.documents import parse_document
 from glowfin.ingestion.parser import TreeSitterParser
@@ -67,6 +69,134 @@ def test_lua_and_rake_calls_stay_in_their_language() -> None:
     assert table.resolve(rake) == defs[1]
 
 
+def test_elixir_local_and_qualified_calls_resolve_to_module_functions() -> None:
+    parsed = TreeSitterParser().parse_file(
+        "lib/greeter.ex",
+        "defmodule MyApp.Greeter do\n"
+        "  def greet(name) do\n"
+        "    helper(name)\n"
+        "    MyApp.Greeter.helper(name)\n"
+        "  end\n"
+        "\n"
+        "  def helper(value), do: value\n"
+        "end\n",
+        "elixir",
+    )
+    facts = file_symbols(parsed, [])
+    table = SymbolTable(facts.defs, facts.refs, [])
+    helper = next(d for d in facts.defs if d.name == "helper")
+    helper_refs = [r for r in facts.refs if r.name == "helper"]
+    assert len(helper_refs) == 2
+    assert all(table.resolve(ref) == helper for ref in helper_refs)
+
+
+def test_elixir_calls_follow_aliases_imports_and_the_own_module() -> None:
+    files = {
+        "lib/helpers.ex": (
+            "defmodule MyApp.Helpers do\n"
+            "  def format(x), do: x\n"
+            "  def helper(x), do: x\n"
+            "end\n"
+            "defmodule MyApp.Other do\n"
+            "  def reject(list, fun), do: list\n"
+            "  def to_string(x), do: x\n"
+            "end\n"
+        ),
+        "lib/alpha.ex": "defmodule MyApp.Alpha do\n  def value, do: 1\nend\n",
+        "lib/beta.ex": "defmodule MyApp.Beta do\n  def value, do: 2\nend\n",
+        "lib/calls.ex": (
+            "defmodule MyApp.Calls do\n"
+            "  alias MyApp.Helpers\n"
+            "  alias MyApp.Helpers, as: H\n"
+            "  alias MyApp.{Alpha, Beta}\n"
+            "  import MyApp.Helpers\n"
+            "\n"
+            "  def helper(x), do: x\n"
+            "\n"
+            "  def run(list) do\n"
+            "    Enum.reject(list, fn x -> x end)\n"
+            "    Helpers.format(list)\n"
+            "    H.format(list)\n"
+            "    MyApp.Helpers.format(list)\n"
+            "    format(list)\n"
+            "    Alpha.value()\n"
+            "    Beta.value()\n"
+            "    helper(list)\n"
+            "    __MODULE__.helper(list)\n"
+            "    to_string(list)\n"
+            "    missing(list)\n"
+            "  end\n"
+            "end\n"
+        ),
+    }
+    parser = TreeSitterParser()
+    defs: list[DefRow] = []
+    refs: list[RefRow] = []
+    imports: list[tuple[str, str, str, str]] = []
+    for path, source in files.items():
+        facts = file_symbols(parser.parse_file(path, source, "elixir"), [])
+        defs += facts.defs
+        refs += facts.refs
+        imports += [(path, name, module, original) for name, module, original in facts.imports]
+    table = SymbolTable(defs, refs, imports)
+    resolved = {(r.qualifier, r.name): table.resolve(r) for r in refs if r.file == "lib/calls.ex"}
+    assert resolved[("Enum", "reject")] is None
+    assert resolved[("Helpers", "format")].qualified_name == "MyApp.Helpers.format"  # type: ignore[union-attr]
+    assert resolved[("H", "format")].qualified_name == "MyApp.Helpers.format"  # type: ignore[union-attr]
+    assert resolved[("MyApp.Helpers", "format")].qualified_name == "MyApp.Helpers.format"  # type: ignore[union-attr]
+    assert resolved[("", "format")].qualified_name == "MyApp.Helpers.format"  # type: ignore[union-attr]
+    assert resolved[("Alpha", "value")].qualified_name == "MyApp.Alpha.value"  # type: ignore[union-attr]
+    assert resolved[("Beta", "value")].qualified_name == "MyApp.Beta.value"  # type: ignore[union-attr]
+    assert resolved[("", "helper")].qualified_name == "MyApp.Calls.helper"  # type: ignore[union-attr]
+    assert resolved[("__MODULE__", "helper")].qualified_name == "MyApp.Calls.helper"  # type: ignore[union-attr]
+    assert resolved[("", "to_string")] is None
+    assert resolved[("", "missing")] is None
+
+
+def test_elixir_macro_and_function_with_same_name_take_the_first_in_the_module() -> None:
+    files = {
+        "lib/ecto.ex": (
+            "defmodule MyApp.Ecto do\n"
+            "  defmacro from(query) do\n"
+            "    query\n"
+            "  end\n"
+            "\n"
+            "  def from(query) do\n"
+            "    query\n"
+            "  end\n"
+            "\n"
+            "  def run(query) do\n"
+            "    from(query)\n"
+            "  end\n"
+            "end\n"
+        ),
+        "lib/ecto_extra.ex": ("defmodule MyApp.Ecto do\n  def from(query), do: query\nend\n"),
+        "lib/caller.ex": (
+            "defmodule MyApp.Caller do\n"
+            "  def run(query) do\n"
+            "    MyApp.Ecto.from(query)\n"
+            "  end\n"
+            "end\n"
+        ),
+    }
+    parser = TreeSitterParser()
+    defs: list[DefRow] = []
+    refs: list[RefRow] = []
+    for path, source in files.items():
+        facts = file_symbols(parser.parse_file(path, source, "elixir"), [])
+        defs += facts.defs
+        refs += facts.refs
+    table = SymbolTable(defs, refs, [])
+
+    first = min(
+        (d for d in defs if d.file == "lib/ecto.ex" and d.name == "from"), key=lambda d: d.start
+    )
+    local = next(r for r in refs if r.file == "lib/ecto.ex" and r.name == "from")
+    assert table.resolve(local) == first
+    external = next(r for r in refs if r.file == "lib/caller.ex" and r.name == "from")
+    assert table.resolve(external) is None
+
+
 def test_calls_resolve_through_imports_and_the_same_file(tmp_path: Path) -> None:
     table = _table(tmp_path)
     assert table.resolve(_ref(table, "pkg/service.py", "Store")).file == "pkg/store.py"  # type: ignore[arg-type,union-attr]
@@ -88,6 +218,152 @@ def test_calls_never_resolve_into_another_language(tmp_path: Path) -> None:
     table = _table(tmp_path)
     assert table.resolve(_ref(table, "web/view.ts", "serve")) is None  # type: ignore[arg-type]
     assert ("web/view.ts", "pkg/service.py") not in table.file_edges()
+
+
+def test_lua_calls_resolve_through_require(tmp_path: Path) -> None:
+    files = {
+        "app/util.lua": "local M = {}\nfunction M.helper()\n  return 1\nend\nreturn M\n",
+        "app/other.lua": "local M = {}\nfunction M.helper()\n  return 2\nend\nreturn M\n",
+        "lua/app/deep.lua": "local M = {}\nfunction M.helper()\n  return 3\nend\nreturn M\n",
+        "spec/upgrade_helpers.lua": (
+            "local M = {}\nfunction M.helper()\n  return 4\nend\nreturn M\n"
+        ),
+        "main.lua": (
+            'local util = require("app.util")\n'
+            'local other = require("app.other")\n'
+            'local helpers = require "spec/upgrade_helpers"\n'
+            "\n"
+            "function run()\n"
+            "  return util.helper() + other.helper() + helpers.helper()\n"
+            "end\n"
+        ),
+    }
+    parser, chunker = TreeSitterParser(), SemanticChunker(merge_tokens=0, min_tokens=1)
+    store = SymbolStore("repo", tmp_path)
+    facts = []
+    for path, source in files.items():
+        parsed = parser.parse_file(path, source, "lua")
+        facts.append(file_symbols(parsed, chunker.chunk_file(parsed)))
+    store.replace_files(facts)
+    table = store.load()
+
+    # `helper` is defined in four files; the require is what says which one a call means.
+    calls = {r.qualifier: r for r in table.refs if r.file == "main.lua" and r.name == "helper"}
+    assert table.resolve(calls["util"]).file == "app/util.lua"  # type: ignore[union-attr]
+    assert table.resolve(calls["other"]).file == "app/other.lua"  # type: ignore[union-attr]
+    # A module named by path (`require "spec/upgrade_helpers"`) resolves to its file too.
+    assert table.resolve(calls["helpers"]).file == "spec/upgrade_helpers.lua"  # type: ignore[union-attr]
+    # Neovim-style layout: the module also lives under `lua/`.
+    assert table.imported_files("app.deep", "", "main.lua") == {"lua/app/deep.lua"}
+    assert table.imported_files("socket", "", "main.lua") is None
+
+
+def test_lua_require_picks_the_definition_matching_the_object() -> None:
+    # One required file defines the name twice (`ltn12.sink.table` beside
+    # `ltn12.source.table`); the object called on picks between them.
+    table = SymbolTable(
+        [
+            _d("ltn12.lua", "table", "function", "ltn12.sink"),
+            _d("ltn12.lua", "table", "function", "ltn12.source"),
+        ],
+        [
+            _r("main.lua", "table", "ltn12.sink"),
+            _r("main.lua", "table", "ltn12.source"),
+        ],
+        [("main.lua", "ltn12", "ltn12", "")],
+    )
+    assert _resolved(table, table.refs[0]) == "ltn12.lua:ltn12.sink.table"
+    assert _resolved(table, table.refs[1]) == "ltn12.lua:ltn12.source.table"
+
+
+def test_lua_folder_module_includes_the_other_files_in_its_folder() -> None:
+    # `wibox.layout.fixed` is a folder module: `horizontal` lives in the
+    # sibling file, not in `init.lua`, and is found when `init.lua` has no match.
+    table = SymbolTable(
+        [
+            _d("wibox/layout/fixed/init.lua", "new", "function", "fixed"),
+            _d("wibox/layout/fixed/horizontal.lua", "horizontal", "function", "fixed"),
+            _d("wibox/layout/fixed/vertical.lua", "vertical", "function", "fixed"),
+            _d("elsewhere/horizontal.lua", "horizontal", "function", "fixed"),
+        ],
+        [_r("main.lua", "horizontal", "fixed")],
+        [("main.lua", "fixed", "wibox.layout.fixed", "")],
+    )
+    assert table.module_files("wibox.layout.fixed", "main.lua") == ["wibox/layout/fixed/init.lua"]
+    assert _resolved(table, table.refs[0]) == "wibox/layout/fixed/horizontal.lua:fixed.horizontal"
+
+
+def test_lua_call_below_a_folder_module_is_linked() -> None:
+    # `local wibox = require("wibox")`, then `wibox.layout.fixed.horizontal()`:
+    # the require links only `wibox/init.lua`; the call looks below its
+    # folder only because that file has no match.
+    table = SymbolTable(
+        [
+            _d("wibox/init.lua", "new", "function", "wibox"),
+            _d("wibox/layout/fixed/horizontal.lua", "horizontal", "function", "fixed"),
+            _d("elsewhere/horizontal.lua", "horizontal", "function", "fixed"),
+        ],
+        [_r("main.lua", "horizontal", "wibox.layout.fixed")],
+        [("main.lua", "wibox", "wibox", "")],
+    )
+    assert table.imported_files("wibox", "", "main.lua") == {"wibox/init.lua"}
+    assert _resolved(table, table.refs[0]) == "wibox/layout/fixed/horizontal.lua:fixed.horizontal"
+
+
+def test_lua_call_to_a_definition_in_the_calling_file_wins_over_the_required_one() -> None:
+    # `local M = require("base.widget")` and `function M.draw()` in this file:
+    # the one-letter object name still means the definition here.
+    table = SymbolTable(
+        [
+            _d("screen.lua", "draw", "function", "M"),
+            _d("base/widget.lua", "draw", "function", "M"),
+        ],
+        [_r("screen.lua", "draw", "M")],
+        [("screen.lua", "M", "base.widget", "")],
+    )
+    assert _resolved(table, table.refs[0]) == "screen.lua:M.draw"
+
+
+def test_lua_and_python_imports_of_one_module_do_not_share_a_cache_entry() -> None:
+    # With both `config.lua` and `config.py` in the repo, each language's
+    # import of `config` must find its own file.
+    table = SymbolTable(
+        [_d("config.lua", "run"), _d("config.py", "run")],
+        [],
+        [("main.lua", "config", "config", ""), ("main.py", "config", "config", "")],
+    )
+    assert table.module_files("config", "main.lua") == ["config.lua"]
+    assert table.module_files("config", "main.py") == ["config.py"]
+    assert table.imported_files("config", "", "main.lua") == {"config.lua"}
+    assert table.imported_files("config", "", "main.py") == {"config.py"}
+
+
+def test_lua_call_uses_the_definition_in_the_calling_file_first() -> None:
+    # `local socket = require("socket.core")` beside `function socket.connect_any()`
+    # in this file: a call here means the definition here.
+    table = SymbolTable(
+        [
+            _d("driver.lua", "connect_any", "function", "socket"),
+            _d("socket/core.lua", "connect_any", "function", "socket"),
+        ],
+        [_r("driver.lua", "connect_any", "socket")],
+        [("driver.lua", "socket", "socket.core", "")],
+    )
+    assert _resolved(table, table.refs[0]) == "driver.lua:socket.connect_any"
+
+
+def test_the_object_pick_for_imported_files_is_lua_only() -> None:
+    # In Go, `config.Validate(nil)` must not take the object-matching pick
+    # inside the imported package's files.
+    table = SymbolTable(
+        [
+            _d("config/config.go", "Validate", "method", "Config"),
+            _d("config/config.go", "Validate", "method", "Other"),
+        ],
+        [_r("main.go", "Validate", "config")],
+        [("main.go", "config", "example.com/app/config", "")],
+    )
+    assert _resolved(table, table.refs[0]) is None
 
 
 def test_objective_c_calls_only_resolve_to_objective_c_definitions() -> None:
@@ -898,6 +1174,60 @@ def test_lookup_finds_a_method_even_with_a_dotted_heading() -> None:
     assert table.lookup("Flask.run") == [method]
 
 
+def test_julia_calls_link_only_to_their_module_and_types_keep_their_calls() -> None:
+    length = DefRow("src/foo.jl", "length", "Base", "function", 1, 1, None)
+    parse = DefRow("src/text.jl", "parse", "", "function", 1, 3, None)
+    helper = DefRow("src/demo.jl", "helper", "Demo", "function", 5, 7, None)
+    foo = DefRow("src/types.jl", "Foo", "", "struct", 1, 4, None)
+    ctor = DefRow("src/types.jl", "Foo", "", "function", 6, 6, None)
+    table = SymbolTable([length, parse, helper, foo, ctor], [], [])
+    # Plain `length(x)` is not `Base.length(f::Foo)`, and `JSON.parse(x)` is not this
+    # repository's `parse`; only a matching module qualifier links.
+    assert table.resolve(RefRow("src/foo.jl", None, "length", "", 10)) is None
+    assert table.resolve(RefRow("src/foo.jl", None, "length", "Base", 10)) == length
+    assert table.resolve(RefRow("src/text.jl", None, "parse", "JSON", 5)) is None
+    assert table.resolve(RefRow("src/demo.jl", None, "helper", "Demo", 20)) == helper
+    # `Foo(1)` constructs the type, even though an outer constructor shares its name.
+    assert table.resolve(RefRow("src/types.jl", None, "Foo", "", 12)) == foo
+
+
+def test_julia_own_module_definitions_link_without_the_module_name() -> None:
+    module = DefRow("src/HTTP.jl", "HTTP", "", "module", 1, 30, None)
+    response = DefRow("src/http/Types.jl", "Response", "", "struct", 1, 4, None)
+    parentcols = DefRow("src/DataFrames.jl", "parentcols", "", "function", 40, 45, None)
+    frames = DefRow("src/DataFrames.jl", "DataFrames", "", "module", 1, 90, None)
+    helper = DefRow("src/HTTP.jl", "serve", "HTTP", "function", 10, 20, None)
+    copy = DefRow("src/base.jl", "copy", "Base", "function", 1, 3, None)
+    table = SymbolTable([module, response, parentcols, frames, helper, copy], [], [])
+    # `module HTTP` includes Types.jl, which never names the module: `HTTP.Response`
+    # still reaches the type defined there without a module, and a plain call from
+    # the included file reaches the main file's `HTTP.serve`.
+    assert table.resolve(RefRow("src/HTTP.jl", None, "Response", "HTTP", 25)) == response
+    assert table.resolve(RefRow("src/DataFrames.jl", None, "DataFrames", "", 95)) == frames
+    assert table.resolve(RefRow("src/http/Types.jl", None, "serve", "", 8)) == helper
+    assert table.resolve(RefRow("src/use.jl", None, "parentcols", "DataFrames", 3)) == parentcols
+    # Inside `Base.copy(a) = copy(a.map)`, the plain `copy` is not the method itself:
+    # `Base` here is a qualifier, not a `module` block in this repository.
+    assert table.resolve(RefRow("src/base.jl", None, "copy", "", 2)) is None
+
+
+def test_julia_bare_calls_reach_only_own_or_main_module_definitions() -> None:
+    http = DefRow("src/HTTP.jl", "HTTP", "", "module", 1, 30, None)
+    serve = DefRow("src/HTTP.jl", "serve", "HTTP", "function", 10, 20, None)
+    websockets = DefRow("WebSockets/WebSockets.jl", "WebSockets", "", "module", 1, 30, None)
+    isready = DefRow("WebSockets/WebSockets.jl", "isready", "WebSockets", "function", 5, 7, None)
+    testselect = DefRow("test/Select.jl", "TestSelect", "", "module", 1, 30, None)
+    fun = DefRow("test/Select.jl", "fun", "TestSelect", "function", 5, 7, None)
+    table = SymbolTable([http, serve, websockets, isready, testselect, fun], [], [])
+    # From a file in the HTTP package (which defines no module itself), a bare call
+    # reaches the package's main module HTTP, not WebSockets or a test module.
+    assert table.resolve(RefRow("src/http/Types.jl", None, "serve", "", 8)) == serve
+    assert table.resolve(RefRow("src/http/Types.jl", None, "isready", "", 8)) is None
+    assert table.resolve(RefRow("test/other.jl", None, "fun", "", 8)) is None
+    # A file that defines its own module reaches that module's definitions.
+    assert table.resolve(RefRow("test/Select.jl", None, "fun", "", 9)) == fun
+
+
 def test_lookup_puts_the_exact_full_name_first() -> None:
     other = DefRow("lib/Mojo/Server/PSGI.pm", "run", "Mojo.Server.PSGI", "function", 1, 3, None)
     exact = DefRow(
@@ -906,6 +1236,15 @@ def test_lookup_puts_the_exact_full_name_first() -> None:
     table = SymbolTable([other, exact], [], [])
     # Both match the last container part; the exact full name comes first.
     assert table.lookup("Mojolicious::Command::psgi::run") == [exact, other]
+
+
+def test_julia_bare_calls_do_not_reach_qualified_definitions_under_own_module() -> None:
+    tables = DefRow("test/tables.jl", "TestTables", "", "module", 1, 30, None)
+    size = DefRow("test/tables.jl", "size", "TestTables.Base", "function", 5, 7, None)
+    table = SymbolTable([tables, size], [], [])
+    # `TestTables.Base` starts with this file's module name, but `Base` is a
+    # qualifier, not a module block: `size(df)` here is not that method.
+    assert table.resolve(RefRow("test/tables.jl", None, "size", "", 12)) is None
 
 
 def test_solidity_calls_link_only_to_a_known_contract() -> None:
@@ -953,3 +1292,529 @@ contract Bottom is Left, Right {
     assert calls["Left.f"] == ["Top.f"]
     assert calls["Bottom.f"] == ["Left.f"]  # the parent both bases share comes last
     assert calls["Bottom.g"] == ["Right.g", "Left.f", "Top.f"]
+
+
+def _scala_table(tmp_path: Path, files: dict[str, str]) -> SymbolTable:
+    parser, chunker = TreeSitterParser(), SemanticChunker(merge_tokens=0, min_tokens=1)
+    store = SymbolStore("repo", tmp_path)
+    parsed = [
+        parser.parse_file(path, source, "java" if path.endswith(".java") else "scala")
+        for path, source in files.items()
+    ]
+    store.replace_files([file_symbols(p, chunker.chunk_file(p)) for p in parsed])
+    return store.load()
+
+
+def test_scala_calls_resolve_across_files(tmp_path: Path) -> None:
+    table = _scala_table(
+        tmp_path,
+        {
+            "src/acme/core/User.scala": (
+                "package acme.core\n"
+                "case class User(name: String)\n"
+                "object User {\n"
+                "  def parse(s: String): User = new User(s)\n"
+                "}\n"
+            ),
+            "src/other/User.scala": "package other\nclass User\n",
+            "src/acme/app/Main.scala": (
+                "package acme.app\n"
+                "import acme.core.User\n"
+                "import scala.concurrent.Future\n"
+                "object Main {\n"
+                '  def make() = User("a")\n'
+                '  def read() = User.parse("a")\n'
+                "  def wait() = Future(1)\n"
+                "  def all() = make()\n"
+                "}\n"
+            ),
+            "src/other/Future.scala": "package other\nclass Future\n",
+        },
+    )
+    main = "src/acme/app/Main.scala"
+
+    def target(name: str) -> tuple[str, str] | None:
+        found = table.resolve(_ref(table, main, name))  # type: ignore[arg-type]
+        return (found.file, found.qualified_name) if found else None
+
+    # The import decides which User, and its companion object doesn't make it ambiguous.
+    assert target("User") == ("src/acme/core/User.scala", "User")
+    assert target("parse") == ("src/acme/core/User.scala", "User.parse")
+    assert target("make") == (main, "Main.make")
+    assert target("Future") is None  # the standard library's
+
+
+def test_scala_standard_methods_are_not_linked_to_a_lone_definition(tmp_path: Path) -> None:
+    table = _scala_table(
+        tmp_path,
+        {
+            "Settings.scala": "class Settings {\n  def getOrElse(k: String) = k\n}\n",
+            "a.sc": 'def f(o: Option[Int]) = o.getOrElse("x")\n',
+            "b.sc": 'def g(settings: Settings) = settings.getOrElse("x")\n',
+        },
+    )
+    assert table.resolve(_ref(table, "a.sc", "getOrElse")) is None  # type: ignore[arg-type]
+    found = table.resolve(_ref(table, "b.sc", "getOrElse"))  # type: ignore[arg-type]
+    assert found is not None and found.file == "Settings.scala"
+
+
+def test_scala_local_functions_are_only_visible_where_they_are(tmp_path: Path) -> None:
+    table = _scala_table(
+        tmp_path,
+        {
+            "a.scala": (
+                "object A {\n"
+                "  def spawn() = {\n"
+                "    def convert(x: Int) = x\n"
+                "    convert(1)\n"
+                "  }\n"
+                "}\n"
+            ),
+            "b.scala": "object B {\n  def go(path: Path) = path.convert(1)\n}\n",
+            "c.scala": "object C {\n  def go(convert: Int => Int) = convert(1)\n}\n",
+        },
+    )
+    found = table.resolve(_ref(table, "a.scala", "convert"))  # type: ignore[arg-type]
+    assert found is not None and found.qualified_name == "A.spawn.convert"
+    assert table.resolve(_ref(table, "b.scala", "convert")) is None  # type: ignore[arg-type]
+    assert table.resolve(_ref(table, "c.scala", "convert")) is None  # type: ignore[arg-type]
+
+
+FEN = "core/src/main/scala/format/Fen.scala"
+SCALA_PACKAGES = {
+    FEN: (
+        "package chess\npackage format\n"
+        "object FullFen {\n  def clean(s: String) = s\n}\n"
+        "class Reader\n"
+    ),
+    "core/src/main/scala/other.scala": "package other\nclass Reader\nclass FullFen\n",
+    "core/src/main/scala/syntax.scala": (
+        "package chess\npackage object syntax {\n  def show(s: String) = s\n}\n"
+    ),
+    "core/src/main/scala/concurrent/Future.scala": "package chess.concurrent\nclass Future\n",
+    "core/src/main/java/chess/Clock.java": "package chess;\nclass Clock { static void tick() {} }\n",
+}
+
+
+@pytest.mark.parametrize(
+    ("header", "call", "expected"),
+    [
+        ("import chess.format.FullFen", "FullFen.clean(s)", f"{FEN}:FullFen.clean"),
+        ("import chess.format.Reader", "new Reader(s)", f"{FEN}:Reader"),
+        ("import chess.format.{Reader => R}", "new R(s)", None),  # a known limit
+        ("import chess.format.{FullFen => Full}", "Full.clean(s)", f"{FEN}:FullFen.clean"),
+        ("import chess.format.FullFen.clean", "clean(s)", f"{FEN}:FullFen.clean"),
+        ("package chess\nimport format.Reader", "new Reader(s)", f"{FEN}:Reader"),
+        ("package chess.app\nimport format.Reader", "new Reader(s)", None),  # not in `chess`
+        ("import other.Reader", "new Reader(s)", "core/src/main/scala/other.scala:Reader"),
+        ("import chess.syntax.show", "show(s)", "core/src/main/scala/syntax.scala:syntax.show"),
+        ("import chess.Clock", "Clock.tick()", "core/src/main/java/chess/Clock.java:Clock.tick"),
+        # The standard library's, though a folder here is called `scala/concurrent`.
+        ("import scala.concurrent.Future", "new Future(s)", None),
+        ("package chess\nimport scala.concurrent.Future", "new Future(s)", None),
+    ],
+)
+def test_scala_imports_follow_packages_not_folders(
+    tmp_path: Path, header: str, call: str, expected: str | None
+) -> None:
+    source = f"{header}\nobject Main {{\n  def go(s: String) = {call}\n}}\n"
+    table = _scala_table(tmp_path, {**SCALA_PACKAGES, "app/Main.scala": source})
+    (ref,) = (r for r in table.refs if r.file == "app/Main.scala")
+    found = table.resolve(ref)
+    assert (found and f"{found.file}:{found.qualified_name}") == expected
+
+
+@pytest.mark.parametrize("companion_first", [False, True])
+@pytest.mark.parametrize(
+    "written", ["class Fen", "trait Fen", "enum Fen:\n  case A", "opaque type Fen = String"]
+)
+def test_scala_types_and_their_companion_objects_are_one_definition(
+    tmp_path: Path, written: str, companion_first: bool
+) -> None:
+    parts = [written, "object Fen:\n  def apply(s: String): Fen = make(s)"]
+    if companion_first:
+        parts.reverse()
+    files = {
+        "Fen.scala": "package chess\n" + "\n".join(parts) + "\n",
+        "app/Main.scala": "package chess\nobject Main:\n  def go(s: String) = Fen(s)\n",
+    }
+    table = _scala_table(tmp_path, files)
+    found = table.resolve(_ref(table, "app/Main.scala", "Fen"))  # type: ignore[arg-type]
+    assert found is not None and (found.file, found.start) == ("Fen.scala", 2)
+    # Another type of that name, in another file, is still another definition.
+    table = _scala_table(tmp_path, {"other/Fen.scala": "package other\ntrait Fen\n"})
+    assert table.resolve(_ref(table, "app/Main.scala", "Fen")) is None  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    ("files", "source", "expected"),
+    [
+        # Every Scala file has a `Left`, so another one must be in scope.
+        ({"a.scala": "package a\nobject Ior {\n  class Left\n}\n"}, "package b", None),
+        ({"a.scala": "package a\nobject Ior {\n  class Left\n}\n"}, "package a", None),
+        ({"a.scala": "package a\nclass Left\n"}, "package b", None),
+        ({"a.scala": "package a\nclass Left\n"}, "", None),
+        ({"a/Left.java": "package a;\nclass Left {}\n"}, "package b", None),
+        # In scope: the same package, its package object, an import or the same file.
+        ({"a.scala": "package a\nclass Left\n"}, "package a", "a.scala:Left"),
+        ({"a.scala": "class Left\n"}, "", "a.scala:Left"),
+        ({"a/Left.java": "package a;\nclass Left {}\n"}, "package a", "a/Left.java:Left"),
+        (
+            {"a.scala": "package object a {\n  def Left(n: Int) = n\n}\n"},
+            "package a",
+            "a.scala:a.Left",
+        ),
+        ({"a.scala": "package a\nclass Left\n"}, "import a.Left", "a.scala:Left"),
+        (
+            {"a.scala": "package a\nobject Ior {\n  class Left\n}\n"},
+            "import a.Ior.Left",
+            "a.scala:Ior.Left",
+        ),
+        ({}, "object Ior {\n  class Left\n}", "app/Main.scala:Ior.Left"),
+    ],
+)
+def test_scala_standard_names_only_link_to_what_is_in_scope(
+    tmp_path: Path, files: dict[str, str], source: str, expected: str | None
+) -> None:
+    main = f"{source}\nobject Main {{\n  def go() = Left(1)\n}}\n"
+    table = _scala_table(tmp_path, {**files, "app/Main.scala": main})
+    found = table.resolve(_ref(table, "app/Main.scala", "Left"))  # type: ignore[arg-type]
+    assert (found and f"{found.file}:{found.qualified_name}") == expected
+
+
+def test_scala_names_of_the_project_link_from_any_package(tmp_path: Path) -> None:
+    files = {
+        "a.scala": "package a\nclass Ior\n",
+        "b.scala": "package b\nobject Main {\n  def go() = Ior(1)\n}\n",
+    }
+    table = _scala_table(tmp_path, files)
+    found = table.resolve(_ref(table, "b.scala", "Ior"))  # type: ignore[arg-type]
+    assert found is not None and found.file == "a.scala"
+
+
+def test_scala_types_with_a_companion_object_are_ranked_by_their_uses(tmp_path: Path) -> None:
+    files = {
+        "Form.scala": (
+            "package data\ntrait Form\nobject Form {\n  def single(s: String): Form = make(s)\n}\n"
+        ),
+        "app/Main.scala": (
+            "package app\nimport data.Form\n"
+            'object Main {\n  def a() = Form.single("a")\n  def b() = Form.single("b")\n}\n'
+        ),
+    }
+    incoming = _scala_table(tmp_path, files).incoming()
+    assert incoming[("Form.scala", 2)] == 2  # the trait, which stands for both
+
+
+def test_java_imports_scala_code_by_package(tmp_path: Path) -> None:
+    java = "import chess.format.FullFen;\nclass App { void go() { FullFen.clean(s); } }\n"
+    table = _scala_table(tmp_path, {**SCALA_PACKAGES, "app/App.java": java})
+    found = table.resolve(_ref(table, "app/App.java", "clean"))  # type: ignore[arg-type]
+    assert found is not None and found.file == FEN
+
+
+def test_scala_packages_are_replaced_and_deleted_with_their_file(tmp_path: Path) -> None:
+    _scala_table(tmp_path, {"a.scala": "package old\nclass A\n", "b.scala": "package b\nclass B\n"})
+    table = _scala_table(tmp_path, {"a.scala": "package a\nclass A\n"})
+    assert table.imported_files("old", "A", "c.scala") is None
+    assert table.imported_files("a", "A", "c.scala") == {"a.scala"}
+    store = SymbolStore("repo", tmp_path)
+    store.delete_files(["a.scala"])
+    assert store.load().imported_files("a", "A", "c.scala") is None
+    assert store.load().imported_files("b", "B", "c.scala") == {"b.scala"}
+    store.reset()
+    assert store.load().imported_files("b", "B", "c.scala") is None
+
+
+def _zig_table(tmp_path: Path, files: dict[str, str]) -> SymbolTable:
+    parser, chunker = TreeSitterParser(), SemanticChunker(merge_tokens=0, min_tokens=1)
+    store = SymbolStore("repo", tmp_path)
+    facts = []
+    for path, source in files.items():
+        language = "python" if path.endswith(".py") else "zig"
+        parsed = parser.parse_file(path, source, language)
+        facts.append(file_symbols(parsed, chunker.chunk_file(parsed)))
+    store.replace_files(facts)
+    return store.load()
+
+
+def _zig_calls(table: SymbolTable, file: str) -> list[tuple[str, str | None]]:
+    out = []
+    for ref in sorted((r for r in table.refs if r.file == file), key=lambda r: r.line):
+        target = table.resolve(ref)
+        found = f"{target.file}:{target.qualified_name}" if target else None
+        out.append((ref.name, found))
+    return out
+
+
+def test_zig_calls_stay_in_zig(tmp_path: Path) -> None:
+    table = _zig_table(
+        tmp_path,
+        {
+            "src/main.zig": "fn run() void {\n    parse();\n    load_config();\n}\n",
+            "src/parse.zig": "pub fn parse() void {}\n",
+            "tools/config.py": "def load_config():\n    pass\n",
+        },
+    )
+
+    assert _zig_calls(table, "src/main.zig") == [
+        ("parse", "src/parse.zig:parse"),
+        ("load_config", None),
+    ]
+
+
+def test_zig_calls_follow_imports_and_aliases(tmp_path: Path) -> None:
+    main = """\
+fn run() !void {
+    try std.testing.expectEqual(1, 1);
+    try expectEqual(2, 2);
+    _ = Uri.parse("a");
+    _ = lib.Server.start();
+    _ = Server.start();
+}
+
+const std = @import("std");
+const testing = std.testing;
+const expectEqual = testing.expectEqual;
+const Uri = @import("net/Uri.zig");
+const lib = @import("net/lib.zig");
+const Server = lib.Server;
+"""
+    table = _zig_table(
+        tmp_path,
+        {
+            "src/main.zig": main,
+            "src/check.zig": "pub fn expectEqual(a: u8, b: u8) void {}\n",
+            "src/other.zig": "pub fn parse(s: []const u8) void {}\n",
+            "src/net/Uri.zig": "pub fn parse(s: []const u8) void {}\n",
+            "src/net/lib.zig": 'pub const Server = @import("server.zig").Server;\n',
+            "src/net/server.zig": "pub const Server = struct {\n    pub fn start() void {}\n};\n",
+        },
+    )
+
+    assert _zig_calls(table, "src/main.zig") == [
+        ("expectEqual", None),
+        ("expectEqual", None),
+        ("parse", "src/net/Uri.zig:parse"),
+        ("start", "src/net/server.zig:Server.start"),
+        ("start", "src/net/server.zig:Server.start"),
+    ]
+
+
+def test_zig_short_calls_need_a_written_type(tmp_path: Path) -> None:
+    main = """\
+const std = @import("std");
+const List = @import("list.zig").List;
+
+const Holder = struct {
+    items: List = .init(),
+};
+
+fn run() !void {
+    const a: List = .init();
+    const b: std.ArrayList(u8) = .init();
+    var c: ?*List = try .init();
+    c = .init();
+}
+"""
+    table = _zig_table(
+        tmp_path,
+        {
+            "src/main.zig": main,
+            "src/list.zig": "pub const List = struct {\n    pub fn init() List {}\n};\n",
+        },
+    )
+
+    assert _zig_calls(table, "src/main.zig") == [
+        ("init", "src/list.zig:List.init"),
+        ("init", "src/list.zig:List.init"),
+        ("ArrayList", None),
+        ("init", None),  # the standard library's type
+        ("init", "src/list.zig:List.init"),
+    ]
+
+
+def test_zig_values_from_the_standard_library_are_outside_code(tmp_path: Path) -> None:
+    main = """\
+const std = @import("std");
+const log = std.log.scoped(.server);
+
+fn run() void {
+    log.debug("start", .{});
+}
+"""
+    table = _zig_table(tmp_path, {"main.zig": main, "u.zig": "pub fn debug() void {}\n"})
+
+    assert ("debug", None) in _zig_calls(table, "main.zig")
+
+
+def test_zig_short_call_before_orelse(tmp_path: Path) -> None:
+    main = """\
+const T = struct {
+    fn init() ?T {}
+};
+
+fn run() void {
+    const t: T = .init() orelse return;
+}
+"""
+    table = _zig_table(tmp_path, {"main.zig": main})
+
+    assert _zig_calls(table, "main.zig") == [("init", "main.zig:T.init")]
+
+
+def test_zig_short_call_in_return_uses_the_return_type(tmp_path: Path) -> None:
+    main = """\
+const T = struct {
+    fn init() T {}
+};
+
+fn make() !T {
+    return try .init();
+}
+"""
+    table = _zig_table(tmp_path, {"main.zig": main})
+
+    assert _zig_calls(table, "main.zig") == [("init", "main.zig:T.init")]
+
+
+def test_zig_standard_library_value_inside_a_function(tmp_path: Path) -> None:
+    main = """\
+const std = @import("std");
+
+fn run() void {
+    const log = std.log.scoped(.server);
+    log.debug("start", .{});
+}
+
+fn other(log: Logger) void {
+    log.debug();
+}
+"""
+    table = _zig_table(tmp_path, {"main.zig": main, "u.zig": "pub fn debug() void {}\n"})
+
+    calls = _zig_calls(table, "main.zig")
+    assert calls.count(("debug", "u.zig:debug")) == 1  # only `other`, whose `log` is its own
+
+
+def test_zig_standard_library_function_returning_a_project_type(tmp_path: Path) -> None:
+    main = """\
+const std = @import("std");
+const Config = @import("Config.zig");
+
+fn run() void {
+    const parsed = std.json.parseFromSliceLeaky(Config, gpa, text, .{});
+    parsed.validate();
+}
+"""
+    table = _zig_table(tmp_path, {"main.zig": main, "Config.zig": "pub fn validate() void {}\n"})
+
+    assert ("validate", "Config.zig:validate") in _zig_calls(table, "main.zig")
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "var list: std.ArrayList(u8) = .empty;\n    list.append(1);",
+        "const list: ?*std.ArrayList(u8) = null;\n    list.append(1);",
+        "var list = try std.ArrayList(u8).initCapacity(gpa, 1);\n    list.append(1);",
+        "const list = std.thing() catch return;\n    list.append(1);",
+        "const list = std.thing() orelse return;\n    list.append(1);",
+        "var list: List = .empty;\n    list.append(1);",
+    ],
+)
+def test_zig_calls_on_standard_library_variables_are_outside_code(
+    tmp_path: Path, body: str
+) -> None:
+    main = f"""\
+const std = @import("std");
+const List = std.ArrayList(u8);
+
+fn run() void {{
+    {body}
+}}
+"""
+    table = _zig_table(tmp_path, {"main.zig": main, "u.zig": "pub fn append() void {}\n"})
+
+    assert ("append", "u.zig:append") not in _zig_calls(table, "main.zig")
+
+
+def test_zig_calls_on_standard_library_parameters_and_globals(tmp_path: Path) -> None:
+    main = """\
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+var list: std.ArrayList(u8) = .empty;
+
+fn run(a: std.mem.Allocator, b: Allocator, own: Own) void {
+    a.free(x);
+    b.free(x);
+    list.free(x);
+    own.free(x);
+}
+"""
+    table = _zig_table(tmp_path, {"main.zig": main, "u.zig": "pub fn free() void {}\n"})
+
+    calls = _zig_calls(table, "main.zig")
+    assert calls.count(("free", "u.zig:free")) == 1  # only `own`, a type of the project
+
+
+def test_zig_elements_of_a_standard_library_list_keep_their_calls(tmp_path: Path) -> None:
+    main = """\
+const std = @import("std");
+
+fn run(items: std.ArrayList(Item)) void {
+    items.check();
+    items.items[0].check();
+}
+"""
+    table = _zig_table(tmp_path, {"main.zig": main, "u.zig": "pub fn check() void {}\n"})
+
+    assert _zig_calls(table, "main.zig").count(("check", "u.zig:check")) == 1
+
+
+def test_zig_a_type_from_a_package_does_not_make_a_value_the_projects(tmp_path: Path) -> None:
+    main = """\
+const std = @import("std");
+const gobject = @import("gobject");
+
+fn run() void {
+    var value = std.mem.zeroes(gobject.Value);
+    value.init();
+}
+"""
+    table = _zig_table(tmp_path, {"main.zig": main, "u.zig": "pub fn init() void {}\n"})
+
+    assert ("init", "u.zig:init") not in _zig_calls(table, "main.zig")
+
+
+def test_a_bare_import_of_a_stdlib_module_is_pythons_own() -> None:
+    defs = [
+        DefRow("pkg/logging.py", "setup", "", "function", 1, 2, "p"),
+        DefRow("pkg/app.py", "run", "", "function", 1, 2, "p"),
+    ]
+    imports = [("pkg/app.py", "logging", "logging", "")]
+    table = SymbolTable(defs, [], imports)
+
+    assert table._outside("logging", "pkg/app.py") is True
+
+
+def test_a_stdlib_name_shipped_at_the_repository_root_stays_inside() -> None:
+    defs = [
+        DefRow("logging.py", "setup", "", "function", 1, 2, "p"),
+        DefRow("app.py", "run", "", "function", 1, 2, "p"),
+    ]
+    imports = [("app.py", "logging", "logging", "")]
+    table = SymbolTable(defs, [], imports)
+
+    assert table._outside("logging", "app.py") is False
+
+
+def test_a_package_of_the_stdlib_name_at_the_root_stays_inside() -> None:
+    defs = [
+        DefRow("csv/reader.py", "read", "", "function", 1, 2, "p"),
+        DefRow("app.py", "run", "", "function", 1, 2, "p"),
+    ]
+    imports = [("app.py", "csv", "csv", "")]
+    table = SymbolTable(defs, [], imports)
+
+    assert table._outside("csv", "app.py") is False

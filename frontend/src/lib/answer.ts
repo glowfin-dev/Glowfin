@@ -235,6 +235,12 @@ export function permalink(
       end !== start ? `:${end}` : ""
     }`;
   }
+  if (repo.forge === "azure") {
+    // The selection stops before column 1 of `lineEnd`.
+    return `${repo.web_url}?path=/${file}&version=GC${
+      repo.head_sha
+    }&line=${start}&lineEnd=${end + 1}&lineStartColumn=1&lineEndColumn=1`;
+  }
   const blob = repo.forge === "gitea" ? "src/commit" : "blob";
   return `${repo.web_url}/${blob}/${repo.head_sha}/${file}#L${start}${
     end !== start ? `-L${end}` : ""

@@ -9,6 +9,7 @@ none with ``--no-llm``).
 from __future__ import annotations
 
 import asyncio
+import codecs
 import json
 import sys
 from pathlib import Path
@@ -115,6 +116,9 @@ def diagram(
     table = SymbolStore(record.id, config.data_dir).load()
     try:
         if target:
+            file, _, line = target.rpartition(":")
+            if file and line.isdigit():
+                target = f"{_common.repo_path(record, file)}:{line}"
             drawing = call_flow(table, find_definition(table, target), depth=depth)
         else:
             repo_map = RepoMap.load(repomap_path(config.data_dir, record.id))
@@ -352,6 +356,16 @@ def _print_tour(data: dict[str, Any], link: Callable[[str, int], str]) -> None:
 # --- issue ---------------------------------------------------------------------------------------
 
 
+def _read_stdin() -> str:
+    """Read piped text, whatever its encoding."""
+    data = sys.stdin.buffer.read()
+    if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        text = data.decode("utf-16", errors="replace")
+    else:
+        text = data.decode("utf-8-sig", errors="replace")
+    return text
+
+
 @app.command(rich_help_panel=EXPLORE)
 def issue(
     issue: str = typer.Argument(
@@ -372,8 +386,6 @@ def issue(
     Uses the issue's stack traces, the names and files it mentions and its text, with no LLM.
     A link is fetched with the GitHub CLI when it is installed, else with GITHUB_TOKEN.
     """
-    import sys
-
     from glowfin.explore.issues import (
         IssueFetchError,
         fetch_issue,
@@ -389,7 +401,7 @@ def issue(
         raise typer.Exit(2)
     if out is not None and not json_out:
         (out,) = _common.prepare_outputs(out)
-    text = sys.stdin.read() if issue == "-" else issue
+    text = _read_stdin() if issue == "-" else issue
     if not text.strip():
         err.print("[red]The issue is empty.[/red]")
         raise typer.Exit(2)

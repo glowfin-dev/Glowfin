@@ -195,6 +195,7 @@ async def _drift_report(
     exclude = (baseline.resolve(),) if baseline is not None else ()
     if no_llm and repo is None:
         from glowfin.config import get_config
+        from glowfin.drift.docset import DriftConfigError
         from glowfin.drift.runner import OfflineState, detect_drift
         from glowfin.storage.metadata import RepoRecord
 
@@ -204,9 +205,13 @@ async def _drift_report(
             raise typer.Exit(1)
         record = RepoRecord(id="offline", name=root.name, source=str(root))
         with err.status("Checking the docs ..."):
-            run = await detect_drift(
-                OfflineState(get_config(), root), record, llm=None, exclude=exclude
-            )
+            try:
+                run = await detect_drift(
+                    OfflineState(get_config(), root), record, llm=None, exclude=exclude
+                )
+            except DriftConfigError as exc:
+                err.print(f"[red]{escape(str(exc))}[/red]")
+                raise typer.Exit(1) from None
         from glowfin.drift.docset import repo_dismissals
 
         reporter = DriftReporter(
@@ -227,6 +232,7 @@ async def _drift_report(
         build_state,
         run_drift,
     )
+    from glowfin.drift.docset import DriftConfigError
 
     state = build_state()
     if repo is not None:
@@ -246,7 +252,7 @@ async def _drift_report(
             reporter = await run_drift(
                 state, record, use_llm=not no_llm, progress=progress, exclude=exclude
             )
-        except (IndexOutdatedError, LLMUnavailableError) as exc:
+        except (DriftConfigError, IndexOutdatedError, LLMUnavailableError) as exc:
             err.print(f"[red]{escape(str(exc))}[/red]")
             raise typer.Exit(1) from None
     if reporter.usage and reporter.usage.get("calls"):

@@ -19,9 +19,18 @@ ROOT = Path(__file__).parents[2]
 @pytest.mark.parametrize("action", ["action.yml", "bot/action.yml"])
 def test_python_never_imports_from_the_checked_out_repository(action: str) -> None:
     text = (ROOT / action).read_text(encoding="utf-8")
-    calls = re.findall(r'(?:"\$GLOWFIN_PYTHON"|\bpython3?) -.*', text)
+    calls = re.findall(r'(?:\"\$GLOWFIN_PYTHON\"|\bpython3?) -.*', text)
     assert calls
-    assert [c for c in calls if not c.startswith('"$GLOWFIN_PYTHON" -P ')] == []
+    assert [c for c in calls if not c.startswith('\"$GLOWFIN_PYTHON\" -P ')] == []
+
+
+def test_action_auto_base_ref_handles_merge_commits_and_fallbacks() -> None:
+    """Case 7: --changed-since auto picks the right base for a PR checkout."""
+    text = (ROOT / "action.yml").read_text(encoding="utf-8")
+    assert 'git -C "$INPUT_PATH" rev-parse --verify --quiet "HEAD^2"' in text
+    assert 'since="$PR_BASE_SHA"' in text
+    assert 'GITHUB_BASE_REF' in text
+    assert 'origin/$GITHUB_BASE_REF' in text
 
 
 @pytest.mark.parametrize(
@@ -124,6 +133,20 @@ def test_other_checkouts_are_compared_with_the_events_base_commit(
     # The pull request's branch, whose last commit is a merge too: its HEAD^1 is its own work.
     _git(root, "merge", "-q", "--no-edit", "main")
     assert _since(root, base, _git(root, "rev-parse", "HEAD")) == base
+
+
+@needs_bash
+def test_a_forks_own_main_is_not_taken_for_the_branch_to_compare_with(
+    pull_request: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, base, head = pull_request
+    monkeypatch.setenv("GITHUB_BASE_REF", "main")
+    _git(root, "checkout", "-q", "pr")
+    _git(root, "update-ref", "refs/remotes/origin/main", "main")
+    assert _since(root, base, head) == "origin/main"
+    # A clone of a fork whose own main is the pull request.
+    _git(root, "update-ref", "refs/remotes/origin/main", head)
+    assert _since(root, base, head) == base
 
 
 @needs_bash

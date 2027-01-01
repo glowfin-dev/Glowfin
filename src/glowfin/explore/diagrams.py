@@ -38,7 +38,7 @@ NON_CODE_KINDS = frozenset(
 )
 # Call sites scanned for the callers of one name; beyond this the name is too generic to follow.
 _MAX_CALLER_REFS = 3000
-_LOCATION_RE = re.compile(r"^(?P<file>[^:]+):(?P<line>\d+)$")
+_LOCATION_RE = re.compile(r"^(?P<file>.+):(?P<line>\d+)$")
 
 # Node colours: the app's palette (focus purple, callers blue, the rest neutral).
 _STYLES = {

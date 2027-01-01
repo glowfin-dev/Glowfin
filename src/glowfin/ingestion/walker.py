@@ -25,6 +25,7 @@ from git import Git, GitError
 
 from glowfin.languages import EXTENSION_LANGUAGES
 from glowfin.utils.ignore import IGNORE_FILE, IgnoreFilter
+from glowfin.utils.lines import split_lines
 from glowfin.utils.logger import get_logger
 
 logger = get_logger("ingestion.walker")
@@ -184,7 +185,7 @@ class GitWalker:
             logger.debug("Skipping binary file: %s", abs_path)
             return None
         text = data.decode("utf-8", errors="replace")
-        if language != "notebook" and any(len(line) > MAX_LINE_CHARS for line in text.splitlines()):
+        if language != "notebook" and any(len(line) > MAX_LINE_CHARS for line in split_lines(text)):
             logger.debug("Skipping minified/generated file: %s", abs_path)
             return None
         return text

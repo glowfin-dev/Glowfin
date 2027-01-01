@@ -43,7 +43,7 @@ MIN_PRIORITY = 2
 _GENERIC_FOLDERS = frozenset(
     "src lib libs docs doc test tests testdata util utils internal pkg common core main scripts "
     "examples example tools build dist vendor third_party crates packages modules assets static "
-    "public website site bin include source sources java kotlin python resources".split()
+    "public website site bin include source sources java kotlin scala python resources".split()
 )
 _WORD_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]+")
 _VERSION_RE = re.compile(r"\b(?:v?\d+\.\d+(?:\.\d+)*|(?:19|20)\d\d)\b")

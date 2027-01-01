@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -139,6 +140,26 @@ def test_resolve_alternative_onnx_file() -> None:
     assert full.max_length == registry.EMBEDDER.max_length
     assert full.onnx_file == "onnx/model.onnx"
     assert registry.fingerprint(full) != registry.fingerprint(registry.EMBEDDER)
+
+
+@pytest.mark.parametrize("spec", [registry.EMBEDDER, registry.GTE_EMBEDDER], ids=lambda s: s.name)
+def test_resolve_known_model_pinned_to_its_own_commit(spec: registry.ModelSpec) -> None:
+    name = f"{spec.name}@{spec.revision}"
+    assert registry.resolve(name, "embedder") == replace(spec, name=name)
+
+
+def test_resolve_pin_changes_only_the_revision_of_a_known_model() -> None:
+    name = f"{registry.GTE_EMBEDDER.name}@abc123"
+    assert registry.resolve(name, "embedder") == replace(
+        registry.GTE_EMBEDDER, name=name, revision="abc123"
+    )
+
+
+def test_resolve_pinned_known_model_with_another_onnx_file() -> None:
+    name = f"{registry.EMBEDDER.name}@abc123#onnx/model.onnx"
+    assert registry.resolve(name, "embedder") == replace(
+        registry.EMBEDDER, name=name, revision="abc123", onnx_file="onnx/model.onnx"
+    )
 
 
 def test_embedder_cls_pooling_takes_the_first_token(tokenizer_files: dict[str, Path]) -> None:

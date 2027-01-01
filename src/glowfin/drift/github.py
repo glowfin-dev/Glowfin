@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any
 
 from glowfin.drift.findings import DriftFinding, at_least
+from glowfin.utils.lines import split_lines
 
 FIX_MARKER = "<!-- glowfin-fix:{} -->"
 ISSUE_MARKER = "<!-- glowfin-drift-issue -->"
@@ -50,7 +51,7 @@ def diff_lines(patch: str) -> set[int]:
     review comments."""
     lines: set[int] = set()
     number = 0
-    for row in patch.splitlines():
+    for row in split_lines(patch):
         hunk = _HUNK_RE.match(row)
         if hunk:
             number = int(hunk.group(1))

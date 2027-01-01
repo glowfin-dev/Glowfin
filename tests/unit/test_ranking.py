@@ -76,6 +76,11 @@ def test_the_code_holding_quoted_text_is_kept_after_reranking() -> None:
     assert _keep_exact_match([routes, handler], [routes, handler], plan, 4) == [routes, handler]
     no_text = plan_query("Where is the federation handler?")
     assert _keep_exact_match([handler], [handler, routes], no_text, 4) == [handler]
+    # In a longer list, a match below the usual cut moves up and is not listed twice.
+    longer = [handler, *others, routes]
+    kept = _keep_exact_match(longer, longer, plan, 20, within=4)
+    assert kept == [handler, routes, *others]
+    assert _keep_exact_match(longer, longer, plan, 20, within=5) == longer
 
 
 def test_starter_questions_skip_private_and_nested_helpers() -> None:

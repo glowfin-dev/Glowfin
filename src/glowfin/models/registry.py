@@ -142,11 +142,13 @@ def resolve(name: str, kind: ModelKind) -> ModelSpec:
     and ``tokenizer.json``. Append ``@<commit>`` to pin one (``org/model@abc123``); without a
     pin the latest revision on ``main`` is used. Append ``#<path>`` to run another ONNX file
     from the same repository, such as an 8-bit export (``org/model#onnx/model_int8.onnx``).
+
+    Pinning a model Glowfin knows changes only its revision; its other settings stay.
     """
     base, _, onnx_file = name.partition("#")
-    known = _KNOWN.get(base)
+    repo_id, _, revision = base.partition("@")
+    known = _KNOWN.get(repo_id)
     if known is None:
-        repo_id, _, revision = base.partition("@")
         known = ModelSpec(
             name=base,
             repo_id=repo_id,
@@ -154,6 +156,8 @@ def resolve(name: str, kind: ModelKind) -> ModelSpec:
             kind=kind,
             role="custom model",
         )
+    elif revision:
+        known = replace(known, name=base, revision=revision)
     return replace(known, name=name, onnx_file=onnx_file) if onnx_file else known
 
 

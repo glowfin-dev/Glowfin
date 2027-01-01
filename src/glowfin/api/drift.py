@@ -18,6 +18,7 @@ from glowfin.api.engine import (
     run_drift,
     suppress_drift_finding,
 )
+from glowfin.drift.docset import DriftConfigError
 
 if TYPE_CHECKING:
     from glowfin.storage.metadata import RepoRecord
@@ -43,6 +44,8 @@ async def run_drift_check(
         reporter = await run_drift(state, repo)
     except IndexOutdatedError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    except DriftConfigError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
     except LLMUnavailableError as exc:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
     return reporter.to_json()
@@ -81,7 +84,10 @@ async def suppress_finding(
 ) -> dict[str, Any]:
     """Dismiss a finding (or restore it with ``suppressed: false``); it stays dismissed in later
     runs. Returns the updated latest report."""
-    report = suppress_drift_finding(state, repo, body.fingerprint, body.suppressed)
+    try:
+        report = suppress_drift_finding(state, repo, body.fingerprint, body.suppressed)
+    except DriftConfigError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
     if report is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No drift report yet; run a check first")
     return report

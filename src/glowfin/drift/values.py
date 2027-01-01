@@ -55,6 +55,7 @@ from typing import TYPE_CHECKING, Literal
 
 from glowfin.languages import EXTENSION_LANGUAGES
 from glowfin.utils.files import repo_file
+from glowfin.utils.lines import split_lines
 from glowfin.utils.logger import get_logger
 
 if TYPE_CHECKING:
@@ -285,9 +286,12 @@ def _table_claims(statement: Statement) -> list[ValueClaim]:
     index = next((i for i, n in enumerate(names) if n in _DEFAULT_COLUMNS), None)
     if index is None or index == 0 or index >= len(statement.columns):
         return []
-    spans = re.findall(r"`([^`]+)`", statement.columns[0])
+    col0 = statement.columns[0].strip()
+    spans = re.findall(r"`([^`]+)`", col0)
     if len(spans) > 1 and all(s.startswith("-") for s in spans):
         spans = [max(spans, key=len)]  # `-n`, `--namespace`
+    if not spans and names[0] in {"key", "parameter"} and _KEY_RE.match(col0):
+        spans = [col0]
     if len(spans) != 1 or not _KEY_RE.match(spans[0].strip()):
         return []
     key = spans[0].strip()
@@ -472,6 +476,9 @@ class ValueIndex:
     by_name: dict[str, list[Binding]] = field(default_factory=dict)
     charts: dict[str, list[Binding]] = field(default_factory=dict)  # chart dir -> values.yaml
     projects: set[str] = field(default_factory=set)  # sub-project folders
+    chart_commented: dict[str, set[tuple[str, ...]]] = field(default_factory=dict)
+    chart_template_keys: dict[str, set[tuple[str, ...]]] = field(default_factory=dict)
+    chart_deps: dict[str, set[str]] = field(default_factory=dict)
 
     @classmethod
     def build(cls, root: Path, tree: Tree, claims: list[ValueClaim]) -> ValueIndex:
@@ -515,11 +522,15 @@ class ValueIndex:
         if wanted_charts:
             rewritten = _rewritten_paths(root, tree)
             for chart in wanted_charts:
+                values_rel = f"{chart}/values.yaml"
                 index.charts[chart] = [
                     b
                     for b in _helm_values(root, f"{chart}/values.yaml", chart)
                     if not _release_managed(b.path, rewritten)
                 ]
+                index.chart_commented[chart] = _helm_commented_keys(root, values_rel)
+                index.chart_template_keys[chart] = _helm_template_keys(root, tree, chart)
+                index.chart_deps[chart] = _helm_dependencies(root, f"{chart}/Chart.yaml")
         return index
 
     def project_of(self, doc_file: str) -> str:
@@ -621,6 +632,58 @@ class ValueIndex:
         if owned:
             return owned, True, foreign
         return pool, False, foreign
+
+    def missing_helm_key(self, claim: ValueClaim) -> Binding | None:
+        """A Helm README table key that doesn't exist in that chart's values.yaml."""
+        if claim.form != "table" or claim.kind not in {"path", "name"}:
+            return None
+        doc = claim.statement.doc_file
+        chart = max(
+            (c for c in self.charts if doc.startswith(f"{c}/")),
+            key=len,
+            default="",
+        )
+        if not chart:
+            return None
+        bindings = self.charts[chart]
+        if not bindings:
+            return None
+        parts = tuple(claim.key.split("."))
+        if _release_managed(parts, set()):
+            return None
+        if any(b.path[-len(parts) :] == parts for b in bindings):
+            return None
+        # 1. Parent of other keys in values.yaml (e.g. ports.web.transport) or under an empty {} / None
+        if any(
+            (len(b.path) > len(parts) and b.path[: len(parts)] == parts)
+            or (
+                len(b.path) < len(parts)
+                and b.path == parts[: len(b.path)]
+                and b.value in {"{}", "None"}
+            )
+            for b in bindings
+        ):
+            return None
+        # 2. Dependency key declared in Chart.yaml or requirements.yaml
+        if parts[0] in self.chart_deps.get(chart, set()):
+            return None
+        # 3. Commented out in values.yaml (including nested commented-out blocks)
+        if parts in self.chart_commented.get(chart, set()):
+            return None
+        # 4. Only read by templates/ (.Values.<key> or a parent prefix)
+        tmpl_keys = self.chart_template_keys.get(chart, set())
+        if any(parts[:i] in tmpl_keys for i in range(1, len(parts) + 1)):
+            return None
+        return Binding(
+            claim.name,
+            f"{chart}/values.yaml",
+            1,
+            "",
+            "<missing>",
+            "values",
+            PurePosixPath(chart).name,
+            parts,
+        )
 
 
 def code_texts(root: Path, tree: Tree) -> Iterator[tuple[str, str]]:
@@ -743,7 +806,7 @@ def _option_names(call: ast.Call) -> list[str]:
 def _python(rel: str, text: str) -> Iterator[Binding]:
     text = text.removeprefix("\ufeff")
     module = ast.parse(text)
-    lines = text.splitlines()
+    lines = split_lines(text)
 
     def at(node: ast.AST) -> tuple[int, str]:
         line = getattr(node, "lineno", 1)
@@ -965,7 +1028,7 @@ def _split_args(text: str, start: int) -> list[str] | None:
 
 
 def _go(rel: str, text: str) -> Iterator[Binding]:
-    lines = text.splitlines()
+    lines = split_lines(text)
     starts = [0]
     for text_line in lines:
         starts.append(starts[-1] + len(text_line) + 1)
@@ -1054,7 +1117,7 @@ _RUST_FIELD_RE = re.compile(r"^\s*(?:pub(?:\([\w ]+\))?\s+)?(\w+)\s*:")
 
 
 def _rust(rel: str, text: str) -> Iterator[Binding]:
-    lines = text.splitlines()
+    lines = split_lines(text)
     pending: dict[str, str] = {}
     pending_line = 0
     for number, line in enumerate(lines, start=1):
@@ -1144,7 +1207,7 @@ _RUBY_ENV_RE = re.compile(
 
 
 def _ruby(rel: str, text: str) -> Iterator[Binding]:
-    for number, line in enumerate(text.splitlines(), start=1):
+    for number, line in enumerate(split_lines(text), start=1):
         for match in _RUBY_ENV_RE.finditer(line):
             name = match.group(1) or match.group(2)
             yield Binding(name, rel, number, line.strip(), _unquote(match.group(3)), "env")
@@ -1163,7 +1226,7 @@ _JS_ENV_RE = re.compile(
 
 
 def _javascript(rel: str, text: str) -> Iterator[Binding]:
-    for number, line in enumerate(text.splitlines(), start=1):
+    for number, line in enumerate(split_lines(text), start=1):
         for match in _JS_OPTION_RE.finditer(line):
             long = re.search(r"--([\w-]+)", match.group(2))
             raw = match.group(4).strip()
@@ -1183,7 +1246,7 @@ _DOCKER_RE = re.compile(r"^\s*(?:ARG|ENV)\s+([A-Z][A-Z0-9_]*)[= ]\s*(\S+)\s*$")
 
 
 def _shell(rel: str, text: str) -> Iterator[Binding]:
-    for number, line in enumerate(text.splitlines(), start=1):
+    for number, line in enumerate(split_lines(text), start=1):
         if line.lstrip().startswith("#"):
             continue
         for match in _SH_DEFAULT_RE.finditer(line):
@@ -1243,14 +1306,23 @@ def _helm_values(root: Path, rel: str, chart: str) -> Iterator[Binding]:
     except (yaml.YAMLError, OSError) as exc:
         logger.debug("Couldn't read %s: %s", rel, exc)
         return
-    lines = repo_file(root, rel).read_text(encoding="utf-8", errors="replace").splitlines()
+    lines = split_lines(repo_file(root, rel).read_text(encoding="utf-8", errors="replace"))
     owner = PurePosixPath(chart).name
 
     def walk(current: yaml.Node | None, path: tuple[str, ...]) -> Iterator[Binding]:
         if isinstance(current, yaml.MappingNode):
+            if not current.value and path:
+                line = current.start_mark.line + 1
+                src = lines[line - 1].strip() if 0 < line <= len(lines) else ""
+                yield Binding(path[-1], rel, line, src, "{}", "values", owner, path)
             for key_node, value_node in current.value:
                 if isinstance(key_node, yaml.ScalarNode):
                     yield from walk(value_node, (*path, str(key_node.value)))
+        elif isinstance(current, yaml.SequenceNode) and path:
+            value = "[]" if not current.value else "[...]"
+            line = current.start_mark.line + 1
+            src = lines[line - 1].strip() if 0 < line <= len(lines) else ""
+            yield Binding(path[-1], rel, line, src, value, "values", owner, path)
         elif isinstance(current, yaml.ScalarNode) and path:
             tag = current.tag.rsplit(":", 1)[-1]
             value = {"null": "None", "bool": str(current.value).lower()}.get(tag, current.value)
@@ -1259,6 +1331,73 @@ def _helm_values(root: Path, rel: str, chart: str) -> Iterator[Binding]:
             yield Binding(path[-1], rel, line, src, str(value), "values", owner, path)
 
     yield from walk(node, ())
+
+
+_COMMENTED_KEY_RE = re.compile(r"^(\s*)# ?(\s*)([A-Za-z_][\w-]*)\s*:")
+_ACTIVE_KEY_RE = re.compile(r"^(\s*)([A-Za-z_][\w-]*)\s*:")
+_TEMPLATE_VALUE_RE = re.compile(r"\.Values\.([A-Za-z_][\w-]*(?:\.[A-Za-z_][\w-]*)*)")
+
+
+def _helm_commented_keys(root: Path, rel: str) -> set[tuple[str, ...]]:
+    """Keys commented out in values.yaml (e.g. ``# foo:`` or ``#   bar: baz``)."""
+    try:
+        lines = repo_file(root, rel).read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return set()
+    found: set[tuple[str, ...]] = set()
+    stack: list[tuple[int, str]] = []
+    for line in lines:
+        active = _ACTIVE_KEY_RE.match(line)
+        commented = _COMMENTED_KEY_RE.match(line)
+        match = active or commented
+        if not match:
+            continue
+        indent, key = sum(map(len, match.groups()[:-1])), match.groups()[-1]
+        while stack and stack[-1][0] >= indent:
+            stack.pop()
+        stack.append((indent, key))
+        if commented:
+            found.add(tuple(k for _, k in stack))
+    return found
+
+
+def _helm_template_keys(root: Path, tree: Tree, chart: str) -> set[tuple[str, ...]]:
+    """Key paths referenced as ``.Values.<path>`` under ``{chart}/templates/``."""
+    prefix = f"{chart}/templates/"
+    found: set[tuple[str, ...]] = set()
+    for rel in tree.files:
+        if not rel.startswith(prefix):
+            continue
+        try:
+            text = repo_file(root, rel).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for match in _TEMPLATE_VALUE_RE.finditer(text):
+            found.add(tuple(match.group(1).split(".")))
+    return found
+
+
+def _helm_dependencies(root: Path, chart_yaml: str) -> set[str]:
+    """Dependency names and aliases declared in ``Chart.yaml`` or ``requirements.yaml``."""
+    import yaml
+
+    deps: set[str] = set()
+    req_yaml = str(PurePosixPath(chart_yaml).with_name("requirements.yaml"))
+    for rel in (chart_yaml, req_yaml):
+        try:
+            data = yaml.safe_load(
+                repo_file(root, rel).read_text(encoding="utf-8", errors="replace")
+            )
+        except (yaml.YAMLError, ValueError, OSError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        for entry in data.get("dependencies") or ():
+            if isinstance(entry, dict):
+                name = entry.get("alias") or entry.get("name")
+                if isinstance(name, str) and name:
+                    deps.add(name)
+    return deps
 
 
 # --- verdicts ---------------------------------------------------------------------------------
@@ -1290,6 +1429,9 @@ def check_values(claims: list[ValueClaim], index: ValueIndex) -> list[ValueVerdi
     for claim in claims:
         pool, pinned, foreign = index.candidates(claim)
         if not pool:
+            missing = index.missing_helm_key(claim)
+            if missing is not None:
+                verdicts.append(ValueVerdict(claim, False, missing, "high", 0))
             continue
         match = next(
             (
@@ -1304,7 +1446,7 @@ def check_values(claims: list[ValueClaim], index: ValueIndex) -> list[ValueVerdi
             verdicts.append(ValueVerdict(claim, True, match, "high", len(pool)))
             continue
         first = pool[0]
-        if foreign or any(is_unset(b.value) for b in pool):
+        if foreign or any(is_unset(b.value) or b.value == "[...]" for b in pool):
             continue
         if not all(agree(first.value, b.value) for b in pool[1:]):
             continue  # the code itself has several defaults for this name

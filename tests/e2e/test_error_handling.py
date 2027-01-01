@@ -169,10 +169,29 @@ def test_cli_main_turns_unexpected_crash_into_clean_panel(
         cli.main()
 
     assert exc_info.value.code == 1
-    out = capsys.readouterr().out
-    assert "Status code 204 must not have a response body" in out
-    assert "Traceback" not in out
-    assert "site-packages" not in out
+    err = capsys.readouterr().err
+    assert "Status code 204 must not have a response body" in err
+    assert "Traceback" not in err
+    assert "site-packages" not in err
+
+
+def test_cli_main_shows_square_brackets_in_the_error(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Square brackets in an error are plain text, not rich markup."""
+
+    def _boom() -> None:
+        raise ValueError("bad value [/x] [type=literal_error]")
+
+    monkeypatch.setattr(cli, "app", _boom)
+
+    with pytest.raises(SystemExit):
+        cli.main()
+
+    captured = capsys.readouterr()
+    assert "[/x]" in captured.err
+    assert "[type=literal_error]" in captured.err
+    assert captured.out == ""
 
 
 def test_cli_main_passes_through_typer_exit_cleanly(

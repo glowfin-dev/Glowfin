@@ -244,3 +244,11 @@ def test_a_markdown_hard_line_break_ends_a_sentence() -> None:
         "It refers to the missing third value (so `[2]`).",
         "The proper fix is to correct the data.",
     ]
+
+
+def test_form_feed_inside_a_line_does_not_shift_statement_lines() -> None:
+    doc = "Intro\x0cstill intro.\nSecond line.\n"
+    assert [(s.line, s.text) for s in read_statements("README.md", doc)] == [
+        (1, "Intro\x0cstill intro."),
+        (2, "Second line."),
+    ]
