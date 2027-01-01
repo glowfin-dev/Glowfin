@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from glowfin.generation.prompt import build_user_message, format_excerpt, select_context
 from glowfin.ingestion.chunker import IndexChunk
 
@@ -73,3 +75,10 @@ def test_user_message_says_what_the_projects_terms_mean() -> None:
     assert message.endswith(
         "In this project, KCP means KubeadmControlPlane.\nQuestion: Why does the KCP wait?"
     )
+
+
+def test_a_form_feed_in_a_chunk_stays_on_its_line() -> None:
+    chunk = replace(_chunk("a.py", 1, 2), body="one\x0ctwo\nthree")
+    (excerpt,) = select_context([chunk])
+    assert excerpt.lines == ("one\x0ctwo", "three")
+    assert excerpt.span == ("a.py", 1, 2)

@@ -111,6 +111,29 @@ def test_non_secret_wrappers_and_names_stay_readable(code: str) -> None:
 @pytest.mark.parametrize(
     "line",
     [
+        '@api_key "{}"',
+        'config :app, :api_key, "{}"',
+        '@secret_key "{}"',
+    ],
+)
+def test_elixir_attributes_and_config_values_mask_secrets(line: str) -> None:
+    assert redact_text(line.format(VALUE)) == line.format(MASK)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "@api_key System.fetch_env!(:api_key)",
+        "config :app, :api_key, Application.fetch_env!(:app, :api_key)",
+    ],
+)
+def test_elixir_non_literal_config_values_stay_readable(line: str) -> None:
+    assert redact_text(line) == line
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
         'curl -H "Authorization: Bearer {}" https://api.example.com',
         '"Authorization": "Basic {}"',
         "DATABASE_URL=postgres://admin:{}@db.internal:5432/app",
@@ -150,6 +173,16 @@ def test_unquoted_values_are_masked_where_values_are_not_quoted() -> None:
 )
 def test_expressions_names_and_examples_are_left_alone(code: str, language: str | None) -> None:
     assert redact_lines([code], language) == ([code], 0)
+
+
+def test_perl_data_password_is_masked() -> None:
+    lines = ["__DATA__", "password = " + "8fKq2LmZx9" + "1TbVw7RpYc"]
+    assert redact_lines(lines, "perl") == (["__DATA__", f"password = {MASK}"], 1)
+
+
+def test_perl_constant_is_not_a_secret() -> None:
+    code = "my $api_key = OAUTH2_KEY_V3X9_DEFAULT;"
+    assert redact_lines([code], "perl") == ([code], 0)
 
 
 def test_code_that_mentions_a_key_header_is_left_alone() -> None:

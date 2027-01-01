@@ -32,6 +32,7 @@ from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from glowfin.utils.lines import split_lines
 from glowfin.utils.logger import get_logger
 
 logger = get_logger("drift.docset")
@@ -433,7 +434,7 @@ def _has_sibling(pure: PurePosixPath, base: str, tree: Tree) -> bool:
 def _comment_lines(head: str) -> str:
     """The parts of a file's first lines where a generator leaves its marker: HTML comments,
     front matter and the first line."""
-    lines = head.splitlines()[:15]
+    lines = split_lines(head)[:15]
     picked = [lines[0]] if lines else []
     in_comment = in_front = False
     for i, line in enumerate(lines):

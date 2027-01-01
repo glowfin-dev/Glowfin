@@ -68,6 +68,7 @@ dependencies = [
     "python-multipart>=0.0.9",
     "aiofiles>=23.2.1",
     "tree-sitter-perl>=2.1.4",
+    "tree-sitter-elixir>=0.3.5",
     "tree-sitter-julia>=0.23.1",
     "tree-sitter-zig>=1.1.2",
 ]

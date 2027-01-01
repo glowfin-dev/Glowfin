@@ -386,6 +386,63 @@ def test_helm_values_and_release_managed_keys(tmp_path: Path) -> None:
     ]
 
 
+def test_helm_removed_key(tmp_path: Path) -> None:
+    chart = tmp_path / "charts/app"
+    chart.mkdir(parents=True)
+    (chart / "Chart.yaml").write_text("name: app\nversion: 0.1.0\n")
+    (chart / "values.yaml").write_text("app:\n  replicas: 2\n")
+    doc = """\
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `replicas` | int | `2` | Replicas. |
+| `oldSetting` | bool | `false` | Removed key. |
+"""
+    assert sorted(_verdicts(tmp_path, doc, "charts/app/README.md")) == [
+        ("oldSetting", "false", False, "<missing>"),
+        ("replicas", "2", True, "2"),
+    ]
+
+
+def test_helm_nested_lists_and_empty_containers(tmp_path: Path) -> None:
+    chart = tmp_path / "charts/app"
+    chart.mkdir(parents=True)
+    (chart / "Chart.yaml").write_text("name: app\nversion: 0.1.0\n")
+    (chart / "values.yaml").write_text(
+        "global:\n  labels: {}\n  env: []\n  args:\n    - --verbose\n"
+    )
+    doc = """\
+| Key | Type | Default | Description |
+|---|---|---|---|
+| global.labels | object | `{}` | Labels. |
+| global.env | list | `[]` | Env vars. |
+| global.args | list | `["--verbose"]` | Args. |
+| global.removedNested.key | string | `"foo"` | Gone. |
+"""
+    assert sorted(_verdicts(tmp_path, doc, "charts/app/README.md")) == [
+        ("global.env", "[]", True, "[]"),
+        ("global.removedNested.key", "foo", False, "<missing>"),
+    ]
+
+
+def test_helm_quoted_vs_unquoted_defaults(tmp_path: Path) -> None:
+    chart = tmp_path / "charts/app"
+    chart.mkdir(parents=True)
+    (chart / "Chart.yaml").write_text("name: app\nversion: 0.1.0\n")
+    (chart / "values.yaml").write_text('app:\n  mode: "fast"\n  retries: 3\n  enabled: true\n')
+    doc = """\
+| Key | Type | Default | Description |
+|---|---|---|---|
+| app.mode | string | `"fast"` | Quoted string. |
+| app.retries | int | 3 | Unquoted int. |
+| app.enabled | bool | true | Unquoted bool. |
+"""
+    assert sorted(_verdicts(tmp_path, doc, "charts/app/README.md")) == [
+        ("app.enabled", "true", True, "true"),
+        ("app.mode", "fast", True, "fast"),
+        ("app.retries", "3", True, "3"),
+    ]
+
+
 def _bindings(rel: str, text: str) -> list[tuple[str, str, str]]:
     from glowfin.drift.values import _scanner
 
@@ -531,3 +588,213 @@ def test_python_file_with_utf8_bom_is_read(tmp_path: Path) -> None:
     path.write_text("\ufeff" + CONFIG_PY, encoding="utf-8")
     doc = "## Generation\n\n`max_retries` defaults to 9.\n"
     assert _verdicts(tmp_path, doc) == [("max_retries", "9", False, "2")]
+
+
+def test_form_feed_inside_a_line_does_not_shift_bindings(tmp_path: Path) -> None:
+    from glowfin.drift.values import _python
+
+    bindings = list(_python("config.py", "# before\x0cstill line one\nDEFAULT_TIMEOUT = 42\n"))
+    binding = next(b for b in bindings if b.name == "DEFAULT_TIMEOUT")
+    assert binding.line == 2
+
+
+def test_helm_missing_key_message_and_empty_fix() -> None:
+    from glowfin.drift.runner import _value_reason
+    from glowfin.drift.statements import Statement
+    from glowfin.drift.values import Binding, ValueClaim, ValueVerdict
+
+    stmt = Statement(
+        doc_file="charts/app/README.md",
+        line=10,
+        text="| old.key | `1` |",
+        context="",
+        columns=("old.key", "`1`"),
+    )
+    claim = ValueClaim(stmt, "old.key", "1", "table")
+    binding = Binding(
+        "key", "charts/app/values.yaml", 1, "", "<missing>", "values", "app", ("old", "key")
+    )
+    verdict = ValueVerdict(claim, False, binding, "high", 0)
+    message = _value_reason(verdict, claim.key)
+    assert "not in values.yaml" in message
+    assert "<missing>" not in message
+
+
+def test_helm_skips_commented_block_and_empty_object(tmp_path: Path) -> None:
+    from glowfin.drift.docset import Tree
+    from glowfin.drift.statements import Statement
+    from glowfin.drift.values import ValueClaim, ValueIndex, check_values
+
+    chart = tmp_path / "charts" / "app"
+    chart.mkdir(parents=True)
+    (chart / "Chart.yaml").write_text("name: app\nversion: 1.0.0\n", encoding="utf-8")
+    (chart / "values.yaml").write_text(
+        "# lifecycle:\n#   postStartCommand: []\nconfig: {}\n", encoding="utf-8"
+    )
+    tree = Tree(files=("charts/app/Chart.yaml", "charts/app/values.yaml"))
+    claims = [
+        ValueClaim(
+            Statement(
+                doc_file="charts/app/README.md",
+                line=1,
+                text="",
+                context="columns: Key, Default",
+                columns=("lifecycle.postStartCommand", "[]"),
+            ),
+            "lifecycle.postStartCommand",
+            "[]",
+            "table",
+        ),
+        ValueClaim(
+            Statement(
+                doc_file="charts/app/README.md",
+                line=2,
+                text="",
+                context="columns: Key, Default",
+                columns=("config.foo", "bar"),
+            ),
+            "config.foo",
+            "bar",
+            "table",
+        ),
+    ]
+    index = ValueIndex.build(tmp_path, tree, claims)
+    assert check_values(claims, index) == []
+
+
+def test_helm_subchart_readme_and_requirements_yaml(tmp_path: Path) -> None:
+    from glowfin.drift.docset import Tree
+    from glowfin.drift.statements import Statement
+    from glowfin.drift.values import ValueClaim, ValueIndex, check_values
+
+    parent = tmp_path / "charts" / "parent"
+    sub = parent / "charts" / "sub"
+    sub.mkdir(parents=True)
+    (parent / "Chart.yaml").write_text("name: parent\n", encoding="utf-8")
+    (parent / "requirements.yaml").write_text(
+        "dependencies:\n  - name: mariadb\n", encoding="utf-8"
+    )
+    (parent / "values.yaml").write_text("replicaCount: 1\n", encoding="utf-8")
+    (sub / "Chart.yaml").write_text("name: sub\n", encoding="utf-8")
+    (sub / "values.yaml").write_text("subKey: true\n", encoding="utf-8")
+    tree = Tree(
+        files=(
+            "charts/parent/Chart.yaml",
+            "charts/parent/requirements.yaml",
+            "charts/parent/values.yaml",
+            "charts/parent/charts/sub/Chart.yaml",
+            "charts/parent/charts/sub/values.yaml",
+        )
+    )
+    claims = [
+        ValueClaim(
+            Statement(
+                doc_file="charts/parent/README.md",
+                line=1,
+                text="",
+                context="columns: Key, Default",
+                columns=("mariadb.auth.rootPassword", "x"),
+            ),
+            "mariadb.auth.rootPassword",
+            "x",
+            "table",
+        ),
+        ValueClaim(
+            Statement(
+                doc_file="charts/parent/charts/sub/README.md",
+                line=1,
+                text="",
+                context="columns: Key, Default",
+                columns=("subKey", "false"),
+            ),
+            "subKey",
+            "false",
+            "table",
+        ),
+    ]
+    index = ValueIndex.build(tmp_path, tree, claims)
+    verdicts = check_values(claims, index)
+    assert len(verdicts) == 1
+    assert verdicts[0].evidence.file == "charts/parent/charts/sub/values.yaml"
+
+
+def test_helm_unreadable_values_and_invalid_app_version(tmp_path: Path) -> None:
+    from glowfin.drift.docset import Tree
+    from glowfin.drift.statements import Statement
+    from glowfin.drift.values import ValueClaim, ValueIndex, check_values
+
+    chart = tmp_path / "charts" / "app"
+    chart.mkdir(parents=True)
+    (chart / "Chart.yaml").write_text("name: app\nappVersion: 2024-02-30\n", encoding="utf-8")
+    (chart / "values.yaml").write_text(":\n  - [unclosed\n", encoding="utf-8")
+    tree = Tree(files=("charts/app/Chart.yaml", "charts/app/values.yaml"))
+    claims = [
+        ValueClaim(
+            Statement(
+                doc_file="charts/app/README.md",
+                line=1,
+                text="",
+                context="columns: Key, Default",
+                columns=("foo.bar", "1"),
+            ),
+            "foo.bar",
+            "1",
+            "table",
+        )
+    ]
+    index = ValueIndex.build(tmp_path, tree, claims)
+    assert check_values(claims, index) == []
+
+
+def test_helm_commented_key_at_left_margin_after_another_key(tmp_path: Path) -> None:
+    chart = tmp_path / "charts" / "app"
+    chart.mkdir(parents=True)
+    (chart / "Chart.yaml").write_text("name: app\nversion: 0.1.0\n", encoding="utf-8")
+    (chart / "values.yaml").write_text(
+        "replicaCount: 1\n# logLevel: info\n",
+        encoding="utf-8",
+    )
+    readme = "| Key | Default |\n| --- | --- |\n| logLevel | info |\n"
+    statements = read_statements("charts/app/README.md", readme)
+    claims = value_claims(statements)
+    tree = Tree.of(["charts/app/Chart.yaml", "charts/app/values.yaml", "charts/app/README.md"])
+    index = ValueIndex.build(tmp_path, tree, claims)
+    assert check_values(claims, index) == []
+
+
+def test_helm_template_parent_prefix_matches_nested_key(tmp_path: Path) -> None:
+    chart = tmp_path / "charts" / "app"
+    (chart / "templates").mkdir(parents=True)
+    (chart / "Chart.yaml").write_text("name: app\nversion: 0.1.0\n", encoding="utf-8")
+    (chart / "values.yaml").write_text("replicaCount: 1\n", encoding="utf-8")
+    (chart / "templates" / "deploy.yaml").write_text(
+        "{{ toYaml .Values.podSecurity }}\n",
+        encoding="utf-8",
+    )
+    readme = "| Key | Default |\n| --- | --- |\n| podSecurity.runAsUser | 1000 |\n"
+    statements = read_statements("charts/app/README.md", readme)
+    claims = value_claims(statements)
+    tree = Tree.of(
+        [
+            "charts/app/Chart.yaml",
+            "charts/app/values.yaml",
+            "charts/app/templates/deploy.yaml",
+            "charts/app/README.md",
+        ]
+    )
+    index = ValueIndex.build(tmp_path, tree, claims)
+    assert check_values(claims, index) == []
+
+
+def test_table_unbackticked_key_requires_key_or_parameter_header() -> None:
+    readme = (
+        "| Setting | Default |\n"
+        "| --- | --- |\n"
+        "| Notifications | true |\n"
+        "\n"
+        "| Parameter | Default |\n"
+        "| --- | --- |\n"
+        "| replicaCount | 1 |\n"
+    )
+    claims = value_claims(read_statements("README.md", readme))
+    assert [c.key for c in claims] == ["replicaCount"]

@@ -72,6 +72,9 @@ def workspace(tmp_path_factory: pytest.TempPathFactory) -> Workspace:
     (root / "pkg").mkdir()
     (root / "scripts").mkdir()
     (root / "pyproject.toml").write_text(PYPROJECT)
+    (root / "t").mkdir()
+    (root / "t" / "basic.t").write_text("sub check_ball { return 1; }\n")
+    (root / "lib.pm").write_text("sub fetch_ball { return $ENV{ACK_PAGER}; }\n")
     (root / "pkg" / "cli.py").write_text(OLD_CLI)
     (root / "pkg" / "net.py").write_text(OTHER)
     (root / "scripts" / "run.sh").write_text("echo one\necho two\necho three\n")
@@ -79,6 +82,8 @@ def workspace(tmp_path_factory: pytest.TempPathFactory) -> Workspace:
     _git(root, "init", "-q", ".")
     _git(root, "add", "-A")
     _git(root, "commit", "-qm", "First version")
+    (root / "t" / "basic.t").write_text("1;\n")
+    (root / "lib.pm").write_text("1;\n")
     (root / "pkg" / "cli.py").write_text(NEW_CLI)
     (root / "pkg" / "net.py").write_text(OTHER.replace(", legacy_timeout=3", ""))
     _git(root, "mv", "scripts/run.sh", "scripts/start.sh")
@@ -110,6 +115,27 @@ def test_removed_function_with_its_rename(workspace: Workspace) -> None:
     assert _stale(workspace, "Call `old_helper()`.") == [
         ("identifier", "old_helper()", "new_helper()", "high")
     ]
+
+
+def test_removed_perl_test_helper(workspace: Workspace) -> None:
+    assert _stale(workspace, "Call `check_ball()`.") == [
+        ("identifier", "check_ball()", None, "low")
+    ]
+
+
+def test_perl_sub_defined_in_readme(workspace: Workspace) -> None:
+    text = "Call `check_ball()`.\n\n```perl\nsub check_ball { return 1; }\n```"
+    assert _stale(workspace, text) == []
+
+
+def test_removed_perl_sub(workspace: Workspace) -> None:
+    assert _stale(workspace, "Call `fetch_ball()`.") == [
+        ("identifier", "fetch_ball()", None, "high")
+    ]
+
+
+def test_removed_perl_env_read(workspace: Workspace) -> None:
+    assert _stale(workspace, "Set `ACK_PAGER`.") == [("env", "ACK_PAGER", None, "medium")]
 
 
 def test_removed_flag_and_env_var(workspace: Workspace) -> None:
@@ -289,6 +315,7 @@ def lingering(tmp_path_factory: pytest.TempPathFactory) -> Workspace:
             '    """Serve the dashboard."""\n\n\n@app.command()\ndef worker() -> None:\n'
             '    """Start a worker."""\n'
         ),
+        "jobs/pager.pl": "print $ENV{JOBS_PAGER};\n",
         "jobs/web.py": 'def serve_static(path):\n    """Serve a static file."""\n',
         "jobs/config.py": (
             "import os\n\nfrom pydantic import AliasChoices, Field\n"
@@ -299,7 +326,7 @@ def lingering(tmp_path_factory: pytest.TempPathFactory) -> Workspace:
             'MAX_JOBS = int(os.environ.get("JOBS_LIMIT_MAX_JOBS", "4"))\n'
         ),
         "Dockerfile": (
-            "FROM python:3.12\nENV JOBS_DATA_DIR=/data \\\n    JOBS_LIMIT_MAX_JOBS=8\n"
+            "FROM python:3.12\nENV JOBS_PAGER=less\nENV JOBS_DATA_DIR=/data \\\n    JOBS_LIMIT_MAX_JOBS=8\n"
             'CMD ["jobs", "serve"]\n'
         ),
         "compose.yaml": "services:\n  jobs:\n    environment:\n      - JOBS_DATA_DIR=/data\n",
@@ -310,6 +337,7 @@ def lingering(tmp_path_factory: pytest.TempPathFactory) -> Workspace:
     _git(root, "init", "-q", ".")
     _git(root, "add", "-A")
     _git(root, "commit", "-qm", "First version")
+    (root / "jobs/pager.pl").write_text("print $ENV{JOBS_PAGER_NEW};\n")
     cli = root / "jobs/cli.py"
     cli.write_text(cli.read_text().replace("def serve(", "def server("))
     config = root / "jobs/config.py"
@@ -348,6 +376,11 @@ def test_a_variable_no_longer_read_is_stale_though_the_dockerfile_sets_it(
     assert found.evidence.read_from_env
     assert found.evidence.before[0][0] == "jobs/config.py"  # the old read, not the Dockerfile
     assert "no longer reads" in found.reason
+
+
+def test_removed_perl_env_read_still_set_in_dockerfile(lingering: Workspace) -> None:
+    ((kind, name, _, confidence),) = _stale(lingering, "Set `JOBS_PAGER`.")
+    assert (kind, name, confidence) == ("env", "JOBS_PAGER", "medium")
 
 
 def test_variables_still_read_or_derived_from_a_prefix_are_fine(lingering: Workspace) -> None:

@@ -30,7 +30,8 @@ MessageRole = Literal["user", "assistant"]
 # 2: syntax-tree chunks with context headers, docs/config files, full-text index in LanceDB,
 #    symbol table instead of the call graph and BM25 pickle.
 # 3: vectors in their own table, filled after the chunks are searchable.
-INDEX_FORMAT_VERSION = 3
+# 4: file lines split only at newlines, matching editors and GitHub.
+INDEX_FORMAT_VERSION = 4
 OLDEST_SERVED_FORMAT = 2
 # Saved drift reports kept per repository (older ones are pruned).
 _DRIFT_REPORTS_KEPT = 20

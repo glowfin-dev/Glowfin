@@ -10,10 +10,11 @@ import numpy as np
 import pytest
 
 from glowfin.config import Config
+from glowfin.drift.runner import symbols_from_source
 from glowfin.ingestion.chunker import SemanticChunker
 from glowfin.ingestion.embedder import CodeEmbedder
 from glowfin.ingestion.keywords import query_tokens
-from glowfin.ingestion.parser import ParsedFile, TreeSitterParser
+from glowfin.ingestion.parser import MAX_DEFINITION_DEPTH, ParsedFile, TreeSitterParser
 from glowfin.ingestion.walker import WalkedFile
 from glowfin.storage.chunks import ChunkStore
 from glowfin.storage.pipeline import IndexingPipeline
@@ -30,6 +31,12 @@ def _else_ifs(count: int) -> str:
         f"\nelse if (x == {i}) {{ {'last' if i == count else 'other'}(); }}"
         for i in range(1, count + 1)
     )
+
+
+def _functions(depth: int) -> str:
+    """``depth`` functions, each inside the one before, a line for each brace."""
+    opening = "".join(f"function f{i}() {{\n" for i in range(depth))
+    return "import a from './a.js';\n" + opening + "leaf();\n" + "}\n" * depth
 
 
 def _parse(path: str, source: str, language: str) -> ParsedFile:
@@ -106,6 +113,30 @@ def test_functions_nested_in_functions() -> None:
     chunks = SemanticChunker(merge_tokens=0, min_tokens=1).chunk_file(parsed)
     covered = [n for c in chunks for n in range(c.start_line, c.end_line + 1)]
     assert covered == list(range(1, 2 * depth + 2))  # every line once, in order
+
+
+def test_definitions_nested_past_the_limit_are_read_as_plain_text(
+    warnings: pytest.LogCaptureFixture,
+) -> None:
+    parsed = _parse("a.js", _functions(MAX_DEFINITION_DEPTH), "javascript")
+    assert len(list(parsed.walk())) == MAX_DEFINITION_DEPTH
+    assert warnings.messages == []
+
+    source = _functions(MAX_DEFINITION_DEPTH + 1)
+    assert _parse("a.js", source, "javascript") == ParsedFile(
+        "a.js", "javascript", source.splitlines()
+    )
+    (warning,) = warnings.messages
+    assert "a.js" in warning
+
+
+def test_only_nesting_counts_towards_the_limit(warnings: pytest.LogCaptureFixture) -> None:
+    count = MAX_DEFINITION_DEPTH + 1
+    side_by_side = "".join(f"function f{i}() {{}}\n" for i in range(count))
+    assert len(_parse("a.js", side_by_side, "javascript").definitions) == count
+    blocks = "{\n" * count + "function f() {}\n" + "}\n" * count
+    assert [d.name for d in _parse("a.js", blocks, "javascript").definitions] == ["f"]
+    assert warnings.messages == []
 
 
 def test_a_long_ocaml_pattern() -> None:
@@ -197,6 +228,30 @@ def test_a_file_too_deep_to_parse_is_indexed_as_plain_text(
     ]
     assert hits[0].start_line <= 71 <= hits[0].end_line
     assert hits[0].body.splitlines() == lines[hits[0].start_line - 1 : hits[0].end_line]
+
+
+def test_a_file_past_the_nesting_limit_stays_searchable(
+    pipeline: IndexingPipeline, tmp_path: Path, warnings: pytest.LogCaptureFixture
+) -> None:
+    source = _functions(MAX_DEFINITION_DEPTH + 1)
+    files = {"good.py": "def good():\n    return 1\n", "gen/deep.js": source}
+    root = _write(tmp_path / "demo", files)
+    result = pipeline.index(root)
+
+    record = pipeline.metadata.get_repo(result.repo_id)
+    assert record is not None and (record.status, record.num_files) == ("ready", 2)
+    table = SymbolStore(result.repo_id, pipeline.data_dir).load()
+    assert {(d.file, d.name) for d in table.defs} == {("good.py", "good")}
+    (warning,) = warnings.messages
+    assert "gen/deep.js" in warning
+
+    store = ChunkStore(result.repo_id, pipeline.data_dir)
+    (hit,) = store.search_keywords(query_tokens("f1234"), top_k=1)
+    assert (hit.file_path, hit.language) == ("gen/deep.js", "javascript")
+    assert "function f1234() {" in hit.body
+
+    # `glowfin drift` parses the code without the index.
+    assert {(d.file, d.name) for d in symbols_from_source(root).defs} == {("good.py", "good")}
 
 
 def test_a_config_file_too_deep_for_its_reader_is_indexed_too(

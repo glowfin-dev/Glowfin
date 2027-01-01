@@ -274,3 +274,9 @@ def test_drift_reports_broken_links_and_fixes_the_certain_ones(repo: Path) -> No
     assert "[Options](docs/api.md#client-settings)" in text
     assert "[usage](#using-it)" in text
     assert "[gone](docs/gone.md)" in text  # deleted: nothing certain to point at
+
+
+def test_form_feed_inside_a_line_does_not_shift_link_lines() -> None:
+    doc = "Text\x0cstill text\n[setup](setup.md)\n"
+    (link,) = read_links("README.md", doc)
+    assert (link.line, link.path) == (2, "setup.md")

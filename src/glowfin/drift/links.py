@@ -45,6 +45,7 @@ from glowfin.drift.statements import (
     marker_stands_alone,
 )
 from glowfin.utils.files import repo_file
+from glowfin.utils.lines import split_lines
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -153,7 +154,7 @@ def read_links(doc_file: str, text: str) -> list[DocLink]:
     """The relative links of one Markdown file, outside code, comments and ignored lines."""
     if not doc_file.endswith(MARKDOWN) or ignores_whole_file(text):
         return []
-    raw = text.splitlines()
+    raw = split_lines(text)
     lines = _set_aside_markup(doc_file, raw)
     out: list[DocLink] = []
     fence: str | None = None
@@ -346,7 +347,7 @@ def headings(text: str) -> list[tuple[str, set[str]]]:
     out: list[tuple[str, set[str]]] = []
     counts: dict[str, int] = {}
     fence: str | None = None
-    lines = text.splitlines()
+    lines = split_lines(text)
     for i, line in enumerate(lines):
         fence_match = _FENCE_RE.match(line)
         if fence is not None:

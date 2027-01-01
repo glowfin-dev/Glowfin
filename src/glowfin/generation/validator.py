@@ -23,6 +23,7 @@ from pathlib import Path
 
 from glowfin.generation.citation_paths import CITATION_RE as CITATION_RE
 from glowfin.generation.citation_paths import decode_path, encode_path, path_pattern
+from glowfin.utils.lines import split_lines
 from glowfin.utils.logger import get_logger
 
 logger = get_logger("generation.validator")
@@ -206,7 +207,7 @@ def split_answer(answer_text: str) -> list[AnswerSentence]:
     Fenced code blocks and markdown headings are skipped (they illustrate, they don't claim).
     """
     pieces: list[str] = []
-    for line in _FENCE_RE.sub("\n", answer_text).splitlines():
+    for line in split_lines(_FENCE_RE.sub("\n", answer_text)):
         line = line.strip()
         if not line or line.startswith("#"):
             continue
@@ -451,6 +452,6 @@ class CitationValidator:
         if not path.is_relative_to(self.repo_path.resolve()):
             return None  # a citation like [../../etc/passwd:1] must never be read
         try:
-            return path.read_text(encoding="utf-8", errors="replace").splitlines()
+            return split_lines(path.read_text(encoding="utf-8", errors="replace"))
         except (FileNotFoundError, IsADirectoryError, OSError):
             return None

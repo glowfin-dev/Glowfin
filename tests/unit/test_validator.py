@@ -321,3 +321,10 @@ def test_quote_variants_keep_uncited_followup_separate(label: str) -> None:
     first, second = split_answer(f"Click {label} here [C1:3]. Then delete every file.")
     assert first.citations
     assert second.is_claim and not second.citations
+
+
+def test_form_feed_does_not_shift_cited_lines(repo: Path) -> None:
+    (repo / "feed.py").write_text("# first\x0cstill first\ndef run():\n    return 1\n")
+    validator = CitationValidator(repo)
+    assert validator.read_span(Citation("feed.py", 2, 2)) == "def run():"
+    assert not validator.validate("See [feed.py:4].").ok
