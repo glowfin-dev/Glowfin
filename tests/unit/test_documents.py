@@ -256,3 +256,8 @@ def test_pubspec_yaml_invalid_yaml_is_ignored() -> None:
     content = "name: [unterminated\n"
     parsed = parse_document("pubspec.yaml", content, "yaml")
     assert parsed.definitions  # still parsed as yaml sections
+
+
+def test_form_feed_inside_a_line_does_not_shift_sections() -> None:
+    content = "Intro\x0cstill intro\n# Install\npip install x\n"
+    assert _sections(content, "markdown") == [("", 1, 1), ("Install", 2, 3)]

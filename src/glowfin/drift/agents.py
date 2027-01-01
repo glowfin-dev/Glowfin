@@ -33,6 +33,7 @@ from glowfin.drift.docset import (
     is_windsurf_rule,
 )
 from glowfin.drift.findings import DriftFinding
+from glowfin.utils.lines import split_lines
 
 _MAX_FRONT_MATTER = 200  # lines; front matter is a few
 _DASH_RE = re.compile(r"^\s*-\s*")  # YAML needs no indent before the dash of a list item
@@ -43,7 +44,7 @@ _EMPTY = frozenset({"", "null", "~", ">", ">-", ">+", "|", "|-", "|+"})  # ``>-`
 
 def _front_matter(text: str) -> list[str]:
     """The lines from the opening ``---`` up to the closing one; ``[]`` without both."""
-    lines = text.removeprefix("\ufeff").splitlines()
+    lines = split_lines(text.removeprefix("\ufeff"))
     if not lines or lines[0].strip() != "---":
         return []
     end = next(

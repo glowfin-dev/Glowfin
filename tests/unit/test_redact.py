@@ -40,6 +40,9 @@ def test_random_literal_assigned_to_a_secret_name_is_masked() -> None:
         'author = "Sumanth D"',
         "def rotate_token(token: str) -> str:",
         'TOKEN_URL = "https://auth.example.com/oauth/token/refresh/v2"',
+        '"token" -> "defaultTokenProvider"',
+        'case "password" -> value',
+        'val tokenQuery = """select a from b"""',
     ],
 )
 def test_ordinary_code_is_left_alone(code: str) -> None:
@@ -67,6 +70,11 @@ HEX = "9f86d081884c7d65" + "9a2feaa0c55ad015"
         'os.getenv("API_KEY", "{}")',
         '<add key="ApiKey" value="{}"/>',
         "<password>{}</password>",
+        '"password" -> "{}",',
+        'val password = """{}"""',
+        'val apiKey: String = """{}"""',
+        '"api_key" -> """{}"""',
+        "password = '''{}'''",
         'let password: Option<&str> = Some("{}");',
         'let password = String::from("{}");',
         'let password = r#"{}"#;',
@@ -98,6 +106,29 @@ def test_every_way_of_writing_a_secret_is_masked(line: str, value: str) -> None:
 )
 def test_non_secret_wrappers_and_names_stay_readable(code: str) -> None:
     assert redact_text(code) == code
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        '@api_key "{}"',
+        'config :app, :api_key, "{}"',
+        '@secret_key "{}"',
+    ],
+)
+def test_elixir_attributes_and_config_values_mask_secrets(line: str) -> None:
+    assert redact_text(line.format(VALUE)) == line.format(MASK)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "@api_key System.fetch_env!(:api_key)",
+        "config :app, :api_key, Application.fetch_env!(:app, :api_key)",
+    ],
+)
+def test_elixir_non_literal_config_values_stay_readable(line: str) -> None:
+    assert redact_text(line) == line
 
 
 @pytest.mark.parametrize(
@@ -142,6 +173,16 @@ def test_unquoted_values_are_masked_where_values_are_not_quoted() -> None:
 )
 def test_expressions_names_and_examples_are_left_alone(code: str, language: str | None) -> None:
     assert redact_lines([code], language) == ([code], 0)
+
+
+def test_perl_data_password_is_masked() -> None:
+    lines = ["__DATA__", "password = " + "8fKq2LmZx9" + "1TbVw7RpYc"]
+    assert redact_lines(lines, "perl") == (["__DATA__", f"password = {MASK}"], 1)
+
+
+def test_perl_constant_is_not_a_secret() -> None:
+    code = "my $api_key = OAUTH2_KEY_V3X9_DEFAULT;"
+    assert redact_lines([code], "perl") == ([code], 0)
 
 
 def test_code_that_mentions_a_key_header_is_left_alone() -> None:
@@ -223,3 +264,20 @@ def test_excerpt_spans_and_line_numbers_are_preserved() -> None:
     clean = ContextExcerpt("a.py", 1, 1, "f", "function", "python", ("return 1",))
     (same,), none = redact_excerpts([clean])
     assert same is clean and none == 0
+
+
+def test_a_private_key_in_a_zig_multiline_string_is_masked() -> None:
+    begin, end = "-----BEGIN PRIVATE KEY-----", "-----END PRIVATE KEY-----"
+    lines = [
+        "const key =",
+        f"    \\\\{begin}",
+        "    \\\\MIIEowIBAAKCAQEA0aB1cD2eF3gH4iJ5kL6mN7oP8qR9",
+        "    \\\\aB4cD5==",
+        f"    \\\\{end}",
+        ";",
+    ]
+
+    out, _ = redact_lines(lines)
+
+    assert len(out) == len(lines)
+    assert "MIIEow" not in "".join(out) and "aB4cD5" not in "".join(out)

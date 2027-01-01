@@ -274,3 +274,9 @@ def test_stop_summaries_are_the_docstrings_first_sentence() -> None:
         "newScrapeLoop constructs new scrapeLoop."
     )
     assert _first_line("") == ""
+
+
+def test_stop_lines_count_only_newlines(tmp_path: Path) -> None:
+    (tmp_path / "a.py").write_text("x = 1\x0cstill line one\ndef run():\n    return 1\n")
+    stop = Stop("a.py", 2, 3, "run", "function", "python")
+    assert stop_lines(tmp_path, [stop]) == [["def run():", "    return 1"]]

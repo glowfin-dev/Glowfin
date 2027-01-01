@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 
 from glowfin.mcp.protocol import Progress, Tool, ToolError, ToolResult
 from glowfin.storage.lookup import AmbiguousRepoError, is_url, match_repo
+from glowfin.utils.lines import split_lines
 from glowfin.utils.logger import get_logger
 
 if TYPE_CHECKING:
@@ -198,8 +199,22 @@ def _permalinks(record: RepoRecord) -> Callable[[str, int, int], str | None]:
 
 
 def _numbered(lines: list[str] | tuple[str, ...], start: int) -> str:
-    width = len(str(start + len(lines)))
-    return "\n".join(f"{n:>{width}}  {line}" for n, line in enumerate(lines, start))
+    return _with_numbers(list(enumerate(lines, start)))
+
+
+def _with_numbers(lines: list[tuple[int, str]]) -> str:
+    """``lines`` (number, text) as the tools show code."""
+    width = len(str(lines[-1][0] + 1)) if lines else 1
+    return "\n".join(f"{n:>{width}}  {line}" for n, line in lines)
+
+
+def _indexed_lines(state: AppState, repo_id: str, file: str) -> dict[int, str]:
+    """The text of ``file`` as it was indexed, by line number. Lines the index doesn't hold
+    (blank lines between sections, very small pieces) are missing."""
+    from glowfin.storage.chunks import ChunkStore
+
+    chunks = ChunkStore(repo_id, state.data_dir).file_chunks(file, limit=100_000)
+    return {n: line for c in chunks for n, line in enumerate(c.body.split("\n"), c.start_line)}
 
 
 def _fence(language: str, body: str) -> str:
@@ -335,7 +350,8 @@ class Tools:
 
     def _source(self, state: AppState, target: str | None) -> tuple[str, str | None, str | None]:
         """The folder to index for ``target`` (a folder, clone URL or indexed repository; by
-        default the workspace), the id of its existing index, and a name for a new one."""
+        default the ``--repo`` the server was started with, else the workspace), the id of its
+        existing index, and a name for a new one."""
         from glowfin.storage.sources import (
             CloneError,
             clone_dir,
@@ -347,6 +363,20 @@ class Tools:
         )
 
         repos = state.metadata.list_repos()
+        default = self.engine.default_repo
+        if not target and default:
+            try:
+                existing = match_repo(repos, default, self.engine.cwd)
+            except AmbiguousRepoError as exc:
+                raise _ambiguous(exc) from None
+            # Anything else is read like a `path`: an indexed URL's clone is pulled, and a folder
+            # or URL that isn't indexed yet is indexed.
+            if existing is None or is_url(default):
+                target = default
+            elif not Path(existing.source).is_dir():
+                raise ToolError(f"{existing.name}'s folder {existing.source} no longer exists.")
+            else:
+                return existing.source, existing.id, None
         if not target:
             folder = self.engine.folders()[0]
             existing = match_repo(repos, None, folder)
@@ -398,7 +428,7 @@ class Tools:
         query = str(args["query"]).strip()
         limit = int(args.get("limit") or 8)
         await progress(1, 2, "Searching the code")
-        context = await retrieve_context(state, record.id, query)
+        context = await retrieve_context(state, record.id, query, results=limit)
         excerpts = select_context(
             context.chunks[:limit], max_tokens=_SEARCH_TOKENS, max_lines=_SEARCH_LINES
         )
@@ -447,13 +477,24 @@ class Tools:
         changed = await asyncio.to_thread(
             changed_since_indexed, state, record, {d.file for d in defs[:limit]}
         )
+        # A changed file's lines have moved: its code comes from the index, like its numbers.
+        indexed = {
+            file: await asyncio.to_thread(_indexed_lines, state, record.id, file)
+            for file in changed
+        }
         link = _permalinks(record)
         entries = []
         blocks = []
         for d in defs[:limit]:
             callers = _call_sites(symbols, d)
             callees = _calls_in(symbols, d)
-            lines = _read_lines(root / d.file, d.start, min(d.end, d.start + _SYMBOL_LINES - 1))
+            last = min(d.end, d.start + _SYMBOL_LINES - 1)
+            if d.file in changed:
+                stored = indexed[d.file]
+                numbered = [(n, stored[n]) for n in range(d.start, last + 1) if n in stored]
+            else:
+                numbered = list(enumerate(_read_lines(root / d.file, d.start, last), d.start))
+            lines = [line for _, line in numbered]
             entries.append(
                 {
                     "name": d.qualified_name,
@@ -469,14 +510,16 @@ class Tools:
                     "permalink": link(d.file, d.start, d.end),
                 }
             )
-            shown = (
-                f" (first {len(lines)} of {d.end - d.start + 1} lines)"
-                if (d.end - d.start + 1 > len(lines))
-                else ""
-            )
+            total = d.end - d.start + 1
+            shown = ""
+            if numbered and total > len(lines):
+                unbroken = numbered[-1][0] == d.start + len(lines) - 1
+                shown = f" ({'first ' if unbroken else ''}{len(lines)} of {total} lines)"
             block = [f"### {d.kind} {d.qualified_name}: {_location(d.file, d.start, d.end)}{shown}"]
-            if lines:
-                block.append(_fence(_language(d.file), _numbered(lines, d.start)))
+            if numbered:
+                block.append(_fence(_language(d.file), _with_numbers(numbered)))
+            elif d.file in changed:
+                block.append("The index has no text for these lines, so no code is shown.")
             if callers:
                 block.append(
                     "Called at: "
@@ -517,7 +560,7 @@ class Tools:
             raise ToolError(f"Can't read {rel}: {exc.strerror or exc}") from None
         if b"\0" in data[:8000]:
             raise ToolError(f"{rel} is a binary file.")
-        lines = data.decode("utf-8", errors="replace").splitlines()
+        lines = split_lines(data.decode("utf-8", errors="replace"))
         start = max(1, int(args.get("start") or 1))
         end = int(args.get("end") or start + 199)
         if start > len(lines):
@@ -697,6 +740,13 @@ class Tools:
 
         state, record = await self.engine.repo(args.get("repo"))
         text = str(args["issue"]).strip()
+        # A link on its own that can't be read would be searched for as if it were the issue.
+        lone_link = len(text.split()) == 1 and text.lower().startswith(("http://", "https://"))
+        if lone_link and not is_issue_url(text):
+            raise ToolError(
+                "Only GitHub issue and pull request links can be read; paste the issue's text "
+                "instead."
+            )
         if is_issue_url(text):
             await progress(1, 3, "Reading the issue")
             try:
@@ -871,7 +921,7 @@ def _calls_in(symbols: SymbolTable, d: DefRow, limit: int = 8) -> list[dict[str,
 
 def _read_lines(file: Path, start: int, end: int) -> list[str]:
     try:
-        lines = file.read_bytes().decode("utf-8", errors="replace").splitlines()
+        lines = split_lines(file.read_bytes().decode("utf-8", errors="replace"))
     except OSError:
         return []
     return lines[start - 1 : end]
@@ -1081,7 +1131,8 @@ def build(engine: Engine) -> list[Tool]:
             "Index a repository",
             "Index a folder or clone URL so it can be searched and asked about, or update an "
             "index after the code changed (only changed files are read again). Default: the "
-            "workspace. Takes seconds to update, minutes for a large repository the first time.",
+            "`--repo` the server was started with, else the workspace. Takes seconds to update, "
+            "minutes for a large repository the first time.",
             _schema(
                 {
                     "path": {

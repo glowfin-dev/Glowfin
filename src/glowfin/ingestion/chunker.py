@@ -33,6 +33,7 @@ from typing import TYPE_CHECKING
 
 from glowfin.ingestion.documents import category
 from glowfin.ingestion.keywords import keyword_text
+from glowfin.utils.lines import split_lines
 from glowfin.utils.logger import get_logger
 
 if TYPE_CHECKING:
@@ -123,7 +124,7 @@ def doc_summary(docstring: str) -> str:
     """The first sentence of a doc comment or docstring, without comment markers."""
     text = " ".join(
         stripped
-        for line in docstring.splitlines()
+        for line in split_lines(docstring)
         if (stripped := _COMMENT_MARK_RE.sub("", line).strip()) and not stripped.startswith("@")
     )
     first = _SENTENCE_END_RE.split(text, maxsplit=1)[0].strip()

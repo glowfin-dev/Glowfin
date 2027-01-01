@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import stat
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -146,3 +147,85 @@ def test_bad_key_input_is_refused(project: Path) -> None:
         save_api_key("GROQ_API_KEY", "a\nB=c")
     with pytest.raises(SettingsError):
         save_api_key("bad name", "x")
+
+
+def test_set_values_preserves_trailing_comments_and_replaces_multiline_values(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text(
+        "[generation]\n"
+        'llm_model = "a"  # agreed with the team\n'
+        'base_url = "http://example.test/#frag"  # keep this\n\n'
+        "[index]\n"
+        "languages = [\n"
+        '  "python",  # old\n'
+        '  "rust",\n'
+        "]\n"
+        'theme = "dark"\n',
+        encoding="utf-8",
+    )
+    set_toml_values(
+        path,
+        "generation",
+        {"llm_model": "b#c", "base_url": "http://new.test/#x"},
+    )
+    set_toml_values(path, "index", {"languages": ["python"]})
+    text = path.read_text(encoding="utf-8")
+    assert 'llm_model = "b#c"  # agreed with the team' in text
+    assert 'base_url = "http://new.test/#x"  # keep this' in text
+    assert 'languages = ["python"]' in text
+    assert "old" not in text and 'theme = "dark"' in text
+    assert tomllib.loads(text)["index"]["languages"] == ["python"]
+
+    set_toml_values(path, "index", {"languages": None})
+    text = path.read_text(encoding="utf-8")
+    assert "languages" not in text and 'theme = "dark"' in text
+    assert tomllib.loads(text)["index"] == {"theme": "dark"}
+
+
+def test_dotenv_variable_locks_the_setting(project: Path) -> None:
+    Path(".env").write_text("GLOWFIN_LLM_MODEL=from-dotenv\n", encoding="utf-8")
+    locked = locked_settings()
+    assert "GLOWFIN_LLM_MODEL" in locked["generation.llm_model"]
+    assert ".env" in locked["generation.llm_model"]
+
+
+def test_set_values_replaces_only_the_first_line_of_a_malformed_value(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text(
+        '[generation]\nllm_model = "abc\ntheme = "dark"\n',
+        encoding="utf-8",
+    )
+    set_toml_values(path, "generation", {"llm_model": "fixed"})
+    text = path.read_text(encoding="utf-8")
+    assert 'llm_model = "fixed"' in text
+    assert 'theme = "dark"' in text
+    assert tomllib.loads(text)["generation"]["theme"] == "dark"
+
+    path.write_text(
+        '[index]\nlanguages = ["python"\ntheme = "dark"\n',
+        encoding="utf-8",
+    )
+    set_toml_values(path, "index", {"languages": ["python"]})
+    text = path.read_text(encoding="utf-8")
+    assert 'languages = ["python"]' in text
+    assert 'theme = "dark"' in text
+    assert tomllib.loads(text)["index"]["theme"] == "dark"
+
+
+def test_set_values_handles_a_valid_quoted_value_followed_by_another_key(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text(
+        '[generation]\nllm_model = """a""""\ntheme = "dark"\n',
+        encoding="utf-8",
+    )
+    set_toml_values(path, "generation", {"llm_model": "b"})
+    text = path.read_text(encoding="utf-8")
+    assert 'llm_model = "b"' in text
+    assert 'theme = "dark"' in text
+    assert tomllib.loads(text)["generation"] == {"llm_model": "b", "theme": "dark"}

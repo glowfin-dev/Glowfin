@@ -17,6 +17,7 @@ import json
 import re
 
 from glowfin.ingestion.parser import Definition, ParsedFile
+from glowfin.utils.lines import split_lines
 
 # Languages handled here rather than by tree-sitter, by category.
 DOC_LANGUAGES = frozenset({"markdown", "rst", "text"})
@@ -50,7 +51,7 @@ def category(language: str) -> str:
 
 def parse_document(path: str, content: str, language: str) -> ParsedFile:
     """Split a non-code file into sections. Unknown languages come back as plain text blocks."""
-    lines = content.splitlines()
+    lines = split_lines(content)
     splitter = _SPLITTERS.get(language, _blocks)
     parsed = ParsedFile(path, language, lines, definitions=splitter(lines))
     if language == "yaml" and path.rsplit("/", 1)[-1] == "pubspec.yaml":

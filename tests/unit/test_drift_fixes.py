@@ -187,3 +187,21 @@ def test_a_doc_that_links_to_a_private_file_is_not_read_or_changed(
     if target.startswith(".."):
         assert apply_fixes(project, [planted]) == {}
         assert "hunter2" in private.read_text()
+
+
+def test_apply_fixes_ignores_form_feeds_when_finding_lines(tmp_path: Path) -> None:
+    doc = tmp_path / "README.md"
+    doc.write_text("first\x0cstill first\nCall `old()`.\n", encoding="utf-8")
+    finding = DriftFinding(
+        claim="Call `old()`.",
+        doc_file="README.md",
+        doc_line=2,
+        status="stale",
+        score=1.0,
+        kind="reference",
+        subject="old()",
+        fix=[{"line": 2, "before": "Call `old()`.", "after": "Call `new()`."}],
+    )
+    done = apply_fixes(tmp_path, [finding])
+    assert [(e.line, e.after) for e in done["README.md"]] == [(2, "Call `new()`.")]
+    assert doc.read_text() == "first\x0cstill first\nCall `new()`.\n"

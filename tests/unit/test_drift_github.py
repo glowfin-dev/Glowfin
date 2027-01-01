@@ -200,3 +200,8 @@ def test_dismissed_command_prints_the_ids(monkeypatch: object, capsys: object) -
     monkeypatch.setattr(github, "_tracking_issue", lambda repo: None)  # type: ignore[attr-defined]
     assert main(["dismissed", "--repo", "o/r"]) == 0
     assert capsys.readouterr().out == ""  # type: ignore[attr-defined]
+
+
+def test_diff_lines_count_form_feeds_as_part_of_a_line() -> None:
+    patch = "@@ -1,2 +1,3 @@\n a\x0cb\n+new line\n c\n"
+    assert diff_lines(patch) == {1, 2, 3}
