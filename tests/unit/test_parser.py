@@ -138,6 +138,38 @@ def test_tsx_components_and_arrow_functions(parser: TreeSitterParser) -> None:
     assert ("format", "") in {(r.name, r.qualifier) for r in parsed.references}
 
 
+@pytest.mark.parametrize(("language", "path"), [("javascript", "a.js"), ("typescript", "a.ts")])
+def test_functions_written_as_class_fields_are_methods(
+    parser: TreeSitterParser, language: str, path: str
+) -> None:
+    source = (
+        "class Button extends Component {\n"
+        "  state = {};\n"
+        "  static make = () => new Button();\n"
+        "  #secret = function () {\n"
+        "    return 1;\n"
+        "  };\n"
+        "  /** Saves the form. */\n"
+        "  handleClick = async (event) => {\n"
+        "    this.save();\n"
+        "  };\n"
+        "  render() {\n"
+        "    return null;\n"
+        "  }\n"
+        "}\n"
+    )
+    parsed = parser.parse_file(path, source, language)
+    spans = {d.qualified_name: (d.kind, d.start_line, d.end_line) for d in parsed.walk()}
+    assert spans == {
+        "Button": ("class", 1, 14),
+        "Button.make": ("method", 3, 3),
+        "Button.#secret": ("method", 4, 6),
+        "Button.handleClick": ("method", 7, 10),  # with its comment; `state` holds no function
+        "Button.render": ("method", 11, 13),
+    }
+    assert "Saves the form" in _defs(parsed)["Button.handleClick"].docstring  # type: ignore[attr-defined]
+
+
 def test_call_sites_keep_their_qualifier(parser: TreeSitterParser) -> None:
     source = "def run(self):\n    self.store.get(1)\n    helper()\n    os.path.join('a')\n"
     refs = {
