@@ -205,3 +205,87 @@ def test_queries_get_the_prefix_the_model_wants(tokenizer_files: dict[str, Path]
     embedder = CodeEmbedder(dimension=4, model=model)
     embedder.embed_query("beta")
     assert session.feeds[-1]["input_ids"].shape[1] == 2  # "alpha beta"
+
+
+def test_is_cached_requires_every_required_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    cached: dict[str, Path] = {}
+    monkeypatch.setattr(store, "cached_files", lambda spec: dict(cached))
+    assert not store.is_cached(registry.EMBEDDER)
+    cached[registry.EMBEDDER.required_files[0]] = Path("model.onnx")
+    assert not store.is_cached(registry.EMBEDDER)
+    cached[registry.EMBEDDER.required_files[1]] = Path("tokenizer.json")
+    assert store.is_cached(registry.EMBEDDER)
+
+
+def test_download_requests_required_and_optional_files(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    def fake_snapshot(repo_id: str, **kwargs: Any) -> str:
+        calls.append((repo_id, kwargs))
+        return "/cache"
+
+    monkeypatch.setattr("huggingface_hub.snapshot_download", fake_snapshot)
+    store.download(registry.NLI)
+    assert len(calls) == 1
+    repo_id, kwargs = calls[0]
+    assert repo_id == registry.NLI.repo_id
+    assert kwargs["revision"] == registry.NLI.revision
+    assert set(kwargs["allow_patterns"]) == {
+        *registry.NLI.required_files,
+        *registry.OPTIONAL_FILES,
+    }
+
+
+def test_download_wraps_snapshot_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(*_args: Any, **_kwargs: Any) -> None:
+        raise ConnectionError("offline")
+
+    monkeypatch.setattr("huggingface_hub.snapshot_download", fail)
+    with pytest.raises(store.ModelNotAvailableError, match="ConnectionError: offline") as exc_info:
+        store.download(registry.NLI)
+    assert "glowfin models pull" in str(exc_info.value)
+    assert isinstance(exc_info.value.__cause__, ConnectionError)
+
+
+def test_locate_downloads_missing_files_then_returns_them(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    available: dict[str, Path] = {}
+    downloads: list[str] = []
+
+    def try_cache(repo_id: str, filename: str, revision: str | None = None) -> str | None:
+        path = available.get(filename)
+        return str(path) if path is not None else None
+
+    def fake_snapshot(repo_id: str, **kwargs: Any) -> str:
+        downloads.append(repo_id)
+        for name in (*registry.NLI.required_files, *registry.OPTIONAL_FILES):
+            path = tmp_path / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("x", encoding="utf-8")
+            available[name] = path
+        return str(tmp_path)
+
+    monkeypatch.setattr("huggingface_hub.try_to_load_from_cache", try_cache)
+    monkeypatch.setattr("huggingface_hub.snapshot_download", fake_snapshot)
+    files = store.locate(registry.NLI)
+    assert downloads == [registry.NLI.repo_id]
+    assert set(registry.NLI.required_files) <= set(files)
+
+
+def test_locate_reports_missing_files_after_download(monkeypatch: pytest.MonkeyPatch) -> None:
+    downloads: list[str] = []
+
+    def fake_snapshot(repo_id: str, **kwargs: Any) -> str:
+        downloads.append(repo_id)
+        return "/cache"
+
+    monkeypatch.setattr("huggingface_hub.try_to_load_from_cache", lambda *a, **k: None)
+    monkeypatch.setattr("huggingface_hub.snapshot_download", fake_snapshot)
+    with pytest.raises(store.ModelNotAvailableError) as exc_info:
+        store.locate(registry.NLI)
+    message = str(exc_info.value)
+    assert registry.NLI.repo_id in message
+    assert registry.NLI.revision in message
+    assert all(name in message for name in registry.NLI.required_files)
+    assert downloads == [registry.NLI.repo_id]
