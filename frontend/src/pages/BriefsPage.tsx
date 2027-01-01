@@ -47,7 +47,13 @@ import {
 import { useRepo } from "../hooks/useRepos";
 import { useLastError } from "../hooks/useLastError";
 import { useShortcuts } from "../hooks/useShortcuts";
-import { claimId, claimsOf, fromStored, type Claim } from "../lib/answer";
+import {
+  claimId,
+  claimsOf,
+  fromStored,
+  fromStoredWithFailure,
+  type Claim,
+} from "../lib/answer";
 import { api, connectionErrorMessage, isNotFound } from "../lib/api";
 import type { BriefsNav, MapNav, ToursNav } from "../lib/nav";
 import { indexPercent, shortSha } from "../lib/repos";
@@ -68,7 +74,11 @@ import {
   slugify,
   timeAgo,
 } from "../lib/utils";
-import { useChatStreams, type LiveTurn } from "../state/chatStreams";
+import {
+  useChatStreams,
+  type ConversationFailure,
+  type LiveTurn,
+} from "../state/chatStreams";
 import { useShell } from "../state/shell";
 
 // --- Repository not ready -------------------------------------------------------------------
@@ -355,6 +365,7 @@ function BriefHeader({
 function buildSections(
   saved: StoredMessage[],
   live: LiveTurn | undefined,
+  failure: ConversationFailure | undefined,
 ): SectionView[] {
   const shown = live ? saved.slice(0, live.baseCount) : saved;
   const out: SectionView[] = [];
@@ -386,6 +397,15 @@ function buildSections(
       });
     }
   }
+  const lastSaved = saved[saved.length - 1];
+  if (
+    !live &&
+    failure &&
+    lastSaved?.role === "assistant" &&
+    out.length > 0
+  ) {
+    out[out.length - 1].answer = fromStoredWithFailure(lastSaved, failure);
+  }
   if (out.length > 0) out[out.length - 1].last = true;
   return out;
 }
@@ -413,7 +433,7 @@ function BriefView({
     conversation,
     JSON.stringify([repo.id, conversationId]),
   );
-  const { start, stop } = useChatStreams();
+  const { start, stop, failures } = useChatStreams();
   const { openDrawer, drawer } = useShell();
   const [active, setActive] = useState<string | null>(null);
   const [mode, setMode] = useState<BriefMode>("ask");
@@ -435,7 +455,13 @@ function BriefView({
     () => conversation.data?.messages ?? [],
     [conversation.data],
   );
-  const sections = useMemo(() => buildSections(saved, live), [saved, live]);
+  const failure = conversationId
+    ? failures[repo.id]?.[conversationId]
+    : undefined;
+  const sections = useMemo(
+    () => buildSections(saved, live, failure),
+    [saved, live, failure],
+  );
   const claims = useMemo(
     () =>
       sections.map((s) =>
@@ -509,6 +535,7 @@ function BriefView({
         question: question.content,
         deep: useDeep,
         regenerate: true,
+        originalMessageId: last?.role === "assistant" ? last.id : undefined,
         baseCount: last?.role === "assistant" ? saved.length - 1 : saved.length,
       });
     },

@@ -3,6 +3,7 @@
 
 import type {
   AnswerView,
+  AskError,
   Citation,
   Grounding,
   Repo,
@@ -158,6 +159,21 @@ export function fromStored(message: StoredMessage): AnswerView {
     commit: meta.commit ?? null,
     dropped: meta.dropped ?? 0,
   };
+}
+
+export function fromStoredWithFailure(
+  message: StoredMessage,
+  failure: { messageId: number; error: AskError } | undefined,
+): AnswerView {
+  const answer = fromStored(message);
+  if (
+    message.role !== "assistant" ||
+    !failure ||
+    failure.messageId !== message.id ||
+    answer.error
+  )
+    return answer;
+  return { ...answer, error: failure.error };
 }
 
 const normal = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, "");

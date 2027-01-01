@@ -459,6 +459,16 @@ export function AnswerSection({
         </p>
       ) : (
         <>
+          {answer.error && claims.length > 0 && (
+            <ProblemBlock
+              answer={answer}
+              repoId={repo.id}
+              onRetry={
+                section.last && !answer.streaming ? onRegenerate : undefined
+              }
+            />
+          )}
+
           {(answer.streaming || claims.length > 0 || answer.read) && (
             <SummaryStrip answer={answer} claims={claims} onStop={onStop} />
           )}
@@ -514,13 +524,15 @@ export function AnswerSection({
               {claims.length ? "; what's shown was checked" : ""}.
             </p>
           )}
-          <ProblemBlock
-            answer={answer}
-            repoId={repo.id}
-            onRetry={
-              section.last && !answer.streaming ? onRegenerate : undefined
-            }
-          />
+          {claims.length === 0 && (
+            <ProblemBlock
+              answer={answer}
+              repoId={repo.id}
+              onRetry={
+                section.last && !answer.streaming ? onRegenerate : undefined
+              }
+            />
+          )}
 
           {!answer.streaming && claims.length > 0 && (
             <div className="flex flex-wrap items-center gap-2">
