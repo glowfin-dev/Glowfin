@@ -18,6 +18,7 @@ from glowfin.api.engine import (
     run_drift,
     suppress_drift_finding,
 )
+from glowfin.drift.docset import DriftConfigError
 
 if TYPE_CHECKING:
     from glowfin.storage.metadata import RepoRecord
@@ -43,6 +44,8 @@ async def run_drift_check(
         reporter = await run_drift(state, repo)
     except IndexOutdatedError as exc:
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
+    except DriftConfigError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
     except LLMUnavailableError as exc:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
     return reporter.to_json()

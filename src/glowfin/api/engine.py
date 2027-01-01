@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from glowfin.config import Config, RetrievalConfig, get_config
+from glowfin.drift.docset import DriftConfigError
 from glowfin.drift.findings import DriftFinding
 from glowfin.drift.reporter import DriftReporter
 from glowfin.drift.runner import DriftRun, check_statements, detect_drift
@@ -1085,6 +1086,8 @@ async def run_drift(
             else None,
             exclude=exclude,
         )
+    except DriftConfigError:
+        raise  # the repository's own [drift] value is wrong: say so, don't blame the LLM
     except Exception as exc:
         message, _etype = friendly_llm_error(exc)
         logger.warning("Drift check failed for %s: %s", repo.id, exc)
@@ -1237,6 +1240,9 @@ async def drift_events(
             getter.cancel()
     try:
         reporter = task.result()
+    except DriftConfigError as exc:
+        yield sse("error", {"message": str(exc), "type": "config_error"})
+        return
     except (IndexOutdatedError, LLMUnavailableError) as exc:
         yield sse("error", {"message": str(exc), "type": "llm_error"})
         return

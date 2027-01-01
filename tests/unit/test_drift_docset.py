@@ -292,3 +292,14 @@ def test_folders_above_the_instructions_still_count(path: str, role: DocRole) ->
 )
 def test_each_double_star_is_zero_or_more_folders(pattern: str, path: str, matches: bool) -> None:
     assert glob_matches(path, pattern) is matches
+
+
+def test_a_dismissed_list_of_tables_names_dismissed(tmp_path: Path) -> None:
+    (tmp_path / ".glowfin.toml").write_text(
+        '[[drift.dismissed]]\nid = "0123456789abcdef"\n', encoding="utf-8"
+    )
+
+    with pytest.raises(DriftConfigError) as raised:
+        DocRules.load(tmp_path)
+
+    assert "dismissed" in str(raised.value)

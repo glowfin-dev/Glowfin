@@ -313,6 +313,10 @@ class DocRules:
                     logger.warning("Unknown doc role %r for %r in %s", role, pattern, path)
             dismissed = drift.get("dismissed") or {}
             if isinstance(dismissed, list):  # IDs without reasons
+                if not all(isinstance(item, str) for item in dismissed):
+                    raise DriftConfigError(
+                        f"{path.name}: [drift] dismissed must be a list of finding IDs"
+                    )
                 dismissed = dict.fromkeys(dismissed, "")
             elif not isinstance(dismissed, dict):
                 raise DriftConfigError(
