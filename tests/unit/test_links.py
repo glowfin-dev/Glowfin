@@ -36,6 +36,20 @@ from glowfin.utils.links import (
             "https://git.example.com/@team/repo",
         ),
         ("ssh://git@bitbucket.org:22/team/repo.git", "https://bitbucket.org/team/repo"),
+        ("git@ssh.dev.azure.com:v3/org/a%20b/repo", "https://dev.azure.com/org/a%20b/_git/repo"),
+        (
+            "org@vs-ssh.visualstudio.com:v3/org/proj/repo",
+            "https://dev.azure.com/org/proj/_git/repo",
+        ),
+        (
+            "https://org@dev.azure.com/org/proj/_git/repo",
+            "https://dev.azure.com/org/proj/_git/repo",
+        ),
+        (
+            "ssh://org@vs-ssh.visualstudio.com:22/v3/org/proj/repo",
+            "https://dev.azure.com/org/proj/_git/repo",
+        ),
+        ("ssh://org@vs-ssh.visualstudio.com:22/DefaultCollection/proj/_ssh/repo", None),
         ("/srv/git/repo.git", None),
         ("", None),
     ],
@@ -78,6 +92,27 @@ def test_gitea_and_forgejo_permalinks() -> None:
     forge = Forge(web, forge_kind(web), "docs/")
     assert permalink(forge, "abc", "a b.md", 1, 3) == f"{web}/src/commit/abc/docs/a%20b.md#L1-L3"
     assert permalink(forge, "abc", "a.md", 3) == f"{web}/src/commit/abc/docs/a.md#L3"
+
+
+@pytest.mark.parametrize(
+    "web", ["https://dev.azure.com/o/p/_git/r", "https://o.visualstudio.com/p/_git/r"]
+)
+def test_azure_devops_permalinks(web: str) -> None:
+    forge = Forge(web, forge_kind(web), "docs/")
+    # `lineEnd` is one past the last line: Azure stops before column 1 of it.
+    lines = "line=3&lineEnd=6&lineStartColumn=1&lineEndColumn=1"
+    assert permalink(forge, "abc", "a b.md", 3, 5) == (
+        f"{web}?path=/docs/a%20b.md&version=GCabc&{lines}"
+    )
+    assert "line=3&lineEnd=4&" in permalink(forge, "abc", "a.md", 3)
+
+
+def test_azure_can_be_set_for_a_company_server(tmp_path: Path) -> None:
+    web = "https://tfs.example.com/tfs/DefaultCollection/proj/_git/repo"
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    subprocess.run(["git", "-C", str(tmp_path), "remote", "add", "origin", web], check=True)
+    (tmp_path / ".glowfin.toml").write_text('[links]\nforge = "azure"\n')
+    assert forge_for(str(tmp_path)) == Forge(web, "azure")
 
 
 def test_editor_urls(tmp_path: Path) -> None:

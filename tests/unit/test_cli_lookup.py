@@ -120,6 +120,15 @@ def test_matches_clone_urls_and_owner_repo(
     assert match_repo(repos, "https://github.com/other/api", tmp_path) is None
 
 
+def test_azure_repositories_match_without_git_in_the_url(tmp_path: Path) -> None:
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    remote = "git@ssh.dev.azure.com:v3/org/proj/repo"
+    subprocess.run(["git", "-C", str(tmp_path), "remote", "add", "origin", remote], check=True)
+    record = _repo("c0ffee00-0000", "api", tmp_path)
+    for target in ("proj/repo", remote, "https://dev.azure.com/org/proj/_git/repo"):
+        assert match_repo([record], target, tmp_path.parent) is record, target
+
+
 def test_web_keys_ignore_the_port(tmp_path: Path) -> None:
     checkout = tmp_path / "api"
     checkout.mkdir()

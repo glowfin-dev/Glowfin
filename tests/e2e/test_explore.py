@@ -148,6 +148,24 @@ def test_cli_diagram(cli_state: tuple[Any, str], tmp_path: Path) -> None:
     assert missing.exit_code == 1 and "No function" in missing.output
 
 
+@pytest.mark.parametrize("command", ["explain", "diagram"])
+@pytest.mark.parametrize("folder", ["", "./", "{repo}/", "{link}/"])
+def test_cli_accepts_the_paths_editors_and_shells_give(
+    cli_state: tuple[Any, str], tmp_path: Path, command: str, folder: str
+) -> None:
+    _, repo_id = cli_state
+    link = tmp_path / "link"
+    if "link" in folder:
+        try:
+            link.symlink_to(tmp_path / "demo", target_is_directory=True)
+        except OSError:
+            pytest.skip("symlinks not supported here")
+    location = folder.format(repo=tmp_path / "demo", link=link) + "router.py:5"
+    result = CliRunner().invoke(cli.app, [command, location, "-r", repo_id])
+    assert result.exit_code == 0, result.output
+    assert "resolve" in result.output
+
+
 def test_cli_diagram_prints_the_same_mermaid_it_saves(
     cli_state: tuple[Any, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

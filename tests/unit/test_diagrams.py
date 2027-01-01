@@ -76,6 +76,8 @@ def test_explains_names_it_cannot_draw(table: SymbolTable) -> None:
         find_definition(table, "missing")
     with pytest.raises(DiagramError, match="isn't in the index"):
         find_definition(table, "nowhere.py:3")
+    with pytest.raises(DiagramError, match="isn't in the index"):
+        find_definition(table, r"C:\shop\cart.py:20")
     with pytest.raises(DiagramError, match="No function, class or method is defined"):
         find_definition(table, "app/util.py:4")  # the blank line between two functions
 
