@@ -257,6 +257,11 @@ export interface ConversationDetail extends Conversation {
   messages: StoredMessage[];
 }
 
+export interface FailedRetry {
+  error: AskError;
+  deep: boolean;
+}
+
 /** One answer as the chat shows it, whether it is streaming in or was loaded from history. */
 export interface AnswerView {
   content: string;
@@ -264,6 +269,7 @@ export interface AnswerView {
   grounding: Grounding | null;
   usage: Usage | null;
   error: AskError | null;
+  failedRetry?: FailedRetry;
   notice: string | null;
   /** Progress messages seen so far ("Searching the code", "Reading 6 excerpts ..."). */
   steps: string[];

@@ -163,17 +163,19 @@ export function fromStored(message: StoredMessage): AnswerView {
 
 export function fromStoredWithFailure(
   message: StoredMessage,
-  failure: { messageId: number; error: AskError } | undefined,
+  failure: { messageId: number; error: AskError; deep: boolean } | undefined,
 ): AnswerView {
   const answer = fromStored(message);
   if (
     message.role !== "assistant" ||
     !failure ||
-    failure.messageId !== message.id ||
-    answer.error
+    failure.messageId !== message.id
   )
     return answer;
-  return { ...answer, error: failure.error };
+  return {
+    ...answer,
+    failedRetry: { error: failure.error, deep: failure.deep },
+  };
 }
 
 const normal = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, "");

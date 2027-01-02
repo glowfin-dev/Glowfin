@@ -255,6 +255,7 @@ export function ChatStreamsProvider({ children }: { children: ReactNode }) {
                     [saved]: {
                       messageId: originalMessageId,
                       error: failedAnswer,
+                      deep: spec.deep,
                     },
                   },
                 }));

@@ -32,6 +32,7 @@ export interface StartTurn {
 export interface ConversationFailure {
   messageId: number;
   error: AskError;
+  deep: boolean;
 }
 
 interface ChatStreamsValue {
