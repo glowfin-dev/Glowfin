@@ -57,6 +57,7 @@ from glowfin.storage.metadata import INDEX_FORMAT_VERSION, MetadataStore, RepoRe
 from glowfin.storage.paths import embedding_cache_dir, legacy_index_files, repomap_path
 from glowfin.storage.symbols import DefRow, FileSymbols, RefRow, SymbolStore
 from glowfin.utils.cache import DiskCache
+from glowfin.utils.lines import split_lines
 from glowfin.utils.logger import get_logger
 
 logger = get_logger("storage.pipeline")
@@ -68,7 +69,9 @@ logger = get_logger("storage.pipeline")
 # the implementing type (not the trait, not <anonymous> when generic), Java enum constants with
 # bodies own their methods. 4: Rust `///` doc comments kept with the definition they describe,
 # definitions linked to the chunk with their code, not one with only their doc comment.
-_CHUNKER_VERSION = 5
+# 6: Kotlin imports and packages recorded, Kotlin signatures start after annotations, JS and
+# TS functions written as class fields indexed as methods.
+_CHUNKER_VERSION = 6
 # Chunks embedded between writes to the vector table (and progress saves).
 _VECTOR_BATCH = 256
 _FETCH_BATCH = 500
@@ -157,12 +160,16 @@ else:
 
 
 @contextmanager
-def _repo_lock(data_dir: Path, repo_id: str, name: str) -> Iterator[None]:
+def repo_lock(data_dir: Path, repo_id: str, name: str) -> Iterator[None]:
     """One indexing run per repository at a time, across processes (server, CLI, MCP)."""
     path = data_dir / "locks" / f"{repo_id}.lock"
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a+b") as handle:
-        if not _try_lock(handle):
+        locked = _try_lock(handle)
+        if not locked:
+            time.sleep(0.05)  # `is_indexing` holds the lock for a moment when it looks
+            locked = _try_lock(handle)
+        if not locked:
             raise IndexBusyError(
                 f"{name} is already being indexed (by glowfin serve or another glowfin index). "
                 "Wait for that run to finish."
@@ -246,7 +253,7 @@ class IndexingPipeline:
                 raise IndexStoppedError(f"Indexing {name} was stopped")
             report(event)
 
-        with _repo_lock(self.data_dir, repo_id, name):
+        with repo_lock(self.data_dir, repo_id, name):
             self.metadata.upsert_repo(repo_id, name, str(root), status="indexing")
             run = _RunState()
             try:
@@ -268,6 +275,21 @@ class IndexingPipeline:
                     )
                 raise
 
+    def is_indexing(self, repo_id: str) -> bool:
+        """Whether a run holds the repository's lock, in this process or another. A crash
+        releases the lock, but leaves the repository's status as it was."""
+        path = self.data_dir / "locks" / f"{repo_id}.lock"
+        try:
+            if not path.exists():
+                return False
+            with path.open("a+b") as handle:
+                if not _try_lock(handle):
+                    return True
+                _unlock(handle)
+        except OSError:  # for example a lock file left by a run as root
+            return False
+        return False
+
     def parse(self, walked: WalkedFile) -> ParsedFile:
         if walked.language in TEXT_LANGUAGES:
             return parse_document(walked.path, walked.content, walked.language)
@@ -287,7 +309,7 @@ class IndexingPipeline:
             )
         # Its own language and lines, like a file whose language has no grammar, so it is found and
         # cited as usual. A notebook's outputs stay out of the index, as when it can't be read.
-        plain = ParsedFile(walked.path, walked.language, walked.content.splitlines())
+        plain = ParsedFile(walked.path, walked.language, split_lines(walked.content))
         plain.index_gaps = walked.language != "notebook"
         chunks = self.chunker.chunk_file(plain)
         return chunks, file_symbols(plain, chunks)

@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 import httpx
+import pytest
 
 from glowfin.generation.llm.anthropic import AnthropicClient
 from glowfin.generation.llm.base import Message
@@ -164,6 +165,29 @@ async def test_suppress_without_report_is_404(tmp_path: Path) -> None:
     async with client_for(create_app(state=state)) as client:
         resp = await client.post(f"/api/repos/{repo_id}/drift/suppress", json={"fingerprint": "x"})
     assert resp.status_code == 404
+
+
+@pytest.mark.parametrize("value", ["exclude = 5", 'exclude = ["docs/**", 5]'])
+async def test_a_wrong_drift_setting_answers_400_and_saves_no_dismissal(
+    tmp_path: Path, value: str
+) -> None:
+    state = make_state(tmp_path, _VERDICTS)
+    repo_id = index_drift_demo(state, tmp_path)
+    async with client_for(create_app(state=state)) as client:
+        report = (await client.post(f"/api/repos/{repo_id}/drift")).json()
+        (stale,) = [f for f in report["findings"] if f["status"] == "stale"]
+        (tmp_path / "drifty" / ".glowfin.toml").write_text(f"[drift]\n{value}\n", encoding="utf-8")
+
+        resp = await client.post(
+            f"/api/repos/{repo_id}/drift/suppress", json={"fingerprint": stale["fingerprint"]}
+        )
+        # Read before anything is saved: a dismissal the report cannot show is not kept.
+        assert state.metadata.drift_suppressions(repo_id) == set()
+        latest = (await client.get(f"/api/repos/{repo_id}/drift/latest")).json()
+
+    assert resp.status_code == 400
+    assert ".glowfin.toml: [drift] exclude" in resp.json()["detail"]
+    assert latest["counts"]["suppressed"] == 0
 
 
 class _FailingLLM(FakeLLM):

@@ -74,6 +74,7 @@ export function commitUrl(
   switch (repo.forge) {
     case "github":
     case "gitea":
+    case "azure":
       return `${base}/commit/${sha}`;
     case "gitlab":
       return `${base}/-/commit/${sha}`;

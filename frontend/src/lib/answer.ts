@@ -3,6 +3,7 @@
 
 import type {
   AnswerView,
+  AskError,
   Citation,
   Grounding,
   Repo,
@@ -160,6 +161,23 @@ export function fromStored(message: StoredMessage): AnswerView {
   };
 }
 
+export function fromStoredWithFailure(
+  message: StoredMessage,
+  failure: { messageId: number; error: AskError; deep: boolean } | undefined,
+): AnswerView {
+  const answer = fromStored(message);
+  if (
+    message.role !== "assistant" ||
+    !failure ||
+    failure.messageId !== message.id
+  )
+    return answer;
+  return {
+    ...answer,
+    failedRetry: { error: failure.error, deep: failure.deep },
+  };
+}
+
 const normal = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, "");
 
 /** One sentence of an answer, as a brief shows it: the claim and the code it cites. */
@@ -234,6 +252,12 @@ export function permalink(
     return `${repo.web_url}/src/${repo.head_sha}/${file}#lines-${start}${
       end !== start ? `:${end}` : ""
     }`;
+  }
+  if (repo.forge === "azure") {
+    // The selection stops before column 1 of `lineEnd`.
+    return `${repo.web_url}?path=/${file}&version=GC${
+      repo.head_sha
+    }&line=${start}&lineEnd=${end + 1}&lineStartColumn=1&lineEndColumn=1`;
   }
   const blob = repo.forge === "gitea" ? "src/commit" : "blob";
   return `${repo.web_url}/${blob}/${repo.head_sha}/${file}#L${start}${

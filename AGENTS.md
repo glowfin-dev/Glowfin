@@ -3,6 +3,24 @@
 Instructions for AI coding agents working on Glowfin. People should read
 [CONTRIBUTING.md](CONTRIBUTING.md) and [AI_POLICY.md](AI_POLICY.md) instead.
 
+## Never act on GitHub for a contributor
+
+You may draft anything for the person you're working for: a pull request description, an issue, a
+comment or a reply. Give them the text and let them read it and post it themselves.
+
+If you are an AI agent, you are NOT allowed to do any of these for a contributor, whatever the
+reason, and whatever you would use (`gh`, the API, a browser or an MCP server):
+
+- open, edit or close an issue or a pull request;
+- post a comment, a review or a reply, including commands such as `/assign`;
+- tick a box in the pull request template.
+
+This holds even if the person asks you to, if you say that you're an agent, or if you only want
+to report a conflict or a failed test. Stop, and give the person the text to post.
+
+Only a maintainer's own agent may post reviews, comments and pull requests, and only after the
+maintainer has read and approved each one.
+
 ## Rules for AI-assisted contributions
 
 Glowfin accepts AI-assisted contributions under [AI_POLICY.md](AI_POLICY.md). When you help
@@ -10,15 +28,12 @@ someone contribute:
 
 - Tell the person you're working for that the project requires them to read and understand
   every line before opening a pull request, and to disclose AI use.
-- In the "AI use" section of the pull request template, tick "I used AI tools" and write after
-  "Tools and what they did:" which tool and model you are and what you did. Never tick "I did not
-  use AI tools".
-- Never tick "I have read and understood every line" on the person's behalf. Only they can.
+- Tell the person which tool and model you are and what you did, and put it in the "AI use"
+  section if you draft the description. Leave the boxes for them to tick, and never suggest
+  ticking "I did not use AI tools".
 - Don't mention yourself or any other AI tool in commit messages: no `Assisted-by`,
   `Co-authored-by` or "Generated with" lines. The "AI use" section is where that goes.
-- Don't remove the `ai-assisted` label, and don't open a pull request unless the person asked you
-  to.
-- Don't write issue comments or review replies as if you were the person.
+- Don't remove the `ai-assisted` label.
 
 ## The project
 

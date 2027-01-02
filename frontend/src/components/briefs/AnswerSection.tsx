@@ -19,7 +19,7 @@ import {
 import { conversationKey } from "../../hooks/useConversations";
 import { claimId, formatTokens, gapsOf, type Claim } from "../../lib/answer";
 import { api } from "../../lib/api";
-import type { AnswerView, Repo } from "../../lib/types";
+import type { AnswerView, FailedRetry, Repo } from "../../lib/types";
 import { cn, timeAgo } from "../../lib/utils";
 import { ClaimRow } from "./ClaimRow";
 
@@ -170,10 +170,12 @@ function SummaryStrip({
 function ProblemBlock({
   answer,
   repoId,
+  retry,
   onRetry,
 }: {
   answer: AnswerView;
   repoId: string;
+  retry?: FailedRetry;
   onRetry?: (deep?: boolean) => void;
 }) {
   const queryClient = useQueryClient();
@@ -184,15 +186,16 @@ function ProblemBlock({
       void queryClient.invalidateQueries({ queryKey: ["repo", repoId] });
     },
   });
-  const error = answer.error;
+  const error = retry?.error ?? answer.error;
   if (!error) return null;
+  const isDeep = retry ? retry.deep : answer.deep;
 
   let title = "Something went wrong";
   let body: React.ReactNode = error.message;
   let action: React.ReactNode = onRetry ? (
     <button
       type="button"
-      onClick={() => onRetry()}
+      onClick={() => onRetry(retry ? retry.deep : answer.deep || undefined)}
       className="btn-secondary min-h-[32px] rounded-lg text-xs"
     >
       <RefreshCw size={13} aria-hidden="true" /> Try again
@@ -210,11 +213,11 @@ function ProblemBlock({
   switch (error.type) {
     case "not_found":
       title = "Not found in this codebase";
-      body = answer.deep
+      body = isDeep
         ? "Even a wider search found no code that answers this. Try the names the code uses, or focus on a definition."
         : "No code that answers this came up. Try the names the code uses, or search wider.";
       action =
-        onRetry && !answer.deep ? (
+        onRetry && !isDeep ? (
           <button
             type="button"
             onClick={() => onRetry(true)}
@@ -459,6 +462,17 @@ export function AnswerSection({
         </p>
       ) : (
         <>
+          {answer.failedRetry && (
+            <ProblemBlock
+              answer={answer}
+              repoId={repo.id}
+              retry={answer.failedRetry}
+              onRetry={
+                section.last && !answer.streaming ? onRegenerate : undefined
+              }
+            />
+          )}
+
           {(answer.streaming || claims.length > 0 || answer.read) && (
             <SummaryStrip answer={answer} claims={claims} onStop={onStop} />
           )}

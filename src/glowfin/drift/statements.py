@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from glowfin.utils.files import repo_file
+from glowfin.utils.lines import split_lines
 
 _FENCE_RE = re.compile(r"^\s{0,3}(```+|~~~+)\s*([\w+-]*)")
 _ATX_RE = re.compile(r"^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$")
@@ -199,7 +200,7 @@ def marker_stands_alone(line: str) -> bool:
 def ignores_whole_file(text: str) -> bool:
     """Whether the file carries a ``glowfin-ignore-file`` marker outside code."""
     fence: str | None = None
-    for line in text.splitlines():
+    for line in split_lines(text):
         match = _FENCE_RE.match(line)
         if fence is not None:
             if match and match.group(1).startswith(fence[0]) and not match.group(2):
@@ -216,7 +217,7 @@ def read_statements(doc_file: str, text: str) -> list[Statement]:
     """Split one documentation file into statements (see the module docstring)."""
     if ignores_whole_file(text):
         return []
-    lines = _set_aside_markup(doc_file, text.splitlines())
+    lines = _set_aside_markup(doc_file, split_lines(text))
     statements: list[Statement] = []
     headings: list[tuple[int, str]] = []
     fence: str | None = None

@@ -31,12 +31,13 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
+from glowfin.drift.changes import HUNK_RE
 from glowfin.drift.findings import DriftFinding, at_least
+from glowfin.utils.lines import split_lines
 
 FIX_MARKER = "<!-- glowfin-fix:{} -->"
 ISSUE_MARKER = "<!-- glowfin-drift-issue -->"
 ISSUE_TITLE = "Documentation drift"
-_HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 _COMMAND_RE = re.compile(
     r"^\s*/glowfin\s+(dismiss|ignore|restore)\s+((?:[0-9a-f]{16}(?![0-9a-zA-Z])[\s,]*)+)(.*)$"
 )
@@ -50,10 +51,10 @@ def diff_lines(patch: str) -> set[int]:
     review comments."""
     lines: set[int] = set()
     number = 0
-    for row in patch.splitlines():
-        hunk = _HUNK_RE.match(row)
+    for row in split_lines(patch):
+        hunk = HUNK_RE.match(row)
         if hunk:
-            number = int(hunk.group(1))
+            number = int(hunk.group(3))
             continue
         if not number or row.startswith("\\"):
             continue

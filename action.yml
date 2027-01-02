@@ -9,6 +9,9 @@ branding:
   color: purple
 
 inputs:
+  check-pr:
+    description: Check the PR description against its diff and report warnings in the job summary. Requires checkout with fetch-depth 0.
+    default: "false"
   path:
     description: Repository directory to check.
     default: "."
@@ -148,6 +151,45 @@ runs:
         # (a json.py in its root, for example) instead of its standard library.
         echo "GLOWFIN_PYTHON=$(uv tool dir)/glowfin/bin/python" >> "$GITHUB_ENV"
 
+    - name: Check pull request description
+      if: inputs.check-pr == 'true' && github.event_name == 'pull_request'
+      shell: bash
+      env:
+        REPO: ${{ inputs.path }}
+        BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      run: |
+        repo=$(git -C "$REPO" rev-parse --show-toplevel)
+        if [ "$(git -C "$repo" rev-parse --is-shallow-repository 2>/dev/null)" = "true" ]; then
+          echo "::notice::PR description check skipped: shallow clone requires actions/checkout fetch-depth 0."
+          exit 0
+        fi
+        base="$BASE_SHA"
+        # base.sha can be older than the branch GitHub merged the pull request into.
+        # In GitHub's merge commit, HEAD^2 is the pull request and HEAD^1 the branch.
+        merged=$(git -C "$repo" rev-parse --verify --quiet "HEAD^2" || true)
+        if [ -n "$merged" ] && [ "$merged" = "$HEAD_SHA" ]; then
+          base=$(git -C "$repo" rev-parse --verify "HEAD^1")
+        fi
+        if ! git -C "$repo" cat-file -e "${base}^{commit}" 2>/dev/null || ! git -C "$repo" cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null; then
+          echo "::notice::PR description check skipped: base or head commit is not available locally (use actions/checkout fetch-depth 0)."
+          exit 0
+        fi
+        # The checkout may be GitHub's synthetic merge commit. Read the PR head
+        # through a temporary worktree without checking out or executing its files.
+        scratch=$(mktemp -d)
+        git -C "$repo" worktree add --detach --no-checkout "$scratch/pr" "$HEAD_SHA"
+        trap 'git -C "$repo" worktree remove --force "$scratch/pr"; rm -f "$scratch/report"; rmdir "$scratch"' EXIT
+        if "$GLOWFIN_PYTHON" -P -c 'import json, sys; sys.stdout.buffer.write((json.load(sys.stdin)["pull_request"]["body"] or "").encode("utf-8"))' < "$GITHUB_EVENT_PATH" |
+          glowfin check-pr "$base" --path "$scratch/pr" --description-file - > "$scratch/report"; then
+          echo '### PR description check' >> "$GITHUB_STEP_SUMMARY"
+          echo >> "$GITHUB_STEP_SUMMARY"
+          sed 's/^/    /' "$scratch/report" >> "$GITHUB_STEP_SUMMARY"
+        else
+          status=$?
+          echo "::notice::PR description check failed (exit $status); continuing."
+        fi
+
     - name: Restore the index, models and verdict cache
       if: inputs.llm == 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -220,9 +262,17 @@ runs:
           since="$PR_BASE_SHA"
           # base.sha can be older than the branch GitHub merged the pull request into, and what that
           # branch removed since isn't the pull request's doing. In GitHub's merge commit, HEAD^2 is
-          # the pull request and HEAD^1 the branch.
+          # the pull request and HEAD^1 the branch. In a clone of a fork, origin/main can be the pull
+          # request's own branch: comparing it with itself would find nothing.
           merged=$(git -C "$INPUT_PATH" rev-parse --verify --quiet "HEAD^2" || true)
-          if [ -n "$merged" ] && [ "$merged" = "$PR_HEAD_SHA" ]; then since="HEAD^1"; fi
+          if [ -n "$merged" ] && [ "$merged" = "$PR_HEAD_SHA" ]; then
+            since="HEAD^1"
+          elif git -C "$INPUT_PATH" merge-base --is-ancestor "$PR_BASE_SHA" "origin/$GITHUB_BASE_REF" 2>/dev/null &&
+               [ -n "${GITHUB_BASE_REF:-}" ] &&
+               git -C "$INPUT_PATH" rev-parse --verify --quiet "origin/$GITHUB_BASE_REF" >/dev/null 2>&1 &&
+               ! git -C "$INPUT_PATH" merge-base --is-ancestor "$PR_HEAD_SHA" "origin/$GITHUB_BASE_REF" 2>/dev/null; then
+            since="origin/$GITHUB_BASE_REF"
+          fi
         fi
         if [ -n "$since" ]; then args+=(--changed-since "$since"); fi
         if [ -n "$BASELINE" ]; then args+=(--baseline "$BASELINE"); fi
@@ -252,7 +302,7 @@ runs:
 
     - name: Upload to code scanning
       if: inputs.sarif == 'true'
-      uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+      uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
       with:
         sarif_file: ${{ steps.drift.outputs.sarif }}
         category: glowfin-drift

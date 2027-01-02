@@ -97,6 +97,17 @@ HEX = "9f86d081884c7d65" + "9a2feaa0c55ad015"
         '{{ "Password", @"{}" }}',
         "{{'token_type': kind, 'access_token': '{}'}}",
         '{{ tokenUrl: opts?.url, clientSecret: "{}" }}',
+        "{{'token_type': kind, 'azure.client_secret': '{}'}}",
+        "if token_type: config['client_secret'] = '{}'",
+        'password: Dict[str,  str] = "{}"',
+        'const apiKey = process.env.API_KEY || "{}";',
+        'const apiKey: string = process.env.API_KEY ?? "{}";',
+        'API_KEY = os.getenv("API_KEY") or "{}"',
+        'API_KEY = ENV["API_KEY"] || "{}"',
+        '$apiKey = getenv("API_KEY") ?: "{}";',
+        "$apiKey = $_ENV['API_KEY'] ?? '{}';",
+        'apiKey: config?.apiKey || process.env.API_KEY || "{}",',
+        'API_KEY = str(os.environ.get("API_KEY", "")) or "{}"',
     ],
 )
 def test_every_way_of_writing_a_secret_is_masked(line: str, value: str) -> None:
@@ -114,10 +125,45 @@ def test_every_way_of_writing_a_secret_is_masked(line: str, value: str) -> None:
         f'let token_url = Some("{VALUE}");',
         "let token: &'a str = parts.next().unwrap();",
         f"{{'token': tok, 'commit': '{HEX}'}}",
+        f"{{'token': tok, 'commit.sha': '{HEX}'}}",
+        "const apiKey = process.env.API_KEY || config.apiKey;",
+        'API_KEY = os.getenv("API_KEY") or get_secret("API_KEY")',
+        'const apiKey = process.env.API_KEY || "your-secret-key-here";',
+        f'const tokenUrl = process.env.TOKEN_URL || "{VALUE}";',
+        f'const apiKey = process.env.API_KEY; const id = other || "{VALUE}";',
+        f'load(api_key=key, build=number or "{VALUE}")',
     ],
 )
 def test_non_secret_wrappers_and_names_stay_readable(code: str) -> None:
     assert redact_text(code) == code
+
+
+def test_a_default_and_a_fallback_on_one_line_are_both_masked() -> None:
+    line = 'API_KEY = os.getenv("API_KEY", "{}") or "{}"'
+    assert redact_lines([line.format(VALUE, HEX)], "python") == ([line.format(MASK, MASK)], 2)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        '@api_key "{}"',
+        'config :app, :api_key, "{}"',
+        '@secret_key "{}"',
+    ],
+)
+def test_elixir_attributes_and_config_values_mask_secrets(line: str) -> None:
+    assert redact_text(line.format(VALUE)) == line.format(MASK)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "@api_key System.fetch_env!(:api_key)",
+        "config :app, :api_key, Application.fetch_env!(:app, :api_key)",
+    ],
+)
+def test_elixir_non_literal_config_values_stay_readable(line: str) -> None:
+    assert redact_text(line) == line
 
 
 @pytest.mark.parametrize(
@@ -164,6 +210,16 @@ def test_expressions_names_and_examples_are_left_alone(code: str, language: str 
     assert redact_lines([code], language) == ([code], 0)
 
 
+def test_perl_data_password_is_masked() -> None:
+    lines = ["__DATA__", "password = " + "8fKq2LmZx9" + "1TbVw7RpYc"]
+    assert redact_lines(lines, "perl") == (["__DATA__", f"password = {MASK}"], 1)
+
+
+def test_perl_constant_is_not_a_secret() -> None:
+    code = "my $api_key = OAUTH2_KEY_V3X9_DEFAULT;"
+    assert redact_lines([code], "perl") == ([code], 0)
+
+
 def test_code_that_mentions_a_key_header_is_left_alone() -> None:
     lines = [
         "def load_key(text):",
@@ -198,7 +254,9 @@ def test_an_excerpt_that_starts_or_ends_inside_a_key_is_masked() -> None:
 
 def test_long_lines_do_not_take_long() -> None:
     started = time.perf_counter()
-    for part in ("token", "password_", "a-", "token: a|", "http://a:", "token ", "<token>"):
+    parts = ("token", "password_", "a-", "token: a|", "http://a:", "token ", "<token>")
+    fallbacks = ("token = a || ", "token = a or ", "token=(", "token=f(a)", "token=[", "token='")
+    for part in parts + fallbacks:
         redact_text((part * 2000)[:2000])
     assert time.perf_counter() - started < 2
 

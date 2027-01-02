@@ -20,6 +20,7 @@ import type {
 } from "../lib/types";
 import {
   ChatStreamsContext,
+  type ConversationFailure,
   type LiveTurn,
   type StartTurn,
 } from "./chatStreams";
@@ -41,7 +42,11 @@ function requestMessage(error: unknown): string {
 export function ChatStreamsProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const [turns, setTurns] = useState<LiveTurn[]>([]);
+  const [failures, setFailures] = useState<
+    Record<string, Record<string, ConversationFailure>>
+  >({});
   const controllers = useRef(new Map<string, AbortController>());
+  const latestTurnIds = useRef(new Map<string, string>());
 
   const patch = useCallback(
     (id: string, update: (turn: LiveTurn) => LiveTurn) => {
@@ -67,8 +72,22 @@ export function ChatStreamsProvider({ children }: { children: ReactNode }) {
 
   const start = useCallback(
     (spec: StartTurn): string => {
+      const existingConversationId = spec.conversationId;
+      if (existingConversationId) {
+        setFailures((all) => {
+          const repoFailures = { ...all[spec.repoId] };
+          delete repoFailures[existingConversationId];
+          return { ...all, [spec.repoId]: repoFailures };
+        });
+      }
+
       counter += 1;
       const id = `turn-${Date.now()}-${counter}`;
+      const originalMessageId = spec.originalMessageId;
+      const latestKey = spec.conversationId
+        ? JSON.stringify([spec.repoId, spec.conversationId])
+        : null;
+      if (latestKey) latestTurnIds.current.set(latestKey, id);
       const controller = new AbortController();
       controllers.current.set(id, controller);
       const turn: LiveTurn = {
@@ -101,6 +120,7 @@ export function ChatStreamsProvider({ children }: { children: ReactNode }) {
       const started = performance.now();
       let conversationId = spec.conversationId;
       let finished = false;
+      let failure: AskError | null = null;
 
       void streamSSE(endpoints.ask(spec.repoId), {
         method: "POST",
@@ -159,10 +179,13 @@ export function ChatStreamsProvider({ children }: { children: ReactNode }) {
             case "notice":
               patchAnswer(id, () => ({ notice: String(d.message ?? "") }));
               break;
-            case "error":
+            case "error": {
               finished = true;
-              patchAnswer(id, () => ({ error: d as unknown as AskError }));
+              const askError = d as unknown as AskError;
+              failure = askError;
+              patchAnswer(id, () => ({ error: askError }));
               break;
+            }
             case "done":
               finished = true;
               patchAnswer(id, () => ({
@@ -181,14 +204,14 @@ export function ChatStreamsProvider({ children }: { children: ReactNode }) {
           if (controller.signal.aborted) return;
           finished = true;
           const network = error instanceof TypeError;
-          patchAnswer(id, () => ({
-            error: {
-              type: network ? "network" : "request_failed",
-              message: network
-                ? "Couldn't reach the Glowfin server. Is `glowfin serve` still running?"
-                : requestMessage(error),
-            },
-          }));
+          const requestError: AskError = {
+            type: network ? "network" : "request_failed",
+            message: network
+              ? "Couldn't reach the Glowfin server. Is `glowfin serve` still running?"
+              : requestMessage(error),
+          };
+          failure = requestError;
+          patchAnswer(id, () => ({ error: requestError }));
         })
         .finally(() => {
           const aborted = controller.signal.aborted;
@@ -215,7 +238,32 @@ export function ChatStreamsProvider({ children }: { children: ReactNode }) {
                 }),
               ]),
             )
-            .finally(() => remove(id));
+            .finally(() => {
+              const failedAnswer = failure;
+              if (
+                spec.regenerate &&
+                !aborted &&
+                failedAnswer &&
+                originalMessageId !== undefined &&
+                latestKey &&
+                latestTurnIds.current.get(latestKey) === id
+              ) {
+                setFailures((all) => ({
+                  ...all,
+                  [spec.repoId]: {
+                    ...all[spec.repoId],
+                    [saved]: {
+                      messageId: originalMessageId,
+                      error: failedAnswer,
+                      deep: spec.deep,
+                    },
+                  },
+                }));
+              }
+              if (latestKey && latestTurnIds.current.get(latestKey) === id)
+                latestTurnIds.current.delete(latestKey);
+              remove(id);
+            });
         });
       return id;
     },
@@ -227,8 +275,8 @@ export function ChatStreamsProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo(
-    () => ({ turns, start, stop, dismiss: remove }),
-    [turns, start, stop, remove],
+    () => ({ turns, failures, start, stop, dismiss: remove }),
+    [turns, failures, start, stop, remove],
   );
   return (
     <ChatStreamsContext.Provider value={value}>

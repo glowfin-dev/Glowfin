@@ -8,19 +8,23 @@ import json
 import stat
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
 import pytest
 from typer.testing import CliRunner
 
-from glowfin import __version__, cli
+from glowfin import __version__, cli, models
 from glowfin import config as config_module
-from glowfin.cli import _common, warm
+from glowfin.cli import _common, doctor, warm
 from glowfin.cli._common import configured_models, display_path
-from glowfin.config import credentials_path, get_config
+from glowfin.config import credentials_path, get_config, user_config_path
+from glowfin.models import store as model_store
 from glowfin.server import create_app
+from glowfin.storage import metadata
 from glowfin.storage.paths import data_fingerprint, repo_dir
+from glowfin.utils.shell import shell_quote
 from tests.e2e.conftest import index_demo, make_state
 
 _ANSWER = "The handle_route function dispatches to resolve [C1:1-2]."
@@ -141,7 +145,7 @@ def test_an_unindexed_folder_explains_how_to_index_it(
     result = run("ask", "anything")
     assert result.exit_code == 1
     assert "isn't indexed yet" in result.stderr
-    assert f"glowfin index {other}" in result.stderr
+    assert f"glowfin index {shell_quote(str(other))}" in result.stderr
 
 
 def test_chat_keeps_one_conversation_and_continues_it(indexed: tuple[Any, str]) -> None:
@@ -394,7 +398,9 @@ def test_doctor_reports_a_missing_key_and_the_index(indexed: tuple[Any, str]) ->
     checks = json.loads(result.stdout)
     by_area = {c["area"]: c for c in checks}
     llm = next(c for c in checks if c["area"].startswith("Language model"))
-    assert llm["status"] == "fail" and "glowfin config set-key groq" in llm["hint"]
+    assert llm["status"] == "fail"
+    assert llm["message"] == "No API key for groq."
+    assert "glowfin config set-key groq" in llm["hint"]
     assert by_area["Settings"]["status"] == "ok"
     assert any(c["area"].startswith("Repositor") for c in checks)
 
@@ -442,6 +448,175 @@ def test_doctor_checks_the_key_against_the_providers_model_list(
         "https://api.groq.com/openai/v1/models",
         {"Authorization": "Bearer gsk_test_123"},
     )
+
+
+def test_doctor_reports_invalid_settings(indexed: tuple[Any, str]) -> None:
+    path = user_config_path()
+    path.write_text("[generation", encoding="utf-8")
+
+    result = run("doctor", "--offline", "--json")
+
+    assert result.exit_code == 1, result.output
+    version, settings = json.loads(result.stdout)
+    assert version["area"] == "Glowfin"
+    assert settings["area"] == "Settings"
+    assert settings["status"] == "fail"
+    assert settings["message"].startswith("The settings can't be read:")
+    assert f"Fix or remove {display_path(path)}" in settings["hint"]
+    assert settings["fixable"] is False
+
+
+def test_doctor_warns_when_the_provider_does_not_list_the_model(
+    indexed: tuple[Any, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = "https://llm.example/v1"
+    monkeypatch.setenv("GLOWFIN_LLM_BACKEND", "openai-compatible")
+    monkeypatch.setenv("GLOWFIN_LLM_BASE_URL", f"{url}/")
+    monkeypatch.setenv("GLOWFIN_LLM_MODEL", "demo")
+    monkeypatch.delenv("GLOWFIN_LLM_API_KEY", raising=False)
+    monkeypatch.setattr(warm, "find_server", lambda _: None)
+
+    def fake_get(request_url: str, **_: object) -> httpx.Response:
+        assert request_url == f"{url}/models"
+        return httpx.Response(200, json={"data": [{"id": "other"}]})
+
+    monkeypatch.setattr(httpx, "get", fake_get)
+    result = run("doctor", "--json")
+
+    assert result.exit_code == 0, result.output
+    llm = next(c for c in json.loads(result.stdout) if c["area"].startswith("Language model"))
+    assert llm["status"] == "warn" and llm["fixable"] is False
+    assert llm["message"] == "The key works, but openai-compatible doesn't list demo."
+    assert llm["hint"] == "Pick a listed model with: glowfin config set model <name>"
+
+
+@pytest.mark.parametrize(
+    ("name", "status", "exit_code"),
+    [("other:latest", "fail", 1), ("demo:latest", "ok", 0)],
+    ids=["missing", "pulled"],
+)
+def test_doctor_checks_whether_ollama_has_the_model(
+    indexed: tuple[Any, str],
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    status: str,
+    exit_code: int,
+) -> None:
+    url = "http://127.0.0.1:11434"
+    monkeypatch.setenv("GLOWFIN_LLM_BACKEND", "ollama")
+    monkeypatch.setenv("GLOWFIN_LLM_MODEL", "demo")
+    monkeypatch.setenv("OLLAMA_BASE_URL", url)
+    monkeypatch.setattr(warm, "find_server", lambda _: None)
+
+    def fake_get(request_url: str, **_: object) -> httpx.Response:
+        assert request_url == f"{url}/api/tags"
+        return httpx.Response(
+            200, request=httpx.Request("GET", request_url), json={"models": [{"name": name}]}
+        )
+
+    monkeypatch.setattr(httpx, "get", fake_get)
+    result = run("doctor", "--json")
+
+    assert result.exit_code == exit_code, result.output
+    llm = next(
+        c for c in json.loads(result.stdout) if c["area"] == "Language model (ollama · demo)"
+    )
+    assert llm["status"] == status
+    if status == "fail":
+        assert llm["message"] == "Ollama is running but demo isn't pulled."
+        assert llm["hint"] == "ollama pull demo"
+        assert llm["fixable"] is False
+    else:
+        assert "Ollama is running and has the model" in llm["message"]
+
+
+def test_doctor_downloads_only_the_missing_local_model_with_fix(
+    indexed: tuple[Any, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GLOWFIN_LLM_BACKEND", "ollama")
+    missing = configured_models()[0]
+    downloaded: list[models.ModelSpec] = []
+    cached_file = tmp_path / "cached-model"
+    cached_file.write_bytes(b"fake weights")
+
+    def cached_files(spec: models.ModelSpec) -> dict[str, Path]:
+        if spec == missing and spec not in downloaded:
+            return {}
+        return dict.fromkeys(spec.required_files, cached_file)
+
+    monkeypatch.setattr(model_store, "cached_files", cached_files)
+    monkeypatch.setattr(models, "download", downloaded.append)
+
+    report = run("doctor", "--offline", "--json")
+
+    assert report.exit_code == 0, report.output
+    local = next(c for c in json.loads(report.stdout) if c["area"] == "Local models")
+    assert local["status"] == "warn" and local["fixable"] is True
+    assert missing.name.split("/")[-1] in local["message"]
+    assert "glowfin doctor --fix" in local["hint"]
+    assert downloaded == []
+
+    repaired = run("doctor", "--offline", "--fix", "--json")
+
+    assert repaired.exit_code == 0, repaired.output
+    assert downloaded == [missing]
+    assert "Downloaded 1 model(s)." in repaired.stderr
+    local = next(c for c in json.loads(repaired.stdout) if c["area"] == "Local models")
+    assert local["status"] == "ok" and local["fixable"] is False
+
+
+def test_doctor_warns_when_the_data_disk_is_full(
+    indexed: tuple[Any, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state, _ = indexed
+    monkeypatch.setenv("GLOWFIN_LLM_BACKEND", "ollama")
+
+    def disk_usage(path: Path) -> SimpleNamespace:
+        assert path == state.data_dir
+        return SimpleNamespace(free=0)
+
+    monkeypatch.setattr(doctor, "shutil", SimpleNamespace(disk_usage=disk_usage))
+    result = run("doctor", "--offline", "--json")
+
+    assert result.exit_code == 0, result.output
+    data = next(c for c in json.loads(result.stdout) if c["area"] == "Data")
+    assert data["status"] == "warn" and data["fixable"] is False
+    assert "0 MB free" in data["message"]
+    assert data["hint"] == "Free some disk space: indexing needs room."
+
+
+def test_doctor_rebuilds_an_old_index_with_fix(
+    indexed: tuple[Any, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    state, repo_id = indexed
+    monkeypatch.setenv("GLOWFIN_LLM_BACKEND", "ollama")
+    # Keep this repair focused on the index even if the model cache is empty.
+    monkeypatch.setattr(model_store, "cached_files", lambda _: {})
+    monkeypatch.setattr(models, "is_cached", lambda _: True)
+    repo = state.metadata.get_repo(repo_id)
+    assert repo is not None
+    old_version = metadata.OLDEST_SERVED_FORMAT - 1
+    with monkeypatch.context() as patch:
+        patch.setattr(metadata, "INDEX_FORMAT_VERSION", old_version)
+        state.metadata.mark_indexed(repo_id, repo.embedder, repo.index_settings)
+
+    report = run("doctor", "--offline", "--json")
+
+    assert report.exit_code == 0, report.output
+    old = next(c for c in json.loads(report.stdout) if c["area"] == "Repository demo")
+    assert old["status"] == "warn" and old["fixable"] is True
+    assert "indexed by an older Glowfin release" in old["message"]
+    assert old["hint"] == "glowfin doctor --fix"
+    assert state.metadata.get_repo(repo_id).index_version == old_version
+
+    repaired = run("doctor", "--offline", "--fix", "--json")
+
+    assert repaired.exit_code == 0, repaired.output
+    assert "built from scratch" in repaired.stderr
+    assert "Indexed demo again." in repaired.stderr
+    assert state.metadata.get_repo(repo_id).index_version == metadata.INDEX_FORMAT_VERSION
+    repos = next(c for c in json.loads(repaired.stdout) if c["area"] == "Repositories")
+    assert repos["status"] == "ok" and repos["fixable"] is False
 
 
 async def test_parse_sse_handles_comments_multiline_data_and_a_missing_last_blank() -> None:
@@ -559,6 +734,7 @@ def test_a_version_of_a_url_is_named_after_it_and_removed_with_its_clone(
     def fake_clone(remote: str, target: Path) -> None:
         shutil.copytree(tmp_path / "demo", target)
         _git("init", "-q", "-b", "main", str(target))
+        _git("-C", str(target), "remote", "add", "origin", remote)
         _commit_all(target, "first")
 
     pulls: list[Path] = []
@@ -599,6 +775,293 @@ def test_a_branch_that_moved_updates_its_version(indexed: tuple[Any, str], tmp_p
     assert not Path(first["source"]).exists()
     names = [r["name"] for r in json.loads(run("list", "--json").stdout)]
     assert names.count("proj@main") == 1
+
+
+def test_same_name_repos_keep_separate_ref_versions(
+    indexed: tuple[Any, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from glowfin.storage import sources
+
+    ann_url = "https://github.com/ann/api"
+    bob_url = "https://github.com/bob/api"
+    cloned: list[str] = []
+
+    def fake_clone(remote: str, target: Path) -> None:
+        cloned.append(remote)
+        target.mkdir(parents=True)
+        owner = remote.rsplit("/", 2)[-2]
+        (target / "app.py").write_text(f"OWNER = '{owner}'\n")
+        _git("init", "-q", "-b", "main", str(target))
+        _git("-C", str(target), "remote", "add", "origin", remote)
+        _commit_all(target, "v1")
+        _git("-C", str(target), "tag", "v1")
+
+    monkeypatch.setattr(sources, "clone_repository", fake_clone)
+    monkeypatch.setattr(sources, "update_clone", lambda source: None)
+
+    ann_v1 = json.loads(run("index", ann_url, "--ref", "v1", "--json").stdout)
+    bob_v1 = json.loads(run("index", bob_url, "--ref", "v1", "--json").stdout)
+    assert cloned == [ann_url, bob_url]
+    assert ann_v1["id"] != bob_v1["id"]
+    assert ann_v1["name"] == "api@v1" and bob_v1["name"] == "api@v1"
+    assert Path(ann_v1["source"]).is_dir() and Path(bob_v1["source"]).is_dir()
+    assert "OWNER = 'ann'" in (Path(ann_v1["source"]) / "app.py").read_text()
+    assert "OWNER = 'bob'" in (Path(bob_v1["source"]) / "app.py").read_text()
+
+    # Re-indexing the same version of the same repo still updates it.
+    ann_v1_again = json.loads(run("index", ann_url, "--ref", "v1", "--json").stdout)
+    assert ann_v1_again["id"] == ann_v1["id"]
+    assert cloned == [ann_url, bob_url]
+
+
+def test_indexed_same_name_repos_do_not_overwrite_each_others_ref_version(
+    indexed: tuple[Any, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from glowfin.storage import sources
+
+    ann_url = "https://github.com/ann/api"
+    bob_url = "https://github.com/bob/api"
+
+    def fake_clone(remote: str, target: Path) -> None:
+        target.mkdir(parents=True)
+        owner = remote.rsplit("/", 2)[-2]
+        (target / "app.py").write_text(f"OWNER = '{owner}'\n")
+        _git("init", "-q", "-b", "main", str(target))
+        _git("-C", str(target), "remote", "add", "origin", remote)
+        _commit_all(target, "v1")
+        _git("-C", str(target), "tag", "v1")
+
+    monkeypatch.setattr(sources, "clone_repository", fake_clone)
+    monkeypatch.setattr(sources, "update_clone", lambda source: None)
+
+    ann = json.loads(run("index", ann_url, "--json").stdout)
+    bob = json.loads(run("index", bob_url, "--json").stdout)
+    assert ann["id"] != bob["id"]
+    assert ann["name"] == "api" and bob["name"] == "api"
+
+    ann_v1 = json.loads(run("index", ann_url, "--ref", "v1", "--json").stdout)
+    bob_v1 = json.loads(run("index", bob_url, "--ref", "v1", "--json").stdout)
+    assert ann_v1["name"] == "api@v1" and bob_v1["name"] == "api@v1"
+    assert ann_v1["id"] != bob_v1["id"]
+    assert ann_v1["id"] not in (ann["id"], bob["id"])
+    assert bob_v1["id"] not in (ann["id"], bob["id"])
+    assert Path(ann_v1["source"]).is_dir() and Path(bob_v1["source"]).is_dir()
+    assert "OWNER = 'ann'" in (Path(ann_v1["source"]) / "app.py").read_text()
+    assert "OWNER = 'bob'" in (Path(bob_v1["source"]) / "app.py").read_text()
+
+
+def test_dotless_ssh_host_ref_version_updates_in_place(
+    indexed: tuple[Any, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from glowfin.storage import sources
+
+    remote_url = "git@gitserver:ann/api"
+    cloned: list[str] = []
+    pulls: list[Path] = []
+
+    def fake_clone(remote: str, target: Path) -> None:
+        cloned.append(remote)
+        target.mkdir(parents=True)
+        (target / "app.py").write_text("VERSION = 1\n")
+        _git("init", "-q", "-b", "main", str(target))
+        _git("-C", str(target), "remote", "add", "origin", remote)
+        _commit_all(target, "v1")
+        _git("-C", str(target), "tag", "v1")
+
+    monkeypatch.setattr(sources, "clone_repository", fake_clone)
+    monkeypatch.setattr(sources, "update_clone", lambda source: pulls.append(source))
+
+    first = json.loads(run("index", remote_url, "--ref", "v1", "--json").stdout)
+    second = json.loads(run("index", remote_url, "--ref", "v1", "--json").stdout)
+    third = json.loads(run("index", f"{remote_url}.git", "--ref", "v1", "--json").stdout)
+    assert second["id"] == first["id"]
+    assert third["id"] == first["id"]
+    assert cloned == [remote_url]
+    assert pulls == [
+        Path(get_config().data_dir) / "clones" / first["id"],
+        Path(get_config().data_dir) / "clones" / first["id"],
+    ]
+    names = [r["name"] for r in json.loads(run("list", "--json").stdout)]
+    assert names.count("api@v1") == 1
+
+
+def test_ref_version_updates_after_base_repo_is_removed(
+    indexed: tuple[Any, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from glowfin.storage import sources
+
+    ann_url = "https://github.com/ann/api"
+
+    def fake_clone(remote: str, target: Path) -> None:
+        target.mkdir(parents=True)
+        (target / "app.py").write_text("OWNER = 'ann'\n")
+        _git("init", "-q", "-b", "main", str(target))
+        _git("-C", str(target), "remote", "add", "origin", remote)
+        _commit_all(target, "v1")
+        _git("-C", str(target), "tag", "v1")
+
+    monkeypatch.setattr(sources, "clone_repository", fake_clone)
+    monkeypatch.setattr(sources, "update_clone", lambda source: None)
+
+    json.loads(run("index", ann_url, "--json").stdout)
+    first_v1 = json.loads(run("index", ann_url, "--ref", "v1", "--json").stdout)
+    removed = run("remove", "api", "--yes")
+    assert removed.exit_code == 0, removed.output
+
+    second_v1 = json.loads(run("index", ann_url, "--ref", "v1", "--json").stdout)
+    assert second_v1["id"] == first_v1["id"]
+    assert Path(second_v1["source"]).is_dir()
+    assert not Path(first_v1["source"]).exists()
+    names = [r["name"] for r in json.loads(run("list", "--json").stdout)]
+    assert names.count("api@v1") == 1
+
+
+def test_local_checkout_ref_version_updates_from_its_github_url(
+    indexed: tuple[Any, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from glowfin.storage import sources
+
+    remote_url = "https://github.com/ann/api"
+    local = tmp_path / "api"
+    local.mkdir()
+    (local / "app.py").write_text("OWNER = 'ann'\n")
+    _git("init", "-q", "-b", "main", str(local))
+    _git("-C", str(local), "remote", "add", "origin", remote_url)
+    _commit_all(local, "v1")
+    _git("-C", str(local), "tag", "v1")
+
+    def fake_clone(remote: str, target: Path) -> None:
+        target.mkdir(parents=True)
+        (target / "app.py").write_text("OWNER = 'ann'\n")
+        _git("init", "-q", "-b", "main", str(target))
+        _git("-C", str(target), "remote", "add", "origin", remote)
+        _commit_all(target, "v1")
+        _git("-C", str(target), "tag", "v1")
+
+    monkeypatch.setattr(sources, "clone_repository", fake_clone)
+    monkeypatch.setattr(sources, "update_clone", lambda source: None)
+
+    first_v1 = json.loads(run("index", str(local), "--ref", "v1", "--json").stdout)
+    second_v1 = json.loads(run("index", remote_url, "--ref", "v1", "--json").stdout)
+    assert second_v1["id"] == first_v1["id"]
+    assert Path(second_v1["source"]).is_dir()
+    assert not Path(first_v1["source"]).exists()
+    names = [r["name"] for r in json.loads(run("list", "--json").stdout)]
+    assert names.count("api@v1") == 1
+
+
+def test_legacy_folder_ref_version_updates_when_branch_moves(
+    indexed: tuple[Any, str], tmp_path: Path
+) -> None:
+    local = tmp_path / "api"
+    local.mkdir()
+    (local / "app.py").write_text("OWNER = 'ann'\nVERSION = 1\n")
+    _git("init", "-q", "-b", "main", str(local))
+    _git("-C", str(local), "remote", "add", "origin", "https://github.com/ann/api")
+    _commit_all(local, "v1")
+
+    first = json.loads(run("index", str(local), "--ref", "main", "--json").stdout)
+    # Simulate a snapshot made by older Glowfin before glowfin.origin existed.
+    _git("-C", first["source"], "config", "--unset", "glowfin.origin")
+
+    (local / "app.py").write_text("OWNER = 'ann'\nVERSION = 2\n")
+    _commit_all(local, "v2")
+
+    second = json.loads(run("index", str(local), "--ref", "main", "--json").stdout)
+    assert second["id"] == first["id"]
+    names = [r["name"] for r in json.loads(run("list", "--json").stdout)]
+    assert names.count("api@main") == 1
+
+
+def test_folder_ref_version_updates_after_adding_remote(
+    indexed: tuple[Any, str], tmp_path: Path
+) -> None:
+    local = tmp_path / "api"
+    local.mkdir()
+    (local / "app.py").write_text("OWNER = 'ann'\nVERSION = 1\n")
+    _git("init", "-q", "-b", "main", str(local))
+    _commit_all(local, "v1")
+
+    first = json.loads(run("index", str(local), "--ref", "main", "--json").stdout)
+
+    _git("-C", str(local), "remote", "add", "origin", "https://github.com/ann/api")
+    (local / "app.py").write_text("OWNER = 'ann'\nVERSION = 2\n")
+    _commit_all(local, "v2")
+
+    second = json.loads(run("index", str(local), "--ref", "main", "--json").stdout)
+    assert second["id"] == first["id"]
+    names = [r["name"] for r in json.loads(run("list", "--json").stdout)]
+    assert names.count("api@main") == 1
+
+
+def test_folder_and_remote_ref_versions_do_not_share_snapshot_after_adding_remote(
+    indexed: tuple[Any, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from glowfin.storage import sources
+
+    remote_url = "https://github.com/ann/api"
+    local = tmp_path / "api"
+    local.mkdir()
+    (local / "app.py").write_text("OWNER = 'local'\n")
+    _git("init", "-q", "-b", "main", str(local))
+    _commit_all(local, "v1")
+    _git("-C", str(local), "tag", "v1")
+
+    def fake_clone(remote: str, target: Path) -> None:
+        target.mkdir(parents=True)
+        (target / "app.py").write_text("OWNER = 'remote'\n")
+        _git("init", "-q", "-b", "main", str(target))
+        _git("-C", str(target), "remote", "add", "origin", remote)
+        _commit_all(target, "v1")
+        _git("-C", str(target), "tag", "v1")
+
+    monkeypatch.setattr(sources, "clone_repository", fake_clone)
+    monkeypatch.setattr(sources, "update_clone", lambda source: None)
+
+    local_v1 = json.loads(run("index", str(local), "--ref", "v1", "--json").stdout)
+    remote_v1 = json.loads(run("index", remote_url, "--ref", "v1", "--json").stdout)
+
+    _git("-C", str(local), "remote", "add", "origin", remote_url)
+    local_v1_again = json.loads(run("index", str(local), "--ref", "v1", "--json").stdout)
+
+    assert local_v1_again["id"] == local_v1["id"]
+    assert local_v1_again["id"] != remote_v1["id"]
+    assert local_v1_again["source"] != remote_v1["source"]
+
+    removed = run("remove", local_v1["id"], "--yes")
+    assert removed.exit_code == 0, removed.output
+    assert Path(remote_v1["source"]).is_dir()
+    assert "OWNER = 'remote'" in (Path(remote_v1["source"]) / "app.py").read_text()
+
+
+def test_ref_version_updates_after_snapshot_folder_is_deleted(
+    indexed: tuple[Any, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from glowfin.storage import sources
+    from glowfin.utils.files import remove_tree
+
+    remote_url = "https://github.com/ann/api"
+
+    def fake_clone(remote: str, target: Path) -> None:
+        target.mkdir(parents=True)
+        (target / "app.py").write_text("OWNER = 'ann'\n")
+        _git("init", "-q", "-b", "main", str(target))
+        _git("-C", str(target), "remote", "add", "origin", remote)
+        _commit_all(target, "v1")
+        _git("-C", str(target), "tag", "v1")
+
+    monkeypatch.setattr(sources, "clone_repository", fake_clone)
+    monkeypatch.setattr(sources, "update_clone", lambda source: None)
+
+    first = json.loads(run("index", remote_url, "--ref", "v1", "--json").stdout)
+    remove_tree(first["source"])
+    assert not Path(first["source"]).exists()
+
+    second = json.loads(run("index", remote_url, "--ref", "v1", "--json").stdout)
+    assert second["id"] == first["id"]
+    assert Path(second["source"]).is_dir()
+    names = [r["name"] for r in json.loads(run("list", "--json").stdout)]
+    assert names.count("api@v1") == 1
 
 
 def _cp1252_stream() -> tuple[io.BytesIO, io.TextIOWrapper]:
@@ -660,7 +1123,7 @@ def test_main_reconfigures_cp1252_stdio_for_error_panel(
     assert exc_info.value.code == 1
     out_stream.flush()
     err_stream.flush()
-    stdout = out_raw.getvalue().decode("utf-8")
-    assert "✗" in stdout
-    assert "boom" in stdout
-    assert "Traceback" not in stdout
+    stderr = err_raw.getvalue().decode("utf-8")
+    assert "✗" in stderr
+    assert "boom" in stderr
+    assert "Traceback" not in stderr

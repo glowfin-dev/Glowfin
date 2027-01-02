@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -19,9 +20,18 @@ ROOT = Path(__file__).parents[2]
 @pytest.mark.parametrize("action", ["action.yml", "bot/action.yml"])
 def test_python_never_imports_from_the_checked_out_repository(action: str) -> None:
     text = (ROOT / action).read_text(encoding="utf-8")
-    calls = re.findall(r'(?:"\$GLOWFIN_PYTHON"|\bpython3?) -.*', text)
+    calls = re.findall(r'(?:\"\$GLOWFIN_PYTHON\"|\bpython3?) -.*', text)
     assert calls
-    assert [c for c in calls if not c.startswith('"$GLOWFIN_PYTHON" -P ')] == []
+    assert [c for c in calls if not c.startswith('\"$GLOWFIN_PYTHON\" -P ')] == []
+
+
+def test_action_auto_base_ref_handles_merge_commits_and_fallbacks() -> None:
+    """Case 7: --changed-since auto picks the right base for a PR checkout."""
+    text = (ROOT / "action.yml").read_text(encoding="utf-8")
+    assert 'git -C "$INPUT_PATH" rev-parse --verify --quiet "HEAD^2"' in text
+    assert 'since="$PR_BASE_SHA"' in text
+    assert 'GITHUB_BASE_REF' in text
+    assert 'origin/$GITHUB_BASE_REF' in text
 
 
 @pytest.mark.parametrize(
@@ -101,6 +111,126 @@ def pull_request(tmp_path: Path) -> tuple[Path, str, str]:
 needs_bash = pytest.mark.skipif(sys.platform == "win32", reason="the action's script needs bash")
 
 
+def _run_check_pr_step(
+    root: Path, base: str, head: str, body: str
+) -> tuple[subprocess.CompletedProcess[str], str]:
+    bash = "bash"
+    if sys.platform == "win32":
+        bash = str(Path(os.environ["ProgramFiles"]) / "Git/bin/bash.exe")
+        if not Path(bash).exists():
+            pytest.skip("the action's script needs Git Bash")
+    action = (ROOT / "action.yml").read_text(encoding="utf-8")
+    step = action.split("    - name: Check pull request description\n")[1].split("    - name:")[0]
+    assert "inputs.check-pr == 'true' && github.event_name == 'pull_request'" in step
+    script = textwrap.dedent(step.split("      run: |\n")[1])
+    event = root / "event.json"
+    summary = root / "summary.md"
+    if summary.exists():
+        summary.unlink()
+    event.write_text(json.dumps({"pull_request": {"body": body}}))
+    env = {
+        **os.environ,
+        "PATH": str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"],
+        "GLOWFIN_PYTHON": sys.executable,
+        "REPO": str(root),
+        "BASE_SHA": base,
+        "HEAD_SHA": head,
+        "GITHUB_EVENT_PATH": str(event),
+        "GITHUB_STEP_SUMMARY": str(summary),
+    }
+    proc = subprocess.run(
+        [bash, "-eo", "pipefail", "-c", script],
+        cwd=root,
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    report = summary.read_text(encoding="utf-8") if summary.exists() else ""
+    return proc, report
+
+
+def test_pr_description_summary_uses_event_head(pull_request: tuple[Path, str, str]) -> None:
+    root, base, head = pull_request
+    _, report = _run_check_pr_step(root, base, head, "Adds tests. $(touch unexpected)")
+    assert "No test file changed" in report
+    assert "Unmentioned file: pr.py" in report
+    assert "main.py" not in report
+    assert not (root / "unexpected").exists()
+
+
+def test_pr_description_synthetic_merge_uses_head_first_parent(
+    pull_request: tuple[Path, str, str],
+) -> None:
+    root, base, head = pull_request
+    _git(root, "checkout", "-q", "--detach", "main")
+    _git(root, "merge", "-q", "--no-ff", "--no-edit", "pr")
+    _, report = _run_check_pr_step(root, base, head, "Adds tests.")
+    assert "No test file changed" in report
+    assert "Unmentioned file: pr.py" in report
+    assert "main.py" not in report
+
+
+def test_pr_description_skips_shallow_checkout_with_notice(
+    pull_request: tuple[Path, str, str], tmp_path: Path
+) -> None:
+    root, base, head = pull_request
+    shallow = tmp_path / "shallow"
+    _git(root, "clone", "-q", "--depth", "1", f"file://{root.as_posix()}", str(shallow))
+    proc, report = _run_check_pr_step(shallow, base, head, "Adds tests.")
+    assert "::notice::" in proc.stdout
+    assert "fetch-depth 0" in proc.stdout
+    assert report == ""
+
+
+def test_pr_description_failure_emits_notice_and_continues(
+    pull_request: tuple[Path, str, str], tmp_path: Path
+) -> None:
+    root, base, head = pull_request
+    bash = "bash"
+    if sys.platform == "win32":
+        bash = str(Path(os.environ["ProgramFiles"]) / "Git/bin/bash.exe")
+        if not Path(bash).exists():
+            pytest.skip("the action's script needs Git Bash")
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    stub = fake_bin / "glowfin"
+    stub.write_text("#!/usr/bin/env bash\nexit 2\n", encoding="utf-8")
+    stub.chmod(0o755)
+    action = (ROOT / "action.yml").read_text(encoding="utf-8")
+    step = action.split("    - name: Check pull request description\n")[1].split("    - name:")[0]
+    script = textwrap.dedent(step.split("      run: |\n")[1])
+    event = root / "event.json"
+    summary = root / "summary.md"
+    if summary.exists():
+        summary.unlink()
+    event.write_text(json.dumps({"pull_request": {"body": "Adds tests."}}))
+    env = {
+        **os.environ,
+        "PATH": str(fake_bin)
+        + os.pathsep
+        + str(Path(sys.executable).parent)
+        + os.pathsep
+        + os.environ["PATH"],
+        "GLOWFIN_PYTHON": sys.executable,
+        "REPO": str(root),
+        "BASE_SHA": base,
+        "HEAD_SHA": head,
+        "GITHUB_EVENT_PATH": str(event),
+        "GITHUB_STEP_SUMMARY": str(summary),
+    }
+    proc = subprocess.run(
+        [bash, "-eo", "pipefail", "-c", script],
+        cwd=root,
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert "::notice::PR description check failed (exit 2); continuing." in proc.stdout
+    assert not summary.exists()
+
+
 @needs_bash
 def test_githubs_merge_commit_is_compared_with_the_main_it_merged_into(
     pull_request: tuple[Path, str, str],
@@ -124,6 +254,20 @@ def test_other_checkouts_are_compared_with_the_events_base_commit(
     # The pull request's branch, whose last commit is a merge too: its HEAD^1 is its own work.
     _git(root, "merge", "-q", "--no-edit", "main")
     assert _since(root, base, _git(root, "rev-parse", "HEAD")) == base
+
+
+@needs_bash
+def test_a_forks_own_main_is_not_taken_for_the_branch_to_compare_with(
+    pull_request: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, base, head = pull_request
+    monkeypatch.setenv("GITHUB_BASE_REF", "main")
+    _git(root, "checkout", "-q", "pr")
+    _git(root, "update-ref", "refs/remotes/origin/main", "main")
+    assert _since(root, base, head) == "origin/main"
+    # A clone of a fork whose own main is the pull request.
+    _git(root, "update-ref", "refs/remotes/origin/main", head)
+    assert _since(root, base, head) == base
 
 
 @needs_bash

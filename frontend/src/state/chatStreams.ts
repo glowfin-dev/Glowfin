@@ -2,7 +2,7 @@
 
 import { createContext, useContext } from "react";
 
-import type { AnswerView, Focus } from "../lib/types";
+import type { AnswerView, AskError, Focus } from "../lib/types";
 
 export interface LiveTurn {
   id: string;
@@ -21,6 +21,7 @@ export interface LiveTurn {
 export interface StartTurn {
   repoId: string;
   conversationId: string | null;
+  originalMessageId?: number;
   question: string;
   deep: boolean;
   regenerate?: boolean;
@@ -28,8 +29,15 @@ export interface StartTurn {
   focus?: Focus | null;
 }
 
+export interface ConversationFailure {
+  messageId: number;
+  error: AskError;
+  deep: boolean;
+}
+
 interface ChatStreamsValue {
   turns: LiveTurn[];
+  failures: Record<string, Record<string, ConversationFailure>>;
   /** Start answering; returns the live turn's id. */
   start: (turn: StartTurn) => string;
   stop: (turnId: string) => void;

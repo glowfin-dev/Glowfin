@@ -1,3 +1,6 @@
+<!-- AI tools may draft this description, but you read it, open the pull request and tick the
+boxes yourself. AI agents are not allowed to do anything on GitHub for you: see AI_POLICY.md. -->
+
 ## What does this change?
 
 <!-- A short description of the change and why it's needed. Keep the line below: it links the

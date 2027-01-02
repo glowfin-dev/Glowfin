@@ -54,6 +54,8 @@ EXTENSION_LANGUAGES: dict[str, str] = {
     ".jl": "julia",
     ".lua": "lua",
     ".sol": "solidity",
+    ".ex": "elixir",
+    ".exs": "elixir",
     ".zig": "zig",
 }
 

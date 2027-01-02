@@ -16,7 +16,14 @@ export interface Repo {
   updated_at: string;
   /** Browsable URL of the `origin` remote, when it is a web host. */
   web_url?: string | null;
-  forge?: "github" | "gitlab" | "bitbucket" | "gitea" | "other" | null;
+  forge?:
+    | "github"
+    | "gitlab"
+    | "bitbucket"
+    | "gitea"
+    | "azure"
+    | "other"
+    | null;
   /** Latest indexing event while the repo is being indexed (also while a ready repo is still
    * being embedded). */
   progress?: IndexProgressEvent | null;
@@ -250,6 +257,11 @@ export interface ConversationDetail extends Conversation {
   messages: StoredMessage[];
 }
 
+export interface FailedRetry {
+  error: AskError;
+  deep: boolean;
+}
+
 /** One answer as the chat shows it, whether it is streaming in or was loaded from history. */
 export interface AnswerView {
   content: string;
@@ -257,6 +269,7 @@ export interface AnswerView {
   grounding: Grounding | null;
   usage: Usage | null;
   error: AskError | null;
+  failedRetry?: FailedRetry;
   notice: string | null;
   /** Progress messages seen so far ("Searching the code", "Reading 6 excerpts ..."). */
   steps: string[];

@@ -52,7 +52,7 @@ _ENV_READ_RE = re.compile(
     re.IGNORECASE,
 )
 _DEF_KEYWORDS = (
-    r"def|class|func|fn|function|type|struct|enum|interface|trait|module|macro_rules!|const|"
+    r"def|class|func|fn|function|sub|type|struct|enum|interface|trait|module|macro_rules!|const|"
     r"let|var|val|static|record|object|typedef|union|namespace|package|alias"
 )
 _MAKEFILE_RE = re.compile(r"(^|/)(Makefile|makefile|GNUmakefile|[^/]+\.mk)$")
@@ -160,6 +160,7 @@ def check_references(
     # A flag whose spelling is gone while a variable of the same words remains
     # (``--resource-name`` renamed, ``resourceName`` kept): stale if the flag was a literal.
     respelled: set[Mention] = set()
+    env_sources: tuple[set[str], set[str]] | None = None
     for m in found:
         if m.kind == "path":
             continue
@@ -168,6 +169,11 @@ def check_references(
         elif m.kind == "script" and m.lookup in project.scripts:
             continue
         elif not any(v in present for v in _variants(m)):
+            if m.kind == "env":
+                if env_sources is None:
+                    env_sources = _env_prefixes(history)
+                if _derived_env(m, history, *env_sources, declared=True):
+                    continue
             absent.append(m)
         elif m.kind == "flag" and "-" in m.lookup and m.lookup not in present:
             absent.append(m)
@@ -259,7 +265,7 @@ def check_references(
 # Names an example in the doc itself defines: "simple_page = Blueprint(...)", "def show():".
 _DOC_DEF_RE = re.compile(
     r"\b(?:def|class|func|fn|function|type|struct|enum|interface|trait|const|let|var|val|"
-    r"module|macro)\s+\*?([A-Za-z_]\w*)|^\s*([A-Za-z_]\w*)\s*(?::[^=]+)?:?=(?!=)"
+    r"module|macro|sub)\s+\*?([A-Za-z_]\w*)|^\s*([A-Za-z_]\w*)\s*(?::[^=]+)?:?=(?!=)"
 )
 
 
@@ -377,6 +383,11 @@ def _path_exists(options: list[str], tree: Tree) -> bool:
     return any(f.endswith(tail) for f in tree.files) or any(d.endswith(tail) for d in tree.dirs)
 
 
+def _perl_env_pattern(name: str) -> re.Pattern[str]:
+    """An unquoted key in Perl's %ENV hash."""
+    return re.compile(rf"\$ENV\{{\s*{re.escape(name)}\s*\}}")
+
+
 def _definition_patterns(m: Mention) -> list[re.Pattern[str]]:
     name = re.escape(m.lookup)
     snake = re.escape(re.sub(r"[-]", "_", m.lookup))
@@ -418,6 +429,7 @@ def _definition_patterns(m: Mention) -> list[re.Pattern[str]]:
         ]
     if m.kind == "env":
         return [
+            _perl_env_pattern(m.lookup),
             re.compile(rf"[\"'`]{name}[\"'`]", flags),
             re.compile(rf"\$\{{?{name}\b", flags),
             re.compile(rf"^\s*(?:export\s+)?{name}\s*[?:+]?=", flags),
@@ -784,7 +796,14 @@ def _env_prefixes(history: History) -> tuple[set[str], set[str]]:
     return prefixes, history.present_now(["BaseSettings", "AutomaticEnv", "envconfig"])
 
 
-def _derived_env(m: Mention, history: History, prefixes: set[str], mechanisms: set[str]) -> bool:
+def _derived_env(
+    m: Mention,
+    history: History,
+    prefixes: set[str],
+    mechanisms: set[str],
+    *,
+    declared: bool = False,
+) -> bool:
     """Whether the variable may be derived from a declared prefix and the name of a field or
     key that still exists (``GLOWFIN_`` + ``data_dir``), so it is read without being spelled."""
     if len(prefixes) == 1 and not mechanisms:
@@ -794,25 +813,26 @@ def _derived_env(m: Mention, history: History, prefixes: set[str], mechanisms: s
             continue
         if prefix == "" and not mechanisms:
             continue
-        if _field_exists(m.lookup[len(prefix) :].lower(), m.lookup, history):
+        if _field_exists(m.lookup[len(prefix) :].lower(), m.lookup, history, declared=declared):
             return True
     return False
 
 
-def _field_exists(field_name: str, env: str, history: History) -> bool:
-    """Whether the code has a field or key spelled ``data_dir`` (or ``data-dir``,
-    ``data.dir``, ``dataDir``) in lower case, apart from the variable's own name."""
+def _field_exists(field_name: str, env: str, history: History, *, declared: bool = False) -> bool:
+    """Look for a name such as ``data_dir``, ``data-dir``, ``data.dir`` or ``dataDir``
+    apart from the variable's own name. With ``declared=True``, require a field annotation
+    or quoted key and skip lines containing ``alias=``."""
     parts = [p for p in field_name.split("_") if p]
     camel = parts[0] + "".join(p.title() for p in parts[1:])
-    spelled = re.compile(
-        r"(?<![\w.-])(?:"
-        + "[_.-]".join(map(re.escape, parts))
-        + "|"
-        + re.escape(camel)
-        + r")(?![\w-])"
-    )
+    name = f"(?:{'[_.-]'.join(map(re.escape, parts))}|{re.escape(camel)})"
+    if declared:
+        spelled = re.compile(rf"^\s*{name}\s*:(?!=)|[\"'`]{name}[\"'`,]")
+    else:
+        spelled = re.compile(rf"(?<![\w.-]){name}(?![\w-])")
     for path, _, text, _ in history.lines_now(["_".join(parts), camel], context=0):
         if is_doc_path(path) or _is_test_path(path) or env in text:
+            continue
+        if declared and "alias=" in text:
             continue
         if spelled.search(text):
             return True
@@ -885,12 +905,13 @@ def _reads_env(name: str, path: str, lines: list[str]) -> bool:
     quoted = re.compile(rf"[\"'`]{n}[\"'`]")
     named = re.compile(rf"(?<![\w.]){n}\s*(?::[^=\n]+)?=\s*[\"']{n}[\"']")
     shell = _SHELL_FILE_RE.search(path)
+    perl_env = _perl_env_pattern(name)
     for i, line in enumerate(lines):
         if name not in line or _COMMENT_RE.match(line):
             continue
         if shell and re.search(rf"\$\{{?{n}\b", line):
             return True
-        if named.search(line):
+        if named.search(line) or perl_env.search(line):
             return True
         if quoted.search(line) and any(
             _ENV_READ_RE.search(above) for above in lines[max(0, i - 2) : i + 1]
@@ -902,7 +923,7 @@ def _reads_env(name: str, path: str, lines: list[str]) -> bool:
 _TEST_PATH_RE = re.compile(
     r"(^|/)(tests?|testing|testdata|test-data|e2e|integration|fixtures?|spec|__tests__|mocks?)/|"
     r"(_test\.go|_test\.py|\.test\.[jt]sx?|\.spec\.[jt]sx?|_spec\.rb|Test\.java)$|(^|/)test_[^/]+\.py$|"
-    r"(^|/)(t|xt)/.*\.(pl|pm)$"  # Perl keeps its tests in `t/` and `xt/`
+    r"(^|/)(t|xt)/.*\.(pl|pm|t)$"  # Perl keeps its tests in `t/` and `xt/`
 )
 _SCHEMA_PATH_RE = re.compile(r"(^|/)(crds?|schemas?|openapi|api|apis)(/|\.)|\.schema\.json$", re.I)
 

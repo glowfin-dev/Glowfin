@@ -2,7 +2,7 @@
 # Formerly published as `repolens-rag`. The distribution, import package and CLI command are
 # all `glowfin`; the old `repolens` command remains as a deprecated alias (see [project.scripts]).
 name = "glowfin"
-version = "0.3.1"
+version = "0.3.2"
 description = "A local-first RAG engine that answers questions about any repository, grounded exclusively in the checked-out code with verifiable file:line citations."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -45,7 +45,7 @@ dependencies = [
     "tree-sitter-java>=0.21.0",
     "tree-sitter-ruby>=0.23.1",
     "tree-sitter-php>=0.24",
-    "tree-sitter-c-sharp>=0.23.1",
+    "tree-sitter-c-sharp>=0.23.1,<0.25",  # 0.25 loses `///` comments and code after `#else`
     "tree-sitter-kotlin>=1.1.0",
     "tree-sitter-swift>=0.7.2",
     "tree-sitter-objc>=3.0.2",
@@ -68,6 +68,7 @@ dependencies = [
     "python-multipart>=0.0.9",
     "aiofiles>=23.2.1",
     "tree-sitter-perl>=2.1.4",
+    "tree-sitter-elixir>=0.3.5",
     "tree-sitter-julia>=0.23.1",
     "tree-sitter-zig>=1.1.2",
 ]

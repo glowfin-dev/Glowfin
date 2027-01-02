@@ -14,10 +14,12 @@ from typing import Any
 
 import pytest
 
-from glowfin.config import IndexConfig
+from glowfin.config import IndexConfig, RetrievalConfig
+from glowfin.ingestion.chunker import IndexChunk
 from glowfin.mcp import tools as mcp_tools
 from glowfin.mcp.protocol import Progress, ToolError, invalid_arguments
 from glowfin.mcp.tools import Engine, Tools, build, changed_since_indexed
+from glowfin.storage.chunks import ChunkStore
 from glowfin.storage.metadata import FileRecord, RepoRecord
 from glowfin.storage.symbols import DefRow, RefRow, SymbolTable
 
@@ -137,6 +139,41 @@ async def test_indexing_an_ambiguous_repository_asks_for_an_id(
     assert str(raised.value) == (
         f"{target!r} matches 2 repositories. Name one by its id: api (aaaaaaaa), api (bbbbbbbb)."
     )
+
+
+def test_indexing_without_a_path_uses_the_servers_repository(tmp_path: Path) -> None:
+    demo, other = repo(tmp_path, "demo"), repo(tmp_path, "other")
+    state = FakeState(FakeMetadata([demo, other]))
+
+    def source(default: str | None, path: str | None = None) -> tuple[str, str | None]:
+        tools = Tools(engine_for(state, tmp_path / "other", default=default))
+        return tools._source(state, path)[:2]  # type: ignore[arg-type]
+
+    assert source("demo") == (demo.source, demo.id)
+    assert source(demo.id[:8]) == (demo.source, demo.id)
+    assert source("demo", other.source)[0] == str(Path(other.source).resolve())
+    assert source(None) == (other.source, other.id)
+
+
+def test_indexing_without_a_path_indexes_a_new_folder_given_as_repo(tmp_path: Path) -> None:
+    other = repo(tmp_path, "other")
+    (tmp_path / "new").mkdir()
+    state = FakeState(FakeMetadata([other]))
+    tools = Tools(engine_for(state, tmp_path / "other", default=str(tmp_path / "new")))
+    expected = (str((tmp_path / "new").resolve()), None, None)
+    assert tools._source(state, None) == expected  # type: ignore[arg-type]
+
+
+def test_indexing_without_a_path_reports_a_server_repository_it_cannot_use(
+    tmp_path: Path,
+) -> None:
+    other = repo(tmp_path, "other")
+    gone = RepoRecord(id="f" * 40, name="gone", source=str(tmp_path / "gone"), status="ready")
+    state = FakeState(FakeMetadata([other, gone]))
+    for default, message in [("gone", "no longer exists"), ("typo", "neither a folder")]:
+        tools = Tools(engine_for(state, tmp_path / "other", default=default))
+        with pytest.raises(ToolError, match=message):
+            tools._source(state, None)  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize(
@@ -326,6 +363,21 @@ def test_changed_since_indexed_compares_with_the_indexed_text(tmp_path: Path) ->
 # --- symbols ----------------------------------------------------------------------------------
 
 
+def as_indexed(record: RepoRecord) -> list[FileRecord]:
+    """File records saying every file under the repository is unchanged since indexing."""
+    root = Path(record.source)
+    return [
+        FileRecord(
+            record.id,
+            path.relative_to(root).as_posix(),
+            "python",
+            1,
+            hashlib.sha256(path.read_bytes().decode("utf-8").encode()).hexdigest(),
+        )
+        for path in root.rglob("*.py")
+    ]
+
+
 def symbols_fixture(root: Path) -> SymbolTable:
     (root / "src").mkdir()
     (root / "tests").mkdir()
@@ -355,7 +407,8 @@ def symbols_fixture(root: Path) -> SymbolTable:
 
 async def test_find_symbol_ranks_exact_code_definitions_first(tmp_path: Path) -> None:
     record = repo(tmp_path, "flask")
-    state = FakeState(FakeMetadata([record]), symbols_fixture(Path(record.source)))
+    symbols = symbols_fixture(Path(record.source))
+    state = FakeState(FakeMetadata([record], as_indexed(record)), symbols)
     result = await Tools(engine_for(state, Path(record.source))).find_symbol(
         {"name": "Flask.make_response()", "limit": 2}, no_progress()
     )
@@ -432,6 +485,80 @@ async def test_find_symbol_suggests_similar_names(tmp_path: Path) -> None:
         "Flask.make_response."
     )
     assert not result.is_error
+
+
+def section(start: int, body: str) -> IndexChunk:
+    return IndexChunk(
+        file_path="cart.py",
+        symbol_name="",
+        symbol_type="function",
+        signature="",
+        docstring="",
+        body=body,
+        start_line=start,
+        end_line=start + body.count("\n"),
+        language="python",
+        token_count=8,
+    )
+
+
+def indexed_cart(
+    tmp_path: Path, sections: list[IndexChunk], definition: DefRow
+) -> tuple[Tools, Path]:
+    """A repository whose index holds ``sections`` of ``cart.py``, which has changed since."""
+    record = repo(tmp_path, "shop")
+    (tmp_path / "data").mkdir()
+    state = FakeState(
+        FakeMetadata([record], [FileRecord(record.id, "cart.py", "python", 1, "old")]),
+        SymbolTable([definition], [], []),
+    )
+    state.data_dir = tmp_path / "data"
+    ChunkStore(record.id, state.data_dir).add(sections)
+    return Tools(engine_for(state, Path(record.source))), Path(record.source) / "cart.py"
+
+
+PRICE = "def price_of(item):\n    return item.price"
+TAX = "def apply_tax(total):\n    return total * 1.2"
+
+
+@pytest.mark.parametrize("now", [f"def new():\n    pass\n\n\n{PRICE}\n\n\n{TAX}\n", None])
+async def test_find_symbol_shows_the_indexed_code_of_a_changed_file(
+    tmp_path: Path, now: str | None
+) -> None:
+    definition = DefRow("cart.py", "apply_tax", "", "function", 5, 6, "c")
+    tools, file = indexed_cart(tmp_path, [section(1, f"{PRICE}\n\n\n{TAX}")], definition)
+    if now is not None:  # None: the file was deleted
+        file.write_text(now)
+    result = await tools.find_symbol({"name": "apply_tax"}, no_progress())
+    assert "```python\n5  def apply_tax(total):\n6      return total * 1.2\n```" in result.text
+    assert "price_of" not in result.text
+    assert "Changed since it was indexed: cart.py" in result.text
+    assert result.data is not None
+    assert result.data["definitions"][0]["code"] == TAX
+
+
+async def test_find_symbol_shows_no_code_when_the_index_has_none_for_those_lines(
+    tmp_path: Path,
+) -> None:
+    definition = DefRow("cart.py", "apply_tax", "", "function", 5, 6, "c")
+    tools, file = indexed_cart(tmp_path, [section(1, PRICE)], definition)
+    file.write_text(f"{PRICE}\n\n\ndef other():\n    pass\n")
+    result = await tools.find_symbol({"name": "apply_tax"}, no_progress())
+    assert "The index has no text for these lines, so no code is shown." in result.text
+    assert "def other" not in result.text and "```" not in result.text
+    assert "lines)" not in result.text
+    assert result.data is not None
+    assert result.data["definitions"][0]["code"] == ""
+
+
+async def test_find_symbol_keeps_line_numbers_when_the_index_skips_lines(tmp_path: Path) -> None:
+    definition = DefRow("cart.py", "Cart", "", "class", 1, 5, "c")
+    sections = [section(1, "class Cart:\n    size = 0"), section(4, "    def clear(self):")]
+    tools, file = indexed_cart(tmp_path, sections, definition)
+    file.write_text("changed\n")
+    result = await tools.find_symbol({"name": "Cart"}, no_progress())
+    assert "cart.py:1-5 (3 of 5 lines)" in result.text
+    assert "1  class Cart:\n2      size = 0\n4      def clear(self):\n" in result.text
 
 
 # --- answers ----------------------------------------------------------------------------------
@@ -572,6 +699,120 @@ async def test_locate_issue_reads_links_and_pasted_text(
         await tools.locate_issue({"issue": "https://github.com/o/r/issues/404"}, no_progress())
 
 
+@pytest.mark.parametrize(
+    "link",
+    [
+        "https://gitlab.com/a/b/-/issues/2",
+        "  HTTP://example.com/bug/7\n",
+        "https://github.com/o/r",
+    ],
+)
+async def test_locate_issue_refuses_a_link_it_cannot_read(
+    code_repo: tuple[Engine, RepoRecord], link: str
+) -> None:
+    engine, _ = code_repo
+    with pytest.raises(ToolError, match="Only GitHub issue and pull request links can be read"):
+        await Tools(engine).locate_issue({"issue": link}, no_progress())
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "https://gitlab.com/a/b/-/issues/2 crashes send_file",
+        "Crash in send_file\nhttps://gitlab.com/a/b/-/issues/2",
+        "https://github.com/o/r/pull/3",
+    ],
+)
+async def test_locate_issue_still_reads_text_with_links_and_pull_requests(
+    code_repo: tuple[Engine, RepoRecord], monkeypatch: pytest.MonkeyPatch, text: str
+) -> None:
+    import glowfin.explore.issues as issues
+
+    async def locate(state: Any, record: Any, issue: Any, steps: int = 6) -> Any:
+        return issue
+
+    found = issues.Issue(title="Fetched", body="", comments=[], url=text, number=3)
+    monkeypatch.setattr(issues, "locate", locate)
+    monkeypatch.setattr(issues, "fetch_issue", lambda url: found)
+    monkeypatch.setattr(issues, "issue_payload", lambda state, record, r: {"title": r.title})
+    monkeypatch.setattr(issues, "issue_markdown", lambda data: data["title"])
+
+    engine, _ = code_repo
+    result = await Tools(engine).locate_issue({"issue": text}, no_progress())
+    assert result.text
+
+
+# --- searching code ---------------------------------------------------------------------------
+
+
+def numbered_chunks() -> list[IndexChunk]:
+    return [
+        IndexChunk(
+            file_path=f"f{n}.py",
+            symbol_name=f"f{n}",
+            symbol_type="function",
+            signature=f"def f{n}()",
+            docstring="",
+            body=f"def f{n}(): pass",
+            start_line=1,
+            end_line=1,
+            language="python",
+            token_count=4,
+        )
+        for n in range(30)
+    ]
+
+
+def searching_tools(tmp_path: Path, chunks: list[IndexChunk]) -> Tools:
+    """Tools whose search finds ``chunks``, ranked in the order given."""
+
+    class Retriever:
+        symbols = None
+
+        async def retrieve(self, query: str, **kwargs: Any) -> list[IndexChunk]:
+            return chunks
+
+    state = FakeState(FakeMetadata([repo(tmp_path, "alpha")]))
+    state.config = SimpleNamespace(index=IndexConfig(), retrieval=RetrievalConfig())
+    state.glossary = lambda repo_id: None  # type: ignore[attr-defined]
+    state.build_retriever = lambda *a, **k: Retriever()  # type: ignore[attr-defined]
+    state.reranker = SimpleNamespace(  # type: ignore[attr-defined]
+        rerank_with_scores=lambda query, pool, top: [(c, 0.0) for c in pool[:top]]
+    )
+    state.precise_reranker = None  # type: ignore[attr-defined]
+    return Tools(engine_for(state, tmp_path / "alpha"))
+
+
+@pytest.mark.parametrize(("limit", "expected"), [(None, 8), (3, 3), (20, 20)])
+async def test_search_code_returns_as_many_results_as_the_limit(
+    tmp_path: Path, limit: int | None, expected: int
+) -> None:
+    tools = searching_tools(tmp_path, numbered_chunks())
+    args: dict[str, Any] = {"query": "what f does"}
+    if limit is not None:
+        args["limit"] = limit
+    result = await tools.search_code(args, no_progress())
+    assert result.data is not None
+    assert len(result.data["results"]) == expected
+
+
+@pytest.mark.parametrize("limit", [8, 20])
+async def test_search_code_keeps_the_quoted_text_near_the_top(tmp_path: Path, limit: int) -> None:
+    chunks = numbered_chunks()
+    chunks[18].body = 'def f18(): raise ValueError("no such blueprint")'
+    tools = searching_tools(tmp_path, chunks)
+
+    result = await tools.search_code(
+        {"query": 'where is "no such blueprint" raised', "limit": limit}, no_progress()
+    )
+
+    assert result.data is not None
+    files = [r["file"] for r in result.data["results"]]
+    assert files[:3] == ["f0.py", "f18.py", "f1.py"]
+    assert files.count("f18.py") == 1
+    assert len(files) == limit
+
+
 # --- drift ------------------------------------------------------------------------------------
 
 
@@ -659,3 +900,31 @@ async def test_ask_displays_marked_paths_in_text_and_data(
     result = await Tools(engine).ask({"question": "How?"}, no_progress())
     assert result.text.startswith("See [docs/a b:1].")
     assert result.data is not None and result.data["answer"] == "See [docs/a b:1]."
+
+
+async def test_read_code_counts_form_feeds_as_part_of_the_line(
+    code_repo: tuple[Engine, RepoRecord],
+) -> None:
+    engine, record = code_repo
+    (Path(record.source) / "pkg" / "feed.py").write_text(
+        "line one\x0cstill one\nline two\n", encoding="utf-8"
+    )
+    result = await Tools(engine).read_code({"path": "pkg/feed.py"}, no_progress())
+    assert result.text.startswith("pkg/feed.py, lines 1-2 of 2:")
+    assert "1  line one\x0cstill one" in result.text
+
+
+async def test_find_symbol_reads_lines_with_form_feeds_at_their_number(tmp_path: Path) -> None:
+    record = repo(tmp_path, "feed")
+    root = Path(record.source)
+    (root / "src").mkdir()
+    (root / "src" / "feed.py").write_text(
+        "x = 1\x0cstill line one\ndef run():\n    return 2\n", encoding="utf-8"
+    )
+    defs = [DefRow("src/feed.py", "run", "", "function", 2, 3, "c-run")]
+    state = FakeState(FakeMetadata([record], as_indexed(record)), SymbolTable(defs, [], []))
+    result = await Tools(engine_for(state, root)).find_symbol(
+        {"name": "run", "limit": 1}, no_progress()
+    )
+    assert result.data is not None
+    assert result.data["definitions"][0]["code"] == "def run():\n    return 2"

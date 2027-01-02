@@ -24,7 +24,7 @@ class Forge:
     """Where a repository is hosted: its web URL and the kind of forge (for link formats)."""
 
     web_url: str
-    kind: str  # "github" | "gitlab" | "bitbucket" | "gitea" (also Forgejo) | "other"
+    kind: str  # "github" | "gitlab" | "bitbucket" | "gitea" (also Forgejo) | "azure" | "other"
     # The indexed folder's place in the checkout ("services/api/"), when a subfolder was indexed:
     # paths in the index are relative to that folder, links need them from the checkout's root.
     prefix: str = ""
@@ -57,6 +57,9 @@ def web_url_from_remote(remote: str) -> str | None:
         return None
     if web_host is None and "." not in host:
         return None
+    if host in {"ssh.dev.azure.com", "vs-ssh.visualstudio.com"}:  # SSH only, not web hosts
+        match = re.fullmatch(r"v3/([^/]+)/([^/]+)/([^/]+)", path)
+        return "https://dev.azure.com/{}/{}/_git/{}".format(*match.groups()) if match else None
     return f"{scheme}://{host}/{path}"
 
 
@@ -70,6 +73,8 @@ def forge_kind(web_url: str) -> str:
         return "bitbucket"
     if host == "codeberg.org" or "gitea" in host or "forgejo" in host:
         return "gitea"  # Forgejo is a fork of Gitea and Codeberg runs it: same links
+    if host == "dev.azure.com" or host.endswith(".visualstudio.com"):
+        return "azure"
     return "other"
 
 
@@ -126,6 +131,9 @@ def permalink(forge: Forge, commit: str, path: str, start: int, end: int | None 
     if forge.kind == "bitbucket":
         lines = f"lines-{start}" if end == start else f"lines-{start}:{end}"
         return f"{forge.web_url}/src/{commit}/{file}#{lines}"
+    if forge.kind == "azure":  # the selection stops before column 1 of `lineEnd`
+        lines = f"line={start}&lineEnd={end + 1}&lineStartColumn=1&lineEndColumn=1"
+        return f"{forge.web_url}?path=/{file}&version=GC{commit}&{lines}"
     lines = f"L{start}" if end == start else f"L{start}-L{end}"
     if forge.kind == "gitea":
         return f"{forge.web_url}/src/commit/{commit}/{file}#{lines}"
