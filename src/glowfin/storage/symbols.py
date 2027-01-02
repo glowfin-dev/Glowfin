@@ -218,6 +218,7 @@ _RECEIVER_FAMILIES = frozenset({"go", "python", "js", "rust"})
 # Ruby, PHP) a name defined once in the repository is still followed.
 _IMPORT_FAMILIES = frozenset({"go", "python", "js"})
 _SCALA_EXTENSIONS = (".scala", ".sc")
+_KOTLIN_EXTENSIONS = (".kt", ".kts")
 _JS_EXTENSIONS = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".mts", ".cjs", ".cts")
 # Callers scanned per name; a name referenced more often than this is too generic to follow.
 _MAX_CALLER_REFS = 300
@@ -258,7 +259,7 @@ class FileSymbols:
     refs: list[RefRow] = field(default_factory=list)
     imports: list[tuple[str, str, str]] = field(default_factory=list)  # (name, module, original)
     opens: list[tuple[str, int, int]] = field(default_factory=list)  # OCaml: (module, start, end)
-    packages: list[str] = field(default_factory=list)  # Scala
+    packages: list[str] = field(default_factory=list)  # Scala and Kotlin
 
 
 def normalise(name: str) -> str:
@@ -683,6 +684,8 @@ class SymbolTable:
                         return own_lua[0]
                 files = self.imported_files(*imported[root], ref.file)
                 if files is None:
+                    if ref.file.endswith(_KOTLIN_EXTENSIONS):  # `File("").asRequestBody()`
+                        return self._kotlin_library_call(ref, candidates)
                     return None  # `time.Duration`, `Arrays.asList`: another project's code
                 found = [d for d in candidates if d.file in files]
                 if not found and family == "lua":
@@ -1063,14 +1066,36 @@ class SymbolTable:
         self._imported_cache[key] = found
         return found
 
+    def _kotlin_library_call(self, ref: RefRow, candidates: list[DefRow]) -> DefRow | None:
+        """A Kotlin call on an object of another project's type, such as `File("").asRequestBody()`
+        on a `java.io.File`: this repository's function only when the file imports it by name, or
+        when it is an extension (`fun File.asRequestBody()`) in the same file or package."""
+        imported = self.imports.get(ref.file, {})
+        if ref.name in imported:
+            files = self.imported_files(*imported[ref.name], ref.file) or set()
+            found = [d for d in candidates if d.file in files]
+        else:
+            here = set(self._packages_of.get(ref.file, ()))
+            found = [
+                d
+                for d in candidates
+                if _kotlin_extension(d)
+                and (d.file == ref.file or here & set(self._packages_of.get(d.file, ())))
+            ]
+        return found[0] if len(found) == 1 else None
+
     def _package_files(self, module: str, original: str, from_file: str) -> set[str] | None:
-        """The Scala files an import names, by the packages they declare: those that define
-        ``original`` in the package ``module``, or the object ``module`` ends with (`a.b.Foo` for
-        `import a.b.Foo.bar`). Empty when the package is known but the name isn't, ``None`` when
-        no file declares the package."""
+        """The Scala and Kotlin files an import names, by the packages they declare: those that
+        define ``original`` in the package ``module``, or the object ``module`` ends with
+        (`a.b.Foo` for `import a.b.Foo.bar`). Empty when the package is known but the name isn't,
+        ``None`` when no file declares the package."""
         found: set[str] | None = None
-        # `import format.Fen` in `package chess` can mean `chess.format.Fen`.
-        around = sorted(self._packages_of.get(from_file, ()), key=len, reverse=True)
+        # `import format.Fen` in `package chess` can mean `chess.format.Fen`. Not in Kotlin,
+        # whose imports always name the full package.
+        scala = from_file.endswith(_SCALA_EXTENSIONS)
+        around = (
+            sorted(self._packages_of.get(from_file, ()), key=len, reverse=True) if scala else []
+        )
         for outer in [*around, ""]:
             parts = [*(outer.split(".") if outer else []), *module.split(".")]
             size = next(
@@ -1425,6 +1450,13 @@ def overloads_of(defs: list[DefRow], d: DefRow) -> list[DefRow]:
         (o for o in defs if _overload_key(o) == _overload_key(d)),
         key=lambda o: o.start,
     )
+
+
+def _kotlin_extension(d: DefRow) -> bool:
+    """Whether ``d`` is a Kotlin extension function: `fun File.asRequestBody(...)`."""
+    if not d.file.endswith(_KOTLIN_EXTENSIONS):
+        return False
+    return re.search(rf"\bfun\b[^(]*\.{re.escape(d.name)}\s*[(<]", d.signature) is not None
 
 
 def _same_language(candidates: list[DefRow], from_file: str) -> list[DefRow]:

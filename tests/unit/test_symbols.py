@@ -1513,6 +1513,114 @@ def test_java_imports_scala_code_by_package(tmp_path: Path) -> None:
     assert found is not None and found.file == FEN
 
 
+def test_kotlin_imports_pick_the_class_among_two_of_the_same_name(tmp_path: Path) -> None:
+    helper = "package com.acme.{}\n\nobject Helper {{\n    fun go() {{}}\n}}\n"
+    files = {
+        "src/com/acme/app/Main.kt": (
+            "package com.acme.app\n\nimport com.acme.util.Helper\n\n"
+            "class Main {\n    fun run() {\n        Helper.go()\n    }\n}\n"
+        ),
+        "src/com/acme/util/Helper.kt": helper.format("util"),
+        "src/com/acme/legacy/Helper.kt": helper.format("legacy"),
+    }
+    parser, chunker = TreeSitterParser(), SemanticChunker(merge_tokens=0, min_tokens=1)
+    store = SymbolStore("repo", tmp_path)
+    parsed = [parser.parse_file(path, source, "kotlin") for path, source in files.items()]
+    store.replace_files([file_symbols(p, chunker.chunk_file(p)) for p in parsed])
+    table = store.load()
+    found = table.resolve(_ref(table, "src/com/acme/app/Main.kt", "go"))  # type: ignore[arg-type]
+    assert found is not None and found.file == "src/com/acme/util/Helper.kt"
+    assert ("src/com/acme/app/Main.kt", "src/com/acme/util/Helper.kt") in table.file_edges()
+
+
+def _kotlin_table(tmp_path: Path, files: dict[str, str]) -> SymbolTable:
+    parser, chunker = TreeSitterParser(), SemanticChunker(merge_tokens=0, min_tokens=1)
+    store = SymbolStore("repo", tmp_path)
+    parsed = [parser.parse_file(path, source, "kotlin") for path, source in files.items()]
+    store.replace_files([file_symbols(p, chunker.chunk_file(p)) for p in parsed])
+    return store.load()
+
+
+def _kotlin_target(table: SymbolTable, file: str, name: str) -> str | None:
+    found = table.resolve(_ref(table, file, name))  # type: ignore[arg-type]
+    return f"{found.file}:{found.qualified_name}" if found else None
+
+
+def test_kotlin_imports_find_a_file_outside_its_package_folder(tmp_path: Path) -> None:
+    helper = "package com.acme.{}\n\nobject Helper {{\n    fun process() {{}}\n}}\n"
+    table = _kotlin_table(
+        tmp_path,
+        {
+            "src/Main.kt": (
+                "package com.acme.app\n\nimport com.acme.util.Helper\n\n"
+                "class Main {\n    fun run() {\n        Helper.process()\n    }\n}\n"
+            ),
+            # Kotlin doesn't need a file in its package's folder.
+            "src/util/Helper.kt": helper.format("util"),
+            "src/legacy/Helper.kt": helper.format("legacy"),
+        },
+    )
+    assert _kotlin_target(table, "src/Main.kt", "process") == "src/util/Helper.kt:Helper.process"
+
+
+REQUEST_BODY = """\
+package okhttp3
+
+import java.io.File
+
+abstract class RequestBody {
+    companion object {
+        @JvmStatic
+        fun File.asRequestBody(): RequestBody {
+            return create()
+        }
+    }
+}
+
+fun String.toBody(): RequestBody = create()
+
+fun close() {}
+"""
+
+
+def _upload(package: str, imports: str = "") -> str:
+    return (
+        f"package {package}\n\nimport java.io.File\n{imports}\n"
+        "class Upload {\n"
+        "    fun send() {\n"
+        '        File("a").asRequestBody()\n'
+        '        File("a").close()\n'
+        "    }\n"
+        "}\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("package", "imports", "expected"),
+    [
+        # An extension in the same package, or one the file imports by name.
+        ("okhttp3", "", "okhttp/RequestBody.kt:RequestBody.asRequestBody"),
+        (
+            "com.acme",
+            "import okhttp3.RequestBody.Companion.asRequestBody\n",
+            "okhttp/RequestBody.kt:RequestBody.asRequestBody",
+        ),
+        # Elsewhere, and not imported: the library's own method, for all we know.
+        ("com.acme", "", None),
+    ],
+)
+def test_kotlin_calls_on_a_library_type_reach_this_repositorys_extensions(
+    tmp_path: Path, package: str, imports: str, expected: str | None
+) -> None:
+    table = _kotlin_table(
+        tmp_path,
+        {"okhttp/RequestBody.kt": REQUEST_BODY, "app/Upload.kt": _upload(package, imports)},
+    )
+    assert _kotlin_target(table, "app/Upload.kt", "asRequestBody") == expected
+    # `close` in the same package is no extension of `File`: `File.close()` isn't it.
+    assert _kotlin_target(table, "app/Upload.kt", "close") is None
+
+
 def test_scala_packages_are_replaced_and_deleted_with_their_file(tmp_path: Path) -> None:
     _scala_table(tmp_path, {"a.scala": "package old\nclass A\n", "b.scala": "package b\nclass B\n"})
     table = _scala_table(tmp_path, {"a.scala": "package a\nclass A\n"})

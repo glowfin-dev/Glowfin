@@ -138,6 +138,62 @@ def test_tsx_components_and_arrow_functions(parser: TreeSitterParser) -> None:
     assert ("format", "") in {(r.name, r.qualifier) for r in parsed.references}
 
 
+@pytest.mark.parametrize(("language", "path"), [("javascript", "a.js"), ("typescript", "a.ts")])
+def test_functions_written_as_class_fields_are_methods(
+    parser: TreeSitterParser, language: str, path: str
+) -> None:
+    source = (
+        "class Button extends Component {\n"
+        "  state = {};\n"
+        "  static make = () => new Button();\n"
+        "  #secret = function () {\n"
+        "    return 1;\n"
+        "  };\n"
+        "  /** Saves the form. */\n"
+        "  handleClick = async (event) => {\n"
+        "    this.save();\n"
+        "  };\n"
+        "  render() {\n"
+        "    return null;\n"
+        "  }\n"
+        "}\n"
+    )
+    parsed = parser.parse_file(path, source, language)
+    spans = {d.qualified_name: (d.kind, d.start_line, d.end_line) for d in parsed.walk()}
+    assert spans == {
+        "Button": ("class", 1, 14),
+        "Button.make": ("method", 3, 3),
+        "Button.#secret": ("method", 4, 6),
+        "Button.handleClick": ("method", 7, 10),  # with its comment; `state` holds no function
+        "Button.render": ("method", 11, 13),
+    }
+    assert "Saves the form" in _defs(parsed)["Button.handleClick"].docstring  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize(("language", "path"), [("javascript", "a.js"), ("typescript", "a.ts")])
+def test_class_field_functions_keep_the_calls_around_them(
+    parser: TreeSitterParser, language: str, path: str
+) -> None:
+    source = (
+        "class A {\n"
+        "  @debounce(100) onA = () => { go(); };\n"
+        "  [key()] = () => 1;\n"
+        "  onB = () => {\n"
+        "    const inner = () => run();\n"
+        "  };\n"
+        "}\n"
+    )
+    parsed = parser.parse_file(path, source, language)
+    # The decorator and the computed name are calls, as well as the function's own.
+    assert {(r.name, r.line) for r in parsed.references} == {
+        ("debounce", 2),
+        ("go", 2),
+        ("key", 3),
+        ("run", 5),
+    }
+    assert "A.onB.inner" in {d.qualified_name for d in parsed.walk()}
+
+
 def test_call_sites_keep_their_qualifier(parser: TreeSitterParser) -> None:
     source = "def run(self):\n    self.store.get(1)\n    helper()\n    os.path.join('a')\n"
     refs = {
@@ -1561,6 +1617,59 @@ def test_scala_imports(
 ) -> None:
     parsed = parser.parse_file("a.scala", f"{line}\n", "scala")
     assert [(i.name, i.module, i.original) for i in parsed.imports] == expected
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ("import com.acme.util.Helper", [("Helper", "com.acme.util", "Helper")]),
+        ("import com.acme.util.Helper as Tool", [("Tool", "com.acme.util", "Helper")]),
+        ("import com.acme.util.helper", [("helper", "com.acme.util", "helper")]),
+        ("import com.acme.util.*", []),
+    ],
+)
+def test_kotlin_imports(
+    parser: TreeSitterParser, line: str, expected: list[tuple[str, str, str]]
+) -> None:
+    parsed = parser.parse_file("a.kt", f"package app\n\n{line}\n", "kotlin")
+    assert [(i.name, i.module, i.original) for i in parsed.imports] == expected
+
+
+def test_kotlin_package_and_extension_signature(parser: TreeSitterParser) -> None:
+    source = (
+        "package com.acme.util\n\n"
+        "object Helper {\n"
+        "    @JvmStatic\n"
+        "    fun File.asBody(type: String? = null): Body {\n"
+        "        return make()\n"
+        "    }\n"
+        "}\n"
+    )
+    parsed = parser.parse_file("src/Helper.kt", source, "kotlin")
+    assert parsed.packages == ["com.acme.util"]
+    # The annotation isn't the signature: the `fun` line is.
+    assert _defs(parsed)["Helper.asBody"].signature == (  # type: ignore[attr-defined]
+        "fun File.asBody(type: String? = null): Body"
+    )
+    assert parser.parse_file("a.kt", "class X\n", "kotlin").packages == []
+
+
+@pytest.mark.parametrize(
+    ("declaration", "expected"),
+    [
+        ("@JvmStatic\n    private suspend fun a() {}", "private suspend fun a()"),
+        ('@Deprecated("x") override fun b(): Int {', "override fun b(): Int"),
+        ("internal inline fun <T> c() {}", "internal inline fun <T> c()"),
+        ('@Suppress("u")\n    @JvmName("d")\n    fun d() {}', "fun d()"),
+    ],
+)
+def test_kotlin_signatures_skip_annotations_but_keep_modifiers(
+    parser: TreeSitterParser, declaration: str, expected: str
+) -> None:
+    closing = "\n        return 1\n    }" if declaration.endswith("{") else ""
+    source = f"class R {{\n    {declaration}{closing}\n}}\n"
+    (method,) = parser.parse_file("R.kt", source, "kotlin").definitions[0].children
+    assert method.signature == expected
 
 
 @pytest.mark.parametrize(

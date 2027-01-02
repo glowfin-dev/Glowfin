@@ -76,6 +76,8 @@ _JS_DEFINITIONS = {
     "enum_declaration": "enum",
     "internal_module": "namespace",
 }
+# Values that make a JS/TS class field a method: `handleClick = () => {...}`.
+_JS_FUNCTION_VALUES = {"arrow_function", "function_expression", "function", "generator_function"}
 
 # What makes an OCaml `let` a function rather than a value.
 _OCAML_FUNCTION_PARTS = {"parameter", "fun_expression", "function_expression", "function_type"}
@@ -419,7 +421,7 @@ class ParsedFile:
     # Names declared at the top level outside any definition (constants, variables, macros), as
     # (line, name): they name the module code that holds them.
     module_names: list[tuple[int, str]] = field(default_factory=list)
-    # The packages the file declares (Scala, whose folders needn't match them).
+    # The packages the file declares (Scala and Kotlin, whose folders needn't match them).
     packages: list[str] = field(default_factory=list)
     # Index the lines between definitions too (module code, text before the first heading).
     # Off for notebooks, where those lines are cell outputs and JSON metadata.
@@ -516,7 +518,7 @@ class _Extractor:
             self.references,
             self.imports,
             module_names=self._module_names(root),
-            packages=self._scala_packages(root) if self.grammar == "scala" else [],
+            packages=self._packages(root),
         )
 
     def _module_names(self, root: Node) -> list[tuple[int, str]]:
@@ -1234,6 +1236,8 @@ class _Extractor:
             return self._zig_type(node, parent)
         if self.grammar not in {"javascript", "typescript", "tsx"}:
             return None
+        if node.type in {"field_definition", "public_field_definition"}:
+            return self._function_field(node, parent)
         if node.type not in {"lexical_declaration", "variable_declaration"}:
             return None
         declarators = [c for c in node.named_children if c.type == "variable_declarator"]
@@ -1252,6 +1256,22 @@ class _Extractor:
         name = self._text(name_node) if name_node is not None else "<anonymous>"
         kind = "class" if value.type == "class" else "function"
         return self._make(node, value, name, kind, parent), value
+
+    def _function_field(
+        self, node: Node, parent: Definition | None
+    ) -> tuple[Definition, Node] | None:
+        """``handleClick = () => {...}`` in a class body: a method written as a field. A field
+        that holds anything else (``state = {}``) is not a definition."""
+        value = node.child_by_field_name("value")
+        if value is None or value.type not in _JS_FUNCTION_VALUES:
+            return None
+        # JavaScript names the field `property`, TypeScript `name`.
+        name_node = node.child_by_field_name("property") or node.child_by_field_name("name")
+        if name_node is None:
+            return None
+        # Walk the whole field, not only its value: calls in its decorators (`@debounce(100)`)
+        # and a computed name (`[key()]`) count too, as they do for a method.
+        return self._make(node, value, self._text(name_node), "method", parent), node
 
     def _zig_type(self, node: Node, parent: Definition | None) -> tuple[Definition, Node] | None:
         """``const Point = struct {...};`` is the struct ``Point``."""
@@ -1470,7 +1490,20 @@ class _Extractor:
             body = next(
                 (child for child in node.named_children if child.type == "compound_statement"), None
             )
-        if self.grammar == "objc" and node.type == "method_declaration":
+        if self.grammar == "kotlin" and node.type == "function_declaration":
+            # Annotations are among the modifiers: `@JvmStatic` would be the whole first line.
+            # Skip them, but keep `private`, `override` or `suspend`.
+            parts = [
+                part
+                for c in node.children
+                for part in (c.children if c.type == "modifiers" else [c])
+                if part.type != "annotation"
+            ]
+            start = parts[0] if parts else node
+            end = next((c for c in node.children if c.type == "function_body"), None)
+            raw = self.source[start.start_byte : end.start_byte if end else node.end_byte]
+            raw = raw.split(b"\n", 1)[0] if end is None else raw
+        elif self.grammar == "objc" and node.type == "method_declaration":
             raw = self.source[node.start_byte : node.end_byte]
         elif body is not None and body.start_byte > node.start_byte:
             raw = self.source[node.start_byte : body.start_byte]
@@ -2069,6 +2102,8 @@ class _Extractor:
             )
         if self.grammar == "dart":
             return node.type in {"import_or_export", "part_directive"}
+        if self.grammar == "kotlin":
+            return node.type == "import"
         return node.type in {
             "import_statement",
             "import_from_statement",
@@ -2119,6 +2154,12 @@ class _Extractor:
             module, _, name = text.rpartition(".")
             if name and name != "*":
                 self.imports.append(Import(name, module, name))
+        elif self.grammar == "kotlin":  # `import a.b.C`, `import a.b.C as D`; not `import a.b.*`
+            path = next((c for c in node.named_children if c.type == "qualified_identifier"), None)
+            alias = next((c for c in node.named_children if c.type == "identifier"), None)
+            module, _, name = self._text(path).rpartition(".")
+            if name and not any(c.type == "*" for c in node.children):
+                self.imports.append(Import(self._text(alias) or name, module, name))
         elif self.grammar == "scala":
             self._scala_import(node)
         elif self.grammar == "dart" and node.type == "part_directive":
@@ -2182,6 +2223,21 @@ class _Extractor:
             else:
                 original = self._text(item)
                 self.imports.append(Import(original.split(".")[-1], module, original))
+
+    def _packages(self, root: Node) -> list[str]:
+        """The packages the file declares: Scala's (see :meth:`_scala_packages`), or Kotlin's one
+        `package a.b` line."""
+        if self.grammar == "scala":
+            return self._scala_packages(root)
+        if self.grammar == "kotlin":
+            header = next((c for c in root.named_children if c.type == "package_header"), None)
+            if header is None:
+                return []
+            name = next(
+                (c for c in header.named_children if c.type == "qualified_identifier"), None
+            )
+            return [_WS_RE.sub("", self._text(name))] if name is not None else []
+        return []
 
     def _scala_packages(self, node: Node, outer: str = "") -> list[str]:
         """The full name of each package declared in ``node``. `package a` followed by `package b`,
