@@ -271,7 +271,11 @@ def test_download_wraps_snapshot_errors(monkeypatch: pytest.MonkeyPatch) -> None
 def test_locate_downloads_missing_files_then_returns_them(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    available: dict[str, Path] = {}
+    first_file = registry.NLI.required_files[0]
+    first_path = tmp_path / first_file
+    first_path.parent.mkdir(parents=True, exist_ok=True)
+    first_path.write_text("x", encoding="utf-8")
+    available: dict[str, Path] = {first_file: first_path}
     downloads: list[str] = []
 
     def try_cache(repo_id: str, filename: str, revision: str | None = None) -> str | None:
