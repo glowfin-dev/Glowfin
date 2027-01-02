@@ -145,8 +145,10 @@ _BACKTICKED_SPAN = re.compile(r"`[^`]+`")
 _LIST_LINK = re.compile(r"\s*(?:,\s*(?:(?:and|or)\s+)?|(?:and|or|to|with)\s+)", re.I)
 _FOLLOWED_BY_TEST = re.compile(r"\s+tests?\b", re.I)
 _HIDDEN_MARKUP_RE = re.compile(
-    r"(?P<fence>^[ \t]*(?P<tick>`{3,}|~{3,}).*?(?:^[ \t]*(?P=tick)[ \t]*$|\Z))"
-    r"|(?P<code>(`+)(?:(?!\4).)+?\4)"
+    r"(?P<fence>^[ \t]*(?P<tick>`{3,}|~{3,})(?!`|~).*?(?:^[ \t]*(?P=tick)[ \t]*$|\Z))"
+    r"|(?P<code>(?<!`)(?P<ctick>`+)(?!`)"
+    r"(?:(?!\n[ \t]*\n|(?<!`)(?P=ctick)(?!`)).)+?"
+    r"(?<!`)(?P=ctick)(?!`))"
     r"|<!--.*?(?:-->|\Z)"
     r"|<(?P<tag>details|blockquote)\b[^>]*>.*?</(?P=tag)>",
     re.I | re.S | re.M,
@@ -520,6 +522,7 @@ def _is_non_claim_mention(mention: Mention) -> bool:
 
 def check_pr(root: str | Path, base: str, description: str) -> PRReport:
     """Check explicit claims against the common ancestor of base and HEAD, then HEAD."""
+    description = description.replace("\r\n", "\n").replace("\r", "\n")
     root = repo_root(root)
     changes = pr_changes(root, base)
     history = History(root)
@@ -560,14 +563,15 @@ def check_pr(root: str | Path, base: str, description: str) -> PRReport:
         _, removed, _, old_non_python_defs = _names_at(history, base_sha, old, wanted)
         non_python_defs.update(old_non_python_defs)
 
-    # Recognise extensionless filenames and file stems from Git's own path sets (no hardcoded list).
+    # Recognise filenames and file stems from Git's own path sets (no hardcoded list).
     for path in files:
         pure = PurePosixPath(path)
         basename = pure.name
-        if "." not in basename and basename in wanted:
+        if basename in wanted:
             if path in head:
                 present.add(basename)
-                defined_symbols.add(basename)
+                if "." not in basename:
+                    defined_symbols.add(basename)
             if path in new:
                 touched.add(basename)
             if path in old:

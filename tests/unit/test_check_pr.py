@@ -582,3 +582,35 @@ def test_moved_file_without_edits_and_added_script_stem(repo: Path) -> None:
     _commit(repo)
     assert check_pr(repo, "HEAD^", "Moves `connect`.").warnings == ()
     assert check_pr(repo, "HEAD^", "Adds the `bench` script.").warnings == ()
+
+
+def test_many_backticks_are_fast_and_inline_code_stops_at_blank_line(repo: Path) -> None:
+    import time
+
+    from glowfin.drift.check_pr import _strip_hidden_markup
+
+    t0 = time.perf_counter()
+    assert _strip_hidden_markup("`" * 320 + " Fixes `missing_fn`.")
+    assert time.perf_counter() - t0 < 0.5
+    text = "Start `unclosed\n\n<!-- Adds tests. -->\n\nFixes `missing_after_blank`."
+    assert [(w.kind, w.subject) for w in check_pr(repo, "base", text).warnings] == [
+        ("missing", "missing_after_blank")
+    ]
+
+
+def test_crlf_hidden_comment_after_code_block_is_ignored(repo: Path) -> None:
+    text = "```sh\r\necho ok\r\n```\r\n<!-- Adds tests. -->\r\n"
+    assert check_pr(repo, "base", text).warnings == ()
+
+
+def test_full_filename_with_extension_is_recognised(repo: Path) -> None:
+    (repo / "go.sum").write_text("example v1.0.0 h1:abc\n")
+    (repo / "requirements.txt").write_text("pytest==8.0.0\n")
+    _commit(repo)
+    assert check_pr(repo, "HEAD^", "Updates `go.sum` and `requirements.txt`.").warnings == ()
+    assert [
+        (w.kind, w.subject) for w in check_pr(repo, "HEAD^", "Updates `missing.sum`.").warnings
+    ] == [("missing", "missing.sum")]
+    (repo / "go.sum").unlink()
+    _commit(repo)
+    assert check_pr(repo, "HEAD^", "Updates `go.sum`.").warnings == ()
