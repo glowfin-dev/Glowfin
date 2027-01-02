@@ -66,16 +66,17 @@ _WRAPPERS = (
     r"|Optional\.of(?:Nullable)?\(\s*"
     r"|new\s+\w+\(\s*)"
 )
-_STRING_PREFIX = r"(?:r\#+|[bru]|[@$\#]+)"
-_TYPE = r"(?::\s*[&*\w][\w.&*<>\[\], |]*?|\s[*\w][\w.*\[\]]*)?"  # `: str`, ` string`
+_STRING_PREFIX = r"(?:(?:br|rb|r)\#+|br|rb|[bru]|[@$\#]+)"
+_VALUE_PREFIX = rf"{_WRAPPERS}{{0,3}}{_STRING_PREFIX}?"
+_TYPE = r"""(?::\s*[&*\w](?:[\w.&*<>\[\]|? ]|(?<=[&<])'(?=\w)|,(?!\s*["']?[\w-]+["']?\??\s*[:=]))*?|\s[*\w][\w.*\[\]?]*)?"""  # `: str`, ` string`
 _ASSIGN = r"(?:=>|->|:=|=|:)"
 _SECRET_LITERAL = re.compile(
     rf"""
     (?P<head>(?<![\w.-])(?P<name>{_NAME})
       (?:
         ["']?\]?\s*                                      # "api_key": / config["api_key"] =
-        {_TYPE}\s*{_ASSIGN}\s*{_WRAPPERS}{{0,3}}{_STRING_PREFIX}?
-      | ["']\s*,\s*                                      # getenv("API_KEY", "...")
+        {_TYPE}\s*{_ASSIGN}\s*{_VALUE_PREFIX}
+      | ["']\s*,\s*{_VALUE_PREFIX}                       # getenv("API_KEY", "...")
       | ["']\s+to\s+                                     # "password" to "..." (Kotlin)
       | ["']\s+value\s*=\s*                              # <add key="ApiKey" value="..."/>
       )
