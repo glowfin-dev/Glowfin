@@ -1926,3 +1926,123 @@ def test_a_package_of_the_stdlib_name_at_the_root_stays_inside() -> None:
     table = SymbolTable(defs, [], imports)
 
     assert table._outside("csv", "app.py") is False
+
+
+def _js_link(
+    tmp_path: Path, files: dict[str, str], app: str, name: str = "renderButton"
+) -> str | None:
+    """The file that the call to ``name`` in ``src/app.ts`` links to."""
+    parser, chunker = TreeSitterParser(), SemanticChunker(merge_tokens=0, min_tokens=1)
+    store = SymbolStore("repo", tmp_path)
+    facts = []
+    for path, source in {**files, "src/app.ts": app}.items():
+        parsed = parser.parse_file(path, source, "typescript")
+        facts.append(file_symbols(parsed, chunker.chunk_file(parsed)))
+    store.replace_files(facts)
+    table = store.load()
+    target = table.resolve(next(r for r in table.refs if r.file == "src/app.ts" and r.name == name))
+    return target.file if target else None
+
+
+_BUTTON = "export function renderButton(label: string) {\n  return label;\n}\n"
+# A second function of the same name, so a call links only when the imports are followed.
+_BUTTONS = {"src/ui/button.ts": _BUTTON, "src/legacy/button.ts": _BUTTON}
+_USE = "import { renderButton } from './ui';\nexport function main() {\n  renderButton('ok');\n}\n"
+
+
+@pytest.mark.parametrize(
+    "barrel",
+    [
+        "export * from './button';\n",
+        "export { renderButton } from './button';\n",
+        "export * from './button.js';\n",
+    ],
+)
+def test_js_call_links_through_a_barrel_file(tmp_path: Path, barrel: str) -> None:
+    files = {**_BUTTONS, "src/ui/index.ts": barrel}
+    assert _js_link(tmp_path, files, _USE) == "src/ui/button.ts"
+
+
+@pytest.mark.parametrize(
+    ("barrel", "app", "name"),
+    [
+        (
+            "export { renderButton as draw } from './button';\n",
+            "import { draw } from './ui';\nexport const main = () => draw('ok');\n",
+            "draw",
+        ),
+        (
+            "export * from './button';\n",
+            "import { renderButton as rb } from './ui';\nexport const main = () => rb('ok');\n",
+            "rb",
+        ),
+        (
+            "export * from './button';\n",
+            "import * as ui from './ui';\nexport const main = () => ui.renderButton('ok');\n",
+            "renderButton",
+        ),
+    ],
+)
+def test_js_barrel_follows_renamed_and_namespace_imports(
+    tmp_path: Path, barrel: str, app: str, name: str
+) -> None:
+    files = {**_BUTTONS, "src/ui/index.ts": barrel}
+    assert _js_link(tmp_path, files, app, name) == "src/ui/button.ts"
+
+
+@pytest.mark.parametrize(
+    "barrel",
+    [
+        "export { default as renderButton } from './button';\n",
+        "export { default as renderButton } from './inner';\n",
+    ],
+)
+def test_js_barrel_follows_a_default_export(tmp_path: Path, barrel: str) -> None:
+    default = "export default " + _BUTTON.removeprefix("export ")
+    files = {
+        **_BUTTONS,
+        "src/ui/button.ts": default,
+        "src/ui/inner.ts": "export { default } from './button';\n",
+        "src/ui/index.ts": barrel,
+    }
+    assert _js_link(tmp_path, files, _USE) == "src/ui/button.ts"
+
+
+def test_js_barrels_can_re_export_each_other(tmp_path: Path) -> None:
+    files = {
+        **_BUTTONS,
+        "src/ui/index.ts": "export * from './forms';\n",
+        "src/ui/forms/index.ts": "export * from '../index';\nexport * from '../button';\n",
+    }
+    assert _js_link(tmp_path, files, _USE) == "src/ui/button.ts"
+
+
+def test_js_static_method_of_a_class_behind_a_barrel(tmp_path: Path) -> None:
+    widget = "export class Button {\n  static create() {\n    return 1;\n  }\n}\n"
+    files = {
+        "src/ui/button.ts": widget,
+        "src/legacy/button.ts": widget,
+        "src/ui/index.ts": "export * from './button';\n",
+    }
+    app = "import { Button } from './ui';\nexport const main = () => Button.create();\n"
+    assert _js_link(tmp_path, files, app, "create") == "src/ui/button.ts"
+
+
+@pytest.mark.parametrize(
+    "barrel",
+    [
+        # Two files export the name: JavaScript rejects this, so neither is picked.
+        "export * from './button';\nexport * from '../legacy/button';\n",
+        # `export * as ns` does not pass the names on by themselves.
+        "export * as ns from './button';\n",
+    ],
+)
+def test_js_barrel_does_not_guess(tmp_path: Path, barrel: str) -> None:
+    files = {**_BUTTONS, "src/ui/index.ts": barrel}
+    assert _js_link(tmp_path, files, _USE) is None
+
+
+def test_js_named_re_export_wins_over_a_private_function_of_the_barrel(tmp_path: Path) -> None:
+    barrel = "export { renderButton } from './button';\nfunction renderButton() {}\n"
+    files = {**_BUTTONS, "src/ui/index.ts": barrel}
+    assert _js_link(tmp_path, files, _USE) == "src/ui/button.ts"

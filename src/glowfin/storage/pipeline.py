@@ -70,8 +70,8 @@ logger = get_logger("storage.pipeline")
 # bodies own their methods. 4: Rust `///` doc comments kept with the definition they describe,
 # definitions linked to the chunk with their code, not one with only their doc comment.
 # 6: Kotlin imports and packages recorded, Kotlin signatures start after annotations, JS and
-# TS functions written as class fields indexed as methods.
-_CHUNKER_VERSION = 6
+# TS functions written as class fields indexed as methods. 7: JS and TS re-exports recorded.
+_CHUNKER_VERSION = 7
 # Chunks embedded between writes to the vector table (and progress saves).
 _VECTOR_BATCH = 256
 _FETCH_BATCH = 500

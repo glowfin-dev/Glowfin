@@ -354,6 +354,7 @@ class SymbolTable:
         self.by_file: dict[str, list[DefRow]] = defaultdict(list)
         self._dart_visible: dict[str, set[str]] = {}
         self._solidity_orders: dict[DefRow, list[DefRow]] = {}
+        self._js_export_cache: dict[tuple[str, str, str], list[DefRow]] = {}
         self._dart_libs: dict[str, list[str]] = defaultdict(list)
         for d in defs:
             if (
@@ -579,6 +580,8 @@ class SymbolTable:
         family = _language_family(ref.file)
         if family == "elixir":
             return self._elixir_resolve(ref)
+        if family == "js" and (through := self._js_through_barrel(ref)) is not None:
+            return through
         candidates = _same_language(self.by_name.get(ref.name, []), ref.file)
         if family == "dart" and len(candidates) > 1:
             candidates = prefer_dart_classes(candidates)
@@ -807,6 +810,71 @@ class SymbolTable:
         if family == "go":
             return None  # other packages only as `pkg.Name`
         return candidates[0] if len(candidates) == 1 else None
+
+    def _js_through_barrel(self, ref: RefRow) -> DefRow | None:
+        """A JS/TS call on a name imported from a barrel file (an `index.ts` with `export ... from`
+        lines): the definition those lines lead to, or ``None`` to link the call as usual."""
+        root, _, rest = ref.qualifier.partition(".")
+        local = root or ref.name
+        bound = self.imports.get(ref.file, {}).get(local)
+        if bound is None or rest:
+            return None
+        module, original = bound
+        if not ref.qualifier:
+            own = any(d.file == ref.file for d in self.by_name.get(ref.name, ()))
+            if own or not original:  # a definition here wins; `import * as ns` can't be called
+                return None
+        # `ns.run()` after `import * as ns` names `run`; `Button.create()` names `Button`.
+        name = original or ref.name
+        found: list[DefRow] = []
+        for file in sorted(self.imported_files(module, "", ref.file) or ()):
+            if not any(key.startswith("export ") for key in self.imports.get(file, {})):
+                continue
+            key = (file, name, local)
+            if key not in self._js_export_cache:  # a large barrel is walked once per name
+                self._js_export_cache[key] = self._js_exports(file, name, local, set())
+            found += self._js_export_cache[key]
+        if ref.qualifier and original:  # a method of the imported class
+            found = [
+                member
+                for d in found
+                for member in self.by_file[d.file]
+                if member.name == ref.name and member.parent == d.name
+            ]
+        found = first_overloads(list(dict.fromkeys(found)))
+        return found[0] if len(found) == 1 else None
+
+    def _js_exports(
+        self, file: str, name: str, local: str, seen: set[tuple[str, str]]
+    ) -> list[DefRow]:
+        """The definitions ``file`` exports as ``name``, following its re-exports. A default
+        export is matched by ``local``, the name it was last called."""
+        if (file, name) in seen:  # barrels that re-export each other
+            return []
+        seen.add((file, name))
+        if name != "default":
+            local = name
+        bound = self.imports.get(file, {})
+        named = bound.get(f"export {name}")
+        if named is not None:  # `export { a as name } from`
+            sources = [named]
+        else:
+            own = [
+                d
+                for d in self.by_file.get(file, ())
+                if d.name == local and not d.parent and d.kind != "method"
+            ]
+            if own:
+                return own
+            if name == "default":  # `export * from` never passes a default export on
+                return []
+            sources = [(m, name) for key, (m, _) in bound.items() if key.startswith("export * ")]
+        return [
+            d
+            for module, original in sources
+            for target in sorted(self.imported_files(module, "", file) or ())
+            for d in self._js_exports(target, original, local, seen)
+        ]
 
     def _solidity_resolve(self, ref: RefRow) -> DefRow | None:
         """What `f()`, `super.f()` or `IERC20.f()` (a call on a variable of that type) reaches: a
