@@ -273,3 +273,29 @@ def test_a_locked_symbol_table_is_not_reported_as_damaged(
             SymbolStore(first.repo_id, pipeline.data_dir)
     finally:
         other.close()
+
+
+@pytest.mark.parametrize(
+    ("owner", "step"),
+    [(ChunkStore, "reset"), (MetadataStore, "clear_files"), (SymbolStore, "reset")],
+)
+def test_a_full_rebuild_stopped_while_writing_is_finished_next_time(
+    pipeline: IndexingPipeline,
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    owner: type,
+    step: str,
+) -> None:
+    first = pipeline.index(repo)
+    expected = _definitions(pipeline, first.repo_id)
+
+    def stop(*args: object) -> None:
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(owner, step, stop)
+        with pytest.raises(KeyboardInterrupt):
+            pipeline.index(repo, full=True)
+    pipeline.index(repo)
+
+    assert _definitions(pipeline, first.repo_id) == expected

@@ -385,16 +385,19 @@ class IndexingPipeline:
         if update:
             progress(IndexProgress(stage="store", message="Writing the index"))
             run.wrote = True
-            if full:
-                symbols_db.unlink(missing_ok=True)  # a damaged file can't be emptied
-            symbol_store = SymbolStore(repo_id, self.data_dir)
             if rebuild:
                 store.reset()
-                symbol_store.reset()
                 self.metadata.clear_files(repo_id)
+                # Only now that no file counts as indexed, so a run stopped from here on is
+                # done over. A damaged table can't be emptied, so its file is deleted.
+                if full:
+                    symbols_db.unlink(missing_ok=True)
+                symbol_store = SymbolStore(repo_id, self.data_dir)
+                symbol_store.reset()
                 for legacy in legacy_index_files(self.data_dir, repo_id):
                     legacy.unlink(missing_ok=True)
             else:
+                symbol_store = SymbolStore(repo_id, self.data_dir)
                 store.delete_files(changed + removed)
                 symbol_store.delete_files(removed)
                 self.metadata.delete_files(repo_id, removed)
