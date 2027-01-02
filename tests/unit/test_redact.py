@@ -87,6 +87,14 @@ HEX = "9f86d081884c7d65" + "9a2feaa0c55ad015"
         'let password = Some(r#"{}"#);',
         'let password = Some(String::from("{}"));',
         'string password = @$"{}";',
+        'const apiKey = process.env.API_KEY || "{}";',
+        'const apiKey: string = process.env.API_KEY ?? "{}";',
+        'API_KEY = os.getenv("API_KEY") or "{}"',
+        'API_KEY = ENV["API_KEY"] || "{}"',
+        '$apiKey = getenv("API_KEY") ?: "{}";',
+        "$apiKey = $_ENV['API_KEY'] ?? '{}';",
+        'apiKey: config?.apiKey || process.env.API_KEY || "{}",',
+        'API_KEY = str(os.environ.get("API_KEY", "")) or "{}"',
     ],
 )
 def test_every_way_of_writing_a_secret_is_masked(line: str, value: str) -> None:
@@ -102,10 +110,21 @@ def test_every_way_of_writing_a_secret_is_masked(line: str, value: str) -> None:
         f'let password = get_secret("{VALUE}");',
         'let password = Some("your-secret-key-here");',
         f'let token_url = Some("{VALUE}");',
+        "const apiKey = process.env.API_KEY || config.apiKey;",
+        'API_KEY = os.getenv("API_KEY") or get_secret("API_KEY")',
+        'const apiKey = process.env.API_KEY || "your-secret-key-here";',
+        f'const tokenUrl = process.env.TOKEN_URL || "{VALUE}";',
+        f'const apiKey = process.env.API_KEY; const id = other || "{VALUE}";',
+        f'load(api_key=key, build=number or "{VALUE}")',
     ],
 )
 def test_non_secret_wrappers_and_names_stay_readable(code: str) -> None:
     assert redact_text(code) == code
+
+
+def test_a_default_and_a_fallback_on_one_line_are_both_masked() -> None:
+    line = 'API_KEY = os.getenv("API_KEY", "{}") or "{}"'
+    assert redact_lines([line.format(VALUE, HEX)], "python") == ([line.format(MASK, MASK)], 2)
 
 
 @pytest.mark.parametrize(
@@ -219,7 +238,9 @@ def test_an_excerpt_that_starts_or_ends_inside_a_key_is_masked() -> None:
 
 def test_long_lines_do_not_take_long() -> None:
     started = time.perf_counter()
-    for part in ("token", "password_", "a-", "token: a|", "http://a:", "token ", "<token>"):
+    parts = ("token", "password_", "a-", "token: a|", "http://a:", "token ", "<token>")
+    fallbacks = ("token = a || ", "token = a or ", "token=(", "token=f(a)", "token=[", "token='")
+    for part in parts + fallbacks:
         redact_text((part * 2000)[:2000])
     assert time.perf_counter() - started < 2
 

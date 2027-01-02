@@ -67,17 +67,41 @@ _WRAPPERS = (
     r"|new\s+\w+\(\s*)"
 )
 _STRING_PREFIX = r"(?:r\#+|[bru]|[@$\#]+)"
+_TYPE = r"(?::\s*[&*\w][\w.&*<>\[\], |]*?|\s[*\w][\w.*\[\]]*)?"  # `: str`, ` string`
+_ASSIGN = r"(?:=>|->|:=|=|:)"
 _SECRET_LITERAL = re.compile(
     rf"""
     (?P<head>(?<![\w.-])(?P<name>{_NAME})
       (?:
         ["']?\]?\s*                                      # "api_key": / config["api_key"] =
-        (?::\s*[&*\w][\w.&*<>\[\], |]*?|\s[*\w][\w.*\[\]]*)?   # a type: `: str`, ` string`
-        \s*(?:=>|->|:=|=|:)\s*{_WRAPPERS}{{0,3}}{_STRING_PREFIX}?
+        {_TYPE}\s*{_ASSIGN}\s*{_WRAPPERS}{{0,3}}{_STRING_PREFIX}?
       | ["']\s*,\s*                                      # getenv("API_KEY", "...")
       | ["']\s+to\s+                                     # "password" to "..." (Kotlin)
       | ["']\s+value\s*=\s*                              # <add key="ApiKey" value="..."/>
       )
+    )
+    {_QUOTED}
+    """,
+    re.VERBOSE | re.IGNORECASE,
+)
+# What can stand before a fallback: names, calls, subscripts and strings, and earlier fallbacks.
+# There is no `;`, `=` or bare comma, so the match stays inside one value, and its length is capped
+# to keep long lines fast.
+_FALLBACK = r"""
+    (?:
+        [\w$.!\s]|\?\.|::|->|\|\||\?\?|\?:
+      | \((?:[^()]|\([^()]{0,100}\)){0,100}+\)            # a call, with one call inside it
+      | \[[^\[\]]{0,100}\]
+      | "[^"]{0,100}"|'[^']{0,100}'
+    ){1,100}?
+    (?:\|\||\?\?|\?:|\bor\b)\s*
+"""
+# `api_key = os.getenv("API_KEY") or "..."`. Separate from `_SECRET_LITERAL`, and run after it, so
+# that both values in `os.getenv("API_KEY", "...") or "..."` are masked.
+_SECRET_FALLBACK = re.compile(
+    rf"""
+    (?P<head>(?<![\w.-])(?P<name>{_NAME})
+      ["']?\]?\s*{_TYPE}\s*{_ASSIGN}\s*{_FALLBACK}{_WRAPPERS}{{0,3}}{_STRING_PREFIX}?
     )
     {_QUOTED}
     """,
@@ -241,6 +265,7 @@ def _mask_line(line: str, *, language: str | None) -> tuple[str, int]:
 
     new = _URL_PASSWORD.sub(url_password, new)
     new = _SECRET_LITERAL.sub(value, new)
+    new = _SECRET_FALLBACK.sub(value, new)
     new = _ELIXIR_SECRET.sub(value, new)
     new = _SECRET_ELEMENT.sub(value, new)
     new = _AUTH_HEADER.sub(value, new)
