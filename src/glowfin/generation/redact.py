@@ -66,7 +66,7 @@ _WRAPPERS = (
     r"|Optional\.of(?:Nullable)?\(\s*"
     r"|new\s+\w+\(\s*)"
 )
-_STRING_PREFIX = r"(?:r\#+|[bru]|[@$\#]+)"
+_STRING_PREFIX = r"(?:r\#+|[bruf]|rf|fr|[@$\#]+)"
 _TYPE = r"(?::\s*[&*\w][\w.&*<>\[\], |]*?|\s[*\w][\w.*\[\]]*)?"  # `: str`, ` string`
 _ASSIGN = r"(?:=>|->|:=|=|:)"
 _SECRET_LITERAL = re.compile(
