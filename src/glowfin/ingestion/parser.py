@@ -319,6 +319,7 @@ _ELIXIR_DEFINITIONS: dict[str, str] = {
     "defguardp": "function",
     "defdelegate": "function",
 }
+_JS_GRAMMARS = frozenset({"javascript", "typescript", "tsx"})
 # Elixir macros and directives the grammar parses as calls but that are not calls to link.
 _ELIXIR_NOT_CALLS = frozenset(
     {
@@ -2104,6 +2105,8 @@ class _Extractor:
             return node.type in {"import_or_export", "part_directive"}
         if self.grammar == "kotlin":
             return node.type == "import"
+        if node.type == "export_statement":  # JS/TS: `export ... from` reads another file
+            return self.grammar in _JS_GRAMMARS and node.child_by_field_name("source") is not None
         return node.type in {
             "import_statement",
             "import_from_statement",
@@ -2119,8 +2122,11 @@ class _Extractor:
             self._elixir_import(node)
         elif self.grammar == "python":
             self._python_import(node)
-        elif self.grammar in {"javascript", "typescript", "tsx"}:
-            self._js_import(node)
+        elif self.grammar in _JS_GRAMMARS:
+            if node.type == "export_statement":
+                self._js_reexport(node)
+            else:
+                self._js_import(node)
         elif self.language == "ocaml":  # `open` or `include Foo`, `let open Foo in`, `Foo.(...)`
             opened = next((c for c in node.named_children if c.type == "module_path"), None)
             module = self._text(opened)
@@ -2321,6 +2327,21 @@ class _Extractor:
                         alias_node = spec.child_by_field_name("alias")
                         alias = self._text(alias_node) if alias_node is not None else original
                         self.imports.append(Import(alias, module, original))
+
+    def _js_reexport(self, node: Node) -> None:
+        """`export * from './a'` and `export { a, b as c } from './a'`. They bind no name in this
+        file, so each is stored under a key with a space, which no identifier has."""
+        module = self._text(node.child_by_field_name("source")).strip("'\"`")
+        for child in node.children:
+            if child.type == "*":  # not `export * as ns`, which is a `namespace_export`
+                self.imports.append(Import(f"export * {module}", module, "*"))
+            elif child.type == "export_clause":
+                for spec in child.named_children:
+                    if spec.type != "export_specifier":
+                        continue
+                    original = self._text(spec.child_by_field_name("name"))
+                    alias = self._text(spec.child_by_field_name("alias")) or original
+                    self.imports.append(Import(f"export {alias}", module, original))
 
     def _text(self, node: Node | None) -> str:
         if node is None:
