@@ -218,10 +218,11 @@ def index_target(
         source = str(snapshot)
 
     from glowfin.storage.pipeline import IndexBusyError
+    from glowfin.storage.symbols import SymbolTableError
 
     try:
         result = _run_pipeline(state, source, repo_id, name, full, out)
-    except IndexBusyError as exc:
+    except (IndexBusyError, SymbolTableError) as exc:
         raise _fail(str(exc)) from None
     except KeyboardInterrupt:
         record = state.metadata.find_repo_by_source(str(Path(source).resolve()))

@@ -267,6 +267,10 @@ def normalise(name: str) -> str:
     return name.replace("_", "").replace("-", "").lower()
 
 
+class SymbolTableError(RuntimeError):
+    """The symbol table's file is damaged, so it can't be read."""
+
+
 class SymbolStore:
     """SQLite persistence of one repository's symbol facts."""
 
@@ -282,6 +286,15 @@ class SymbolStore:
         try:
             yield conn
             conn.commit()
+        except sqlite3.DatabaseError as exc:
+            # A damaged file raises this class itself. Its subclasses mean something else: a
+            # locked database, for one, raises OperationalError.
+            if type(exc) is not sqlite3.DatabaseError:
+                raise
+            raise SymbolTableError(
+                f"The symbol table {self.db_path} can't be read ({exc}). "
+                "Rebuild it with: glowfin index --full"
+            ) from exc
         finally:
             conn.close()
 

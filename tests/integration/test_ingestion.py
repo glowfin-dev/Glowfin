@@ -7,6 +7,8 @@ what lands on disk and how a re-index after edits behaves.
 from __future__ import annotations
 
 import hashlib
+import sqlite3
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -19,8 +21,8 @@ from glowfin.retrieval.repomap import RepoMap
 from glowfin.storage.chunks import ChunkStore
 from glowfin.storage.metadata import MetadataStore
 from glowfin.storage.paths import lancedb_path, repomap_path, symbols_db_path
-from glowfin.storage.pipeline import IndexingPipeline, IndexProgress
-from glowfin.storage.symbols import SymbolStore
+from glowfin.storage.pipeline import IndexingPipeline, IndexProgress, IndexStoppedError
+from glowfin.storage.symbols import SymbolStore, SymbolTableError
 
 _DIM = 16
 
@@ -193,3 +195,107 @@ def test_tests_are_searchable_by_words_but_embedded_only_when_asked(
 
     store, _ = index(embed_tests=False)  # turned off again: its vectors go
     assert store.vector_count() == without
+
+
+def _symbols_file(pipeline: IndexingPipeline, repo_id: str) -> Path:
+    return symbols_db_path(pipeline.data_dir, repo_id)
+
+
+def _definitions(pipeline: IndexingPipeline, repo_id: str) -> int:
+    return len(SymbolStore(repo_id, pipeline.data_dir).load().defs)
+
+
+def test_a_full_rebuild_repairs_a_damaged_symbol_table(
+    pipeline: IndexingPipeline, repo: Path
+) -> None:
+    first = pipeline.index(repo)
+    expected = _definitions(pipeline, first.repo_id)
+    _symbols_file(pipeline, first.repo_id).write_bytes(b"not a database" * 100)
+
+    pipeline.index(repo, full=True)
+
+    assert _definitions(pipeline, first.repo_id) == expected
+
+
+def test_a_damaged_symbol_table_asks_for_a_full_rebuild(
+    pipeline: IndexingPipeline, repo: Path
+) -> None:
+    first = pipeline.index(repo)
+    damaged = b"not a database" * 100
+    _symbols_file(pipeline, first.repo_id).write_bytes(damaged)
+
+    with pytest.raises(SymbolTableError, match="glowfin index --full"):
+        pipeline.index(repo)
+
+    assert _symbols_file(pipeline, first.repo_id).read_bytes() == damaged
+
+
+def test_a_missing_symbol_table_is_built_again(pipeline: IndexingPipeline, repo: Path) -> None:
+    first = pipeline.index(repo)
+    expected = _definitions(pipeline, first.repo_id)
+    _symbols_file(pipeline, first.repo_id).unlink()
+
+    again = pipeline.index(repo)
+
+    assert again.full_rebuild
+    assert _definitions(pipeline, first.repo_id) == expected
+
+
+def test_a_stopped_rebuild_of_a_missing_symbol_table_is_finished_next_time(
+    pipeline: IndexingPipeline, repo: Path
+) -> None:
+    first = pipeline.index(repo)
+    expected = _definitions(pipeline, first.repo_id)
+    _symbols_file(pipeline, first.repo_id).unlink()
+    stop = threading.Event()
+
+    def stop_while_parsing(event: IndexProgress) -> None:
+        if event.stage == "parse":
+            stop.set()
+
+    with pytest.raises(IndexStoppedError):
+        pipeline.index(repo, on_progress=stop_while_parsing, stop=stop)
+    pipeline.index(repo)
+
+    assert _definitions(pipeline, first.repo_id) == expected
+
+
+def test_a_locked_symbol_table_is_not_reported_as_damaged(
+    pipeline: IndexingPipeline, repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = pipeline.index(repo)
+    connect = sqlite3.connect
+    other = connect(_symbols_file(pipeline, first.repo_id))
+    other.execute("BEGIN EXCLUSIVE")
+    monkeypatch.setattr(sqlite3, "connect", lambda path, **kw: connect(path, timeout=0))
+    try:
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            SymbolStore(first.repo_id, pipeline.data_dir)
+    finally:
+        other.close()
+
+
+@pytest.mark.parametrize(
+    ("owner", "step"),
+    [(ChunkStore, "reset"), (MetadataStore, "clear_files"), (SymbolStore, "reset")],
+)
+def test_a_full_rebuild_stopped_while_writing_is_finished_next_time(
+    pipeline: IndexingPipeline,
+    repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    owner: type,
+    step: str,
+) -> None:
+    first = pipeline.index(repo)
+    expected = _definitions(pipeline, first.repo_id)
+
+    def stop(*args: object) -> None:
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(owner, step, stop)
+        with pytest.raises(KeyboardInterrupt):
+            pipeline.index(repo, full=True)
+    pipeline.index(repo)
+
+    assert _definitions(pipeline, first.repo_id) == expected

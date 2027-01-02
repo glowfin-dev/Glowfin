@@ -54,7 +54,12 @@ from glowfin.retrieval.repomap import build_repo_map
 from glowfin.retrieval.router import is_test_path
 from glowfin.storage.chunks import ChunkStore
 from glowfin.storage.metadata import INDEX_FORMAT_VERSION, MetadataStore, RepoRecord
-from glowfin.storage.paths import embedding_cache_dir, legacy_index_files, repomap_path
+from glowfin.storage.paths import (
+    embedding_cache_dir,
+    legacy_index_files,
+    repomap_path,
+    symbols_db_path,
+)
 from glowfin.storage.symbols import DefRow, FileSymbols, RefRow, SymbolStore
 from glowfin.utils.cache import DiskCache
 from glowfin.utils.lines import split_lines
@@ -330,9 +335,15 @@ class IndexingPipeline:
         embedder_id = embedder_fingerprint(index_cfg.embedding_model)
         settings = self.settings_fingerprint()
         store = ChunkStore(repo_id, self.data_dir)
-        symbol_store = SymbolStore(repo_id, self.data_dir)
+        # Opening the table creates the file, so see first whether it is there. It is created
+        # only when the index is written: a run stopped before that finds it missing again.
+        symbols_db = symbols_db_path(self.data_dir, repo_id)
+        has_symbols = symbols_db.is_file()
+        if has_symbols and not full:
+            SymbolStore(repo_id, self.data_dir)  # stops here if the file is damaged
         rebuild = (
             full
+            or not has_symbols
             or previous is None
             or previous.index_version != INDEX_FORMAT_VERSION
             or previous.embedder != embedder_id
@@ -378,11 +389,17 @@ class IndexingPipeline:
             run.wrote = True
             if rebuild:
                 store.reset()
-                symbol_store.reset()
                 self.metadata.clear_files(repo_id)
+                # Only now that no file counts as indexed, so a run stopped from here on is
+                # done over. A damaged table can't be emptied, so its file is deleted.
+                if full:
+                    symbols_db.unlink(missing_ok=True)
+                symbol_store = SymbolStore(repo_id, self.data_dir)
+                symbol_store.reset()
                 for legacy in legacy_index_files(self.data_dir, repo_id):
                     legacy.unlink(missing_ok=True)
             else:
+                symbol_store = SymbolStore(repo_id, self.data_dir)
                 store.delete_files(changed + removed)
                 symbol_store.delete_files(removed)
                 self.metadata.delete_files(repo_id, removed)
